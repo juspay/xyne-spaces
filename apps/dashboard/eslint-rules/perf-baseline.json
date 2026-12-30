@@ -67,7 +67,6 @@
     "src/components/Recording/RecordingOverlay/RecordingOverlay.tsx",
     "src/components/Release/ReleaseConfigWizard/ReleaseConfigWizard.tsx",
     "src/components/ScreenPicker/ScreenPickerModal.tsx",
-    "src/components/Settings/VoiceSignatureModal/VoiceSignatureModal.tsx",
     "src/components/TeamIntelligence/leadership-dashboard/LeadershipDashboardPrimitives.tsx",
     "src/components/Tickets/CalendarView/CalendarToolbar/CalendarToolbar.tsx",
     "src/components/Tickets/CalendarView/CompactTicketBadge/CompactTicketBadge.tsx",

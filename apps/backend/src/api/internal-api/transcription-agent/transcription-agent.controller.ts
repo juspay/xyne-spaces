@@ -5,7 +5,7 @@ import { livekitService } from '@/services/liveKitService';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 
 /**
- * The transcription agent's routes (routes/transcriptionAgent.ts before), `x-api-key` login; all
+ * The transcription agent's routes (routes/transcriptionAgent.ts before), signed-request login; all
  * but `session` and `worker-token` also need the token `session` gave (`x-agent-session`).
  * Each resolves the call in the URL first and runs in its workspace (inCallWorkspace); the
  * handlers check the request themselves, after that lookup, as they always have.

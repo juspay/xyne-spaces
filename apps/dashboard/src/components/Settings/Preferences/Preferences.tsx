@@ -5,13 +5,11 @@ import {
   Layers,
   Bell,
   PauseCircle,
-  Mic,
   MessageSquare,
   Globe,
   Zap,
   Code2,
   Copy,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Calendar,
@@ -76,7 +74,6 @@ import { ClawOverlayToggle } from '../ClawOverlayToggle';
 import { DailyBriefToggle } from '../DailyBriefToggle';
 import { IntentSuggestionsToggle } from '../IntentSuggestionsToggle';
 import { UpdateAssignmentStatusModal } from '../../AppSidebar/UpdateAssignmentStatusModal';
-import { VoiceSignatureModal } from '../VoiceSignatureModal/VoiceSignatureModal';
 import { useGlobalNotificationSettings } from '../../../hooks/useGlobalNotificationSettings';
 import { useNotificationKeywords } from '../../../hooks/useNotificationKeywords';
 import { Badge } from '../../ui/Badge/Badge';
@@ -144,7 +141,6 @@ const NAV_ITEMS: NavItem[] = [
   },
   { id: 'notifications', label: 'Notifications', icon: <Bell className='size-4' /> },
   { id: 'availability', label: 'Availability', icon: <PauseCircle className='size-4' /> },
-  { id: 'voice', label: 'Voice', icon: <Mic className='size-4' /> },
   { id: 'calls', label: 'Calls', icon: <PhoneDefault size={16} /> },
   { id: 'recordings', label: 'Recordings', icon: <AudioLines className='size-4' /> },
   {
@@ -531,42 +527,6 @@ const AvailabilitySection: FC<{ state: PreferencesState }> = ({ state }) => (
     ) : (
       <p className='text-sm text-muted-foreground'>You are not part of any assignment groups.</p>
     )}
-  </div>
-);
-
-// ─── Voice ──────────────────────────────────────────────────────────────────
-const VoiceSection: FC<{ state: PreferencesState }> = ({ state }) => (
-  <div className='space-y-4'>
-    <SectionHeader title='Voice' subtitle='Manage your voice signature for meetings' />
-    <div className='flex items-center justify-between p-3 rounded-lg border border-border bg-muted/30'>
-      <div className='flex items-center gap-3'>
-        <div className='flex items-center justify-center w-9 h-9 rounded-md bg-muted border border-border shrink-0'>
-          <Mic className='size-4 text-muted-foreground' />
-        </div>
-        <div>
-          <p className='text-sm font-medium text-foreground'>Voice Signature</p>
-          <p className='text-xs text-muted-foreground'>
-            {state.hasVoiceSignature ? (
-              <span className='flex items-center gap-1 text-green-600 dark:text-green-400'>
-                <CheckCircle2 className='size-3' />
-                Signature stored
-              </span>
-            ) : (
-              'Not set'
-            )}
-          </p>
-        </div>
-      </div>
-      <button
-        type='button'
-        onClick={() => state.setIsVoiceModalOpen(true)}
-        className='text-xs px-3 py-1.5 rounded-md bg-muted border border-border text-foreground hover:bg-border transition-colors'
-        data-track-category='PREFERENCES'
-        data-track-name='OpenVoiceSignatureModal'
-      >
-        {state.hasVoiceSignature ? 'Update' : 'Set up'}
-      </button>
-    </div>
   </div>
 );
 
@@ -1633,7 +1593,6 @@ const SECTIONS: Record<PreferenceSection, FC<{ state: PreferencesState }>> = {
   overlays: OverlaysAndWidgetsSection,
   notifications: NotificationsSection,
   availability: AvailabilitySection,
-  voice: VoiceSection,
   calls: CallsSection,
   recordings: RecordingsSection,
   messaging: MessagingSection,
@@ -1653,7 +1612,7 @@ const SECTIONS: Record<PreferenceSection, FC<{ state: PreferencesState }>> = {
 // ════════════════════════════════════════════════════════════════════════════
 const Preferences = ({ open, onClose, initialSection }: PreferencesProps): ReactElement => {
   const { isMobile } = usePlatform();
-  const state = usePreferencesState(open);
+  const state = usePreferencesState();
   const navItems = useMemo(() => {
     // Imports sign-ins through the desktop app, which a browser tab has none of.
     const electronOnly = new Set<PreferenceSection>(['browser']);
@@ -1668,7 +1627,7 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
     initialSection ?? defaultSection,
   );
 
-  const { setIsAssignmentModalOpen, setIsVoiceModalOpen } = state;
+  const { setIsAssignmentModalOpen } = state;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [pendingFocus, setPendingFocus] = useState<SettingsSearchEntry | null>(null);
@@ -1755,16 +1714,8 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
       setSearchQuery('');
       setPendingFocus(null);
       setIsAssignmentModalOpen(false);
-      setIsVoiceModalOpen(false);
     }
-  }, [
-    open,
-    isMobile,
-    initialSection,
-    defaultSection,
-    setIsAssignmentModalOpen,
-    setIsVoiceModalOpen,
-  ]);
+  }, [open, isMobile, initialSection, defaultSection, setIsAssignmentModalOpen]);
 
   const handleOpenChange = (next: boolean): void => {
     if (!next) onClose();
@@ -1975,11 +1926,6 @@ const Preferences = ({ open, onClose, initialSection }: PreferencesProps): React
           onClose={() => state.setIsAssignmentModalOpen(false)}
         />
       )}
-      <VoiceSignatureModal
-        open={state.isVoiceModalOpen}
-        onOpenChange={state.setIsVoiceModalOpen}
-        hasVoiceSignature={state.hasVoiceSignature}
-      />
     </>
   );
 };

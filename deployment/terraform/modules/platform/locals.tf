@@ -110,9 +110,8 @@ locals {
       AWS_SECRET_ACCESS_KEY = local.storage_secret_key
     }
     "xyne-transcription-agent-secrets" = {
-      LIVEKIT_API_KEY             = local.livekit_api_key
-      LIVEKIT_API_SECRET          = local.livekit_api_secret
-      TRANSCRIPTION_AGENT_API_KEY = var.app_secrets.transcription_agent_api_key
+      LIVEKIT_API_KEY    = local.livekit_api_key
+      LIVEKIT_API_SECRET = local.livekit_api_secret
     }
     "xyne-pg-app" = {
       username = var.postgres.username

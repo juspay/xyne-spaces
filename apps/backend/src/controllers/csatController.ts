@@ -3,7 +3,7 @@ import { CSAT_MAX_SCORE } from '@/services/csatFields';
 import { csatTokenService } from '@/services/csatTokenService';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, html } from '@/framework/api';
-import { apiSupportCsatKey } from '@/middleware/apiSupportCsatAuth';
+// import { apiSupportCsatKey } from '@/middleware/apiSupportCsatAuth'; DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace.
 import { getCsatResponseStateData, recordCsatRatingInTicketWorkspaceData } from '@/bypassAcl/appCoreServices';
 
 function escapeHtml(value: string): string {
@@ -211,36 +211,37 @@ class CsatController {
     }
   });
 
-  recordExternal = controller(api.csat.recordExternal, { checks: { apiKey: apiSupportCsatKey() } }, async (input) => {
-    try {
-      const { ticketId } = input.params;
-      const body = (input.body ?? {}) as Record<string, unknown>;
-
-      const ratingRaw = typeof body.rating === 'string' ? body.rating.trim().toUpperCase() : '';
-      if (ratingRaw !== 'GOOD' && ratingRaw !== 'BAD') {
-        throw new ContractError(400, { error: 'rating must be GOOD or BAD' });
-      }
-      const rating: 'GOOD' | 'BAD' = ratingRaw;
-      const { comment, score } = parseSubmission(body);
-      if (score !== undefined && (!Number.isFinite(score) || score < 1 || score > CSAT_MAX_SCORE)) {
-        throw new ContractError(400, { error: `score must be between 1 and ${CSAT_MAX_SCORE}` });
-      }
-
-      const result = await recordCsatRatingInTicketWorkspaceData(ticketId, rating, comment, score, true);
-      if (!result || (!result.success && result.notFound)) {
-        throw new ContractError(404, { error: 'Ticket not found' });
-      }
-      if (!result.success && !result.alreadyResponded) {
-        throw new ContractError(500, { error: 'Failed to record rating' });
-      }
-
-      return { success: true as const };
-    } catch (err) {
-      if (err instanceof ContractError) throw err;
-      logger.error(`[csat] recordExternal failed | error=${err}`);
-      throw new ContractError(500, { error: 'Internal error' });
-    }
-  });
+  // DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
+  // recordExternal = controller(api.csat.recordExternal, { checks: { apiKey: apiSupportCsatKey() } }, async (input) => {
+  //   try {
+  //     const { ticketId } = input.params;
+  //     const body = (input.body ?? {}) as Record<string, unknown>;
+  //
+  //     const ratingRaw = typeof body.rating === 'string' ? body.rating.trim().toUpperCase() : '';
+  //     if (ratingRaw !== 'GOOD' && ratingRaw !== 'BAD') {
+  //       throw new ContractError(400, { error: 'rating must be GOOD or BAD' });
+  //     }
+  //     const rating: 'GOOD' | 'BAD' = ratingRaw;
+  //     const { comment, score } = parseSubmission(body);
+  //     if (score !== undefined && (!Number.isFinite(score) || score < 1 || score > CSAT_MAX_SCORE)) {
+  //       throw new ContractError(400, { error: `score must be between 1 and ${CSAT_MAX_SCORE}` });
+  //     }
+  //
+  //     const result = await recordCsatRatingInTicketWorkspaceData(ticketId, rating, comment, score, true);
+  //     if (!result || (!result.success && result.notFound)) {
+  //       throw new ContractError(404, { error: 'Ticket not found' });
+  //     }
+  //     if (!result.success && !result.alreadyResponded) {
+  //       throw new ContractError(500, { error: 'Failed to record rating' });
+  //     }
+  //
+  //     return { success: true as const };
+  //   } catch (err) {
+  //     if (err instanceof ContractError) throw err;
+  //     logger.error(`[csat] recordExternal failed | error=${err}`);
+  //     throw new ContractError(500, { error: 'Internal error' });
+  //   }
+  // });
 }
 
 export const csatController = new CsatController();

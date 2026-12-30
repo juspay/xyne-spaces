@@ -357,6 +357,10 @@ export class App {
       logger.warn('Y_SWEET_BACKEND_PRIVATE_KEY is not set. Canvases will not open: the backend cannot call y-sweet.');
     }
 
+    if (!config.callAgentPublicKeys) {
+      logger.warn('CALL_AGENT_PUBLIC_KEYS is not set. Calls get no captions or transcript: the call agent\'s requests are refused.');
+    }
+
     if (config.enableExternalSourceRegistration) {
       try {
         await registerAllExternalSources();

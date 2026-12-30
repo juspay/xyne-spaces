@@ -6,9 +6,11 @@ const spaces = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const claw = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const runtime = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const mtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+const callAgent = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const spacesMtls = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 
 const mockConfig = {
+  callAgentPublicKeys: JSON.stringify({ 'agent-1': pem(callAgent.publicKey, 'spki') }),
   xyneClaw: {
     delegationPrivateKey: pem(spaces.privateKey, 'pkcs8'),
     delegationKeyId: 'spaces-1',
@@ -28,7 +30,7 @@ jest.mock('@/services/redisService', () => ({
   redisService: { set: jest.fn(async (k: string) => (seen.has(k) ? false : (seen.add(k), true))) },
 }));
 
-import { authenticateService, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
+import { authenticateService, authenticateServiceBody, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
 import { mtlsKeysReady, verifyEs256, spacesPublicKey } from './jwt';
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -62,6 +64,23 @@ describe('authenticateService', () => {
     const t = assertion(claw.privateKey, 'claw-1');
     expect((await call(authenticateService('xyne-claw-auth'), t)).next).toHaveBeenCalled();
     expect((await call(authenticateService('xyne-claw-auth'), t)).res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('accepts the call agent only with its own key', async () => {
+    const gate = authenticateService('xyne-call-agent');
+    expect((await call(gate, assertion(callAgent.privateKey, 'agent-1', { iss: 'xyne-call-agent' }))).next).toHaveBeenCalled();
+    expect((await call(gate, assertion(claw.privateKey, 'agent-1', { iss: 'xyne-call-agent' }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate, assertion(claw.privateKey, 'claw-1'))).res.status).toHaveBeenCalledWith(401);
+  });
+
+  it('accepts a signed body only as it was signed', async () => {
+    const gate = (body?: string) => authenticateServiceBody('xyne-call-agent', () => (body === undefined ? undefined : Buffer.from(body)));
+    const signed = (claims = {}) => assertion(callAgent.privateKey, 'agent-1', { iss: 'xyne-call-agent', ...claims });
+    const bh = createHash('sha256').update('{"a":1}').digest('hex');
+    expect((await call(gate('{"a":1}'), signed({ bh }))).next).toHaveBeenCalled();
+    expect((await call(gate('{"a":2}'), signed({ bh }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate(), signed({ bh }))).res.status).toHaveBeenCalledWith(401);
+    expect((await call(gate('{"a":1}'), signed())).res.status).toHaveBeenCalledWith(401);
   });
 
   it('has its own key pair for each direction with the mTLS service', async () => {
