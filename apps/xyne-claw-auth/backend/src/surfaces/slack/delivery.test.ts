@@ -133,6 +133,7 @@ describe("Slack result delivery", () => {
 
     expect(result).toEqual({ uploaded: 0, failed: 1 });
     expect(mocks.warn).toHaveBeenCalledWith("[slack-delivery] Slack file upload failed", {
+      channelId: "C123",
       file: 0,
       error: "Error missing_scope",
     });

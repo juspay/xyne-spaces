@@ -35,6 +35,7 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "task-required",
       error: "task is required and must be a non-empty string",
     });
   });
@@ -54,6 +55,7 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "bad-callback-url",
       error: "callbackUrl must be a string",
     });
   });
@@ -66,6 +68,7 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "bad-recording-refs",
       error:
         "recordingRefs must contain at most four valid video references, each no larger than 1 GB",
     });

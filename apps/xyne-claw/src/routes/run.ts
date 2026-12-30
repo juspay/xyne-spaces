@@ -261,7 +261,8 @@ import { callbackFetch, internalFetch, SafeFetchError } from "../safe-fetch.js";
 const clog = createLogger("run");
 
 /** Why a run failed, for the log; a provider's error with the provider. */
-const failureCause = (err: unknown): string => `${err instanceof ProviderTerminalError ? `provider=${err.provider} ` : ""}${errorForLog(err)}`;
+const failureCause = (err: unknown): string =>
+  `${err instanceof ProviderTerminalError || err instanceof ProviderStallError ? `provider=${err.provider} ` : ""}${errorForLog(err)}${err instanceof ProviderStallError ? ` idleMs=${err.idleMs}` : ""}`;
 const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
