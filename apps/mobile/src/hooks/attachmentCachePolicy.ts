@@ -100,6 +100,26 @@ export function buildAttachmentCacheRelativePath(
   ].join('/');
 }
 
+export type PictureKind = 'images' | 'thumbnails';
+
+/** Not per session, unlike an opened file: pictures still show after a restart and offline. */
+export function buildPictureCacheRelativePath(
+  scope: AttachmentCacheScope,
+  kind: PictureKind,
+  attachmentId: string,
+): string | null {
+  if (!isValidAttachmentId(attachmentId)) {
+    return null;
+  }
+  return [
+    encodeCachePathSegment(scope.userId),
+    encodeCachePathSegment(scope.workspaceId),
+    scope.cacheNonce,
+    kind,
+    `${attachmentId}.jpg`,
+  ].join('/');
+}
+
 export function buildAttachmentInflightKey(
   scope: AttachmentCacheScope,
   attachmentId: string,

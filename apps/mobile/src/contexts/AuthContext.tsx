@@ -71,6 +71,7 @@ import { clearMtlsEmojiCache } from '../hooks/useMtlsEmoji';
 import {
   clearMtlsAttachmentCache,
   ATTACHMENT_CACHE_NONCE_KEY,
+  removeUnscopedPictures,
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
@@ -97,6 +98,7 @@ import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentD
 import { logger, Event } from '../utils/logger';
 import { API_BASE_URL } from '../config';
 import type { Context } from '@xyne/shared';
+import { areStoresReadable } from '../storage/mmkv/instances';
 import { setActiveWorkspaceId, getActiveWorkspaceId } from '../utils/activeWorkspace';
 import { clearMemberWorkspacesCache } from '../services/memberWorkspaces';
 import { setLogIdentity, clearLogIdentity } from '@/src/observability/logging/appLogger';
@@ -150,6 +152,37 @@ async function clearPendingShareArtifacts(): Promise<void> {
       clearTimeout(timeoutHandle);
     }
   }
+}
+
+/** What the last member saw or saved on this phone, apart from their login and their messages. */
+async function clearRuntimeCaches(): Promise<void> {
+  clearProfilePictureCache();
+  clearPickedFiles();
+  await Promise.all([
+    clearMtlsAttachmentCache(),
+    clearMtlsEmojiCache(),
+    clearMediaPreviewCache(),
+    clearRecordingMediaCache(),
+    Image.clearDiskCache(),
+    Image.clearMemoryCache(),
+    ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
+  ]);
+  deleteCacheDirectory('attachment-download-jobs');
+  // Android's store of server replies.
+  deleteCacheDirectory('http-cache');
+  clearStartupMetricsQueue();
+  clearDismissedTwinDrafts();
+  clearTranscriptCache();
+  clearDeskPaintCaches();
+  clearCallDetailCaches();
+}
+
+/** At a start with no login: what one that ended without a full sign-out left behind. */
+async function clearLeftoverCaches(): Promise<void> {
+  if (!areStoresReadable) return;
+  await clearRuntimeCaches().catch(error =>
+    logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'runtime_caches_cleanup_failed', error }),
+  );
 }
 
 function clearNativeAuthHandoff(generation: number, operation: number): Promise<void> {
@@ -562,27 +595,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         },
         {
           stage: 'clear_runtime_caches',
-          run: async (): Promise<void> => {
-            clearProfilePictureCache();
-            clearPickedFiles();
-            await Promise.all([
-              clearMtlsAttachmentCache(),
-              clearMtlsEmojiCache(),
-              clearMediaPreviewCache(),
-              clearRecordingMediaCache(),
-              Image.clearDiskCache(),
-              Image.clearMemoryCache(),
-              ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
-            ]);
-            deleteCacheDirectory('attachment-download-jobs');
-            // Android's store of server replies.
-            deleteCacheDirectory('http-cache');
-            clearStartupMetricsQueue();
-            clearDismissedTwinDrafts();
-            clearTranscriptCache();
-            clearDeskPaintCaches();
-            clearCallDetailCaches();
-          },
+          run: clearRuntimeCaches,
         },
         {
           stage: 'clear_persistent_downloads',
@@ -742,6 +755,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'initialization_start' });
       // Unsent text from new DMs that earlier versions, or a closed app, left behind.
       discardNewDmDrafts();
+      void removeUnscopedPictures().catch(() => undefined);
 
       // Restored from a backup or moved to a new phone: the cookie jar (and its `xs`)
       // belongs to the original install's session. Refreshing it here would leave two
@@ -911,6 +925,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -955,7 +970,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
-        await clearMtlsAttachmentCache();
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -982,6 +997,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) return;
           setUser(verified.user);
           setToken(verified.token);
+          setActiveWorkspaceId(verified.user.workspaceId || null);
           setString(USER_ID_KEY, storedUserId);
           if (!(await persistTokenCache(verified.token, generation, operation))) return;
           await persistUserCache(verified.user, generation, operation);
@@ -1039,8 +1055,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
     clearTranscriptCache();
-    // Played and downloaded recordings belong to the workspace being left, as at sign-out.
+    // Pictures, opened files and played or downloaded recordings belong to the workspace being left, as at sign-out.
     void clearRecordingMediaCache();
+    void clearMediaPreviewCache();
+    void clearMtlsAttachmentCache();
     clearDeskPaintCaches();
     clearCallDetailCaches();
   };

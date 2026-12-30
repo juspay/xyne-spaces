@@ -16,7 +16,8 @@
 
 import { useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
+import { pictureCacheFile } from './useMtlsAttachmentFile';
 import { useZero } from './useZero';
 import { mutators } from '@/src/zero/mutators';
 import { sanitizeAttachmentFilename } from '@xyne/shared';
@@ -111,7 +112,8 @@ async function generateVideoThumbnail(
  */
 async function preseedThumbnailCache(attachmentId: string, thumbnailUri: string): Promise<void> {
   try {
-    const dest = new File(Paths.cache, 'thumbnails', `${attachmentId}.jpg`);
+    const dest = pictureCacheFile('thumbnails', attachmentId);
+    if (!dest) return;
     dest.parentDirectory.create({ intermediates: true, idempotent: true });
     await new File(thumbnailUri).copy(dest, { overwrite: true });
 
@@ -128,7 +130,8 @@ async function preseedThumbnailCache(attachmentId: string, thumbnailUri: string)
  */
 async function preseedImageCache(attachmentId: string, localUri: string): Promise<void> {
   try {
-    const dest = new File(Paths.cache, 'images', `${attachmentId}.jpg`);
+    const dest = pictureCacheFile('images', attachmentId);
+    if (!dest) return;
     dest.parentDirectory.create({ intermediates: true, idempotent: true });
     await new File(localUri).copy(dest, { overwrite: true });
 
