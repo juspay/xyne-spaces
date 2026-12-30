@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
-  announceNewThreadArtifact,
+  announceThreadBrowser,
   announceThreadLink,
   onThreadPanelShowRequest,
   requestThreadPanel,
@@ -77,12 +77,12 @@ it('keeps the panel open when its button is pressed while Ask AI hides it', () =
   expect(pane.isOpen).toBe(true);
 });
 
-it('lets a new agent item wait instead of pushing Ask AI away', () => {
+it('lets agent panel commands wait instead of pushing Ask AI away', () => {
   const paneKey = mount();
   const listener = vi.fn();
   const stop = onThreadPanelShowRequest(listener);
 
-  act(() => announceNewThreadArtifact(paneKey, 'report'));
+  act(() => announceThreadBrowser(paneKey));
   act(() => requestThreadPanel(paneKey));
   expect(listener).not.toHaveBeenCalled();
 

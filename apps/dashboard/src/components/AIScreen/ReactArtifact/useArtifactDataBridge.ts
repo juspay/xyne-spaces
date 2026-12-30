@@ -3,7 +3,6 @@ import type { SandpackPreviewRef } from '@codesandbox/sandpack-react';
 import { executeFallbackQuery } from '../../../services/zeroFallbackClient';
 import { executeArtifactAstQuery } from '../../../services/artifactAstClient';
 import { executeFallbackMutate } from '../../../services/zeroMutateFallbackClient';
-import { ACTION_GATE_MESSAGE, actionsAllowed, type ActionGateRef } from './artifactActionGate';
 import {
   ARTIFACT_DATA_PROTOCOL_VERSION,
   MAX_INFLIGHT_MUTATIONS,
@@ -32,7 +31,6 @@ interface BridgeArgs {
   /** Assigned by the bridge so the header refresh button can trigger a re-resolve.
    *  A ref (not a prop) so triggering refresh never re-renders the sandbox. */
   refreshRef: MutableRefObject<(() => Promise<void>) | null>;
-  actionGateRef?: ActionGateRef;
 }
 
 /**
@@ -55,7 +53,6 @@ export function useArtifactDataBridge({
   appId,
   previewRef,
   refreshRef,
-  actionGateRef,
 }: BridgeArgs): void {
   useEffect(() => {
     const declared = requirements ?? [];
@@ -206,10 +203,6 @@ export function useArtifactDataBridge({
         postMutateResult(requestId, false, 'This app is not allowed to make changes.');
         return;
       }
-      if (!actionsAllowed(actionGateRef)) {
-        postMutateResult(requestId, false, ACTION_GATE_MESSAGE);
-        return;
-      }
       if (inflight.has(requestId)) return;
       if (inflight.size >= MAX_INFLIGHT_MUTATIONS) {
         postMutateResult(requestId, false, 'Too many changes at once — try again in a moment.');
@@ -268,5 +261,5 @@ export function useArtifactDataBridge({
       window.removeEventListener('message', onMessage);
       refreshRef.current = null;
     };
-  }, [requirements, canWrite, appId, previewRef, refreshRef, actionGateRef]);
+  }, [requirements, canWrite, appId, previewRef, refreshRef]);
 }

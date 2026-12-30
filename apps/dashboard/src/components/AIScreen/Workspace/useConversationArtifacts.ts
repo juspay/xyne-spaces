@@ -10,6 +10,8 @@ import {
   type ConversationArtifact,
   type ConversationArtifactPatch,
   type ConversationArtifactsList,
+  type PanelFocusCommand,
+  type ThreadPreference,
 } from '../../../services/XyneAI/XyneAIArtifactsService';
 import { subscribeToArtifactChanges } from './artifactStream';
 
@@ -57,6 +59,7 @@ function refreshSoon(queryClient: QueryClient, conversationId: string, shown: bo
 }
 
 const NO_ARTIFACTS: ConversationArtifact[] = [];
+const NO_COMMANDS: PanelFocusCommand[] = [];
 
 function withArtifacts(
   list: ConversationArtifactsList | undefined,
@@ -67,6 +70,8 @@ function withArtifacts(
 
 export interface ConversationArtifactsResult {
   artifacts: ConversationArtifact[];
+  commands: PanelFocusCommand[];
+  preference: ThreadPreference | null;
   isLoading: boolean;
   isError: boolean;
   retry: () => void;
@@ -148,6 +153,8 @@ export function useConversationArtifacts(
 
   return {
     artifacts: query.data?.artifacts ?? NO_ARTIFACTS,
+    commands: query.data?.commands ?? NO_COMMANDS,
+    preference: query.data?.preference ?? null,
     isLoading: query.isLoading,
     isError: query.isError,
     retry: () => void query.refetch(),

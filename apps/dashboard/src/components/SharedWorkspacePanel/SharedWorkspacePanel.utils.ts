@@ -64,6 +64,26 @@ export function showHomeTab(state: PanelTabsState, id: string): PanelTabsState {
   return home ? activateTab(state, home.id) : openHomeTab(state, id);
 }
 
+export function tabToClose(
+  state: PanelTabsState,
+  name: string,
+  namesOf: (tab: PanelTab) => readonly string[],
+): string | null {
+  const wanted = name.trim().toLowerCase();
+  if (!wanted) return state.tabs.some(tab => tab.id === state.activeId) ? state.activeId : null;
+  const named = state.tabs.map(tab => ({
+    id: tab.id,
+    names: namesOf(tab)
+      .map(tabName => tabName.trim().toLowerCase())
+      .filter(Boolean),
+  }));
+  return (
+    named.find(tab => tab.names.includes(wanted))?.id ??
+    named.find(tab => tab.names.some(tabName => tabName.includes(wanted)))?.id ??
+    null
+  );
+}
+
 export function openArtifactTab(
   state: PanelTabsState,
   artifactId: string,

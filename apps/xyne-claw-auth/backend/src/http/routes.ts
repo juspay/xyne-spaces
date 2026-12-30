@@ -67,6 +67,7 @@ import { artifactStreamRouter } from "../routes/artifact-stream.js";
 import { connectorsInternalRouter } from "../routes/connectors-internal.js";
 import { providersInternalRouter } from "../routes/providers-internal.js";
 import { agentCreateCheckRouter } from "../routes/agent-create-check.js";
+import { panelInternalRouter } from "../routes/panel-internal.js";
 import { finishFromApp, oauthFinishRouter } from "../lib/oauth-state.js";
 import { OAUTH_CONNECTORS } from "../routes/oauth-token.js";
 import { dailyBriefRouter } from "../routes/daily-brief.js";
@@ -226,6 +227,7 @@ function mountCoreApi(app: Express): void {
   app.use(`${BASE}/internal/providers`, requireAgentRun, providersInternalRouter); // AI provider availability for a run's user (the run's token)
   app.use(`${BASE}/internal/llm-usage`, requireRuntime, usageInternalRouter); // claw runtime's LLM usage reports (runtime only)
   app.use(`${BASE}/internal/agent-create`, requireAgentRun, agentCreateCheckRouter); // create-agent draft check for a run's user (the run's token)
+  app.use(`${BASE}/internal/panel`, requireAgentRun, panelInternalRouter); // the three thread-panel tools of a run's own thread (the run's token)
   // A running agent acting for its user: every route here is guarded by
   // requireAgentRun (runtime assertion + the run's token). Mounted before the
   // catch-all `${BASE}/internal` run router (mountRunAndWebhooks).

@@ -6,7 +6,6 @@ import {
   type XyneAppContext,
 } from './artifactData.constants';
 import type { PreviewClientRef } from './useArtifactDataBridge';
-import { actionsAllowed, type ActionGateRef } from './artifactActionGate';
 import {
   navigateFromApp,
   registerRunningApp,
@@ -25,7 +24,6 @@ interface BridgeArgs {
   appId?: string;
   /** The build declares `overlay` (xyne.json `surfaces`). */
   isOverlayApp: boolean;
-  actionGateRef?: ActionGateRef;
 }
 
 /**
@@ -44,7 +42,6 @@ export function useArtifactSurfaceBridge({
   contextRef,
   appId,
   isOverlayApp,
-  actionGateRef,
 }: BridgeArgs): void {
   useEffect(() => {
     const appWindow = (): Window | null =>
@@ -99,13 +96,11 @@ export function useArtifactSurfaceBridge({
         case 'navigate':
           // Nobody can click an overlay, so a navigation from one is never the
           // viewer's; it would only move the page out from under them.
-          if (surface !== 'overlay' && message.target && actionsAllowed(actionGateRef)) {
-            navigateFromApp(message.target);
-          }
+          if (surface !== 'overlay' && message.target) navigateFromApp(message.target);
           return;
         case 'overlay-set':
           // An unsaved artifact has no id to run as an overlay.
-          if (!appId || !actionsAllowed(actionGateRef)) return;
+          if (!appId) return;
           if (!message.enabled) turnOffOverlayFor(appId);
           else if (surface === 'library' && isOverlayApp) previewOverlay(appId);
           return;
@@ -113,8 +108,7 @@ export function useArtifactSurfaceBridge({
           followPointer(surface === 'overlay' && message.enabled === true);
           return;
         case 'broadcast':
-          if (appId && actionsAllowed(actionGateRef))
-            relayBroadcast(appId, source, message.payload);
+          if (appId) relayBroadcast(appId, source, message.payload);
           return;
         default:
           return;
@@ -128,5 +122,5 @@ export function useArtifactSurfaceBridge({
       if (pointerFrame) cancelAnimationFrame(pointerFrame);
       unregister?.();
     };
-  }, [previewRef, contextRef, appId, isOverlayApp, actionGateRef]);
+  }, [previewRef, contextRef, appId, isOverlayApp]);
 }

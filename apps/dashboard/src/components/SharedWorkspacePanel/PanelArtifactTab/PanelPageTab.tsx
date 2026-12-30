@@ -13,11 +13,15 @@ export function PanelPageTab({
   item: WorkspaceItem;
   shown: boolean;
 }): ReactElement {
-  const [opened, setOpened] = useState(() => openedPages.has(item.id));
+  const address = item.url ?? '';
+  const [openedAddress, setOpenedAddress] = useState<string | null>(() =>
+    openedPages.has(address) ? address : null,
+  );
   const open = useCallback((): void => {
-    openedPages.add(item.id);
-    setOpened(true);
-  }, [item.id]);
+    openedPages.add(address);
+    setOpenedAddress(address);
+  }, [address]);
+  const opened = address !== '' && (openedAddress === address || openedPages.has(address));
   if (opened) {
     return <AiBrowserItemView item={item} shown={shown} />;
   }
@@ -26,7 +30,7 @@ export function PanelPageTab({
       <PreviewMessage
         icon={<Globe className='size-10 text-muted-foreground' />}
         title='Open this page?'
-        body={item.url ?? ''}
+        body={address}
         actions={[
           { label: 'Open page', onClick: open, primary: true, trackName: 'PanelPageOpened' },
         ]}

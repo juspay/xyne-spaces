@@ -24,7 +24,6 @@ import {
 } from './artifactData.constants';
 import type { PreviewClientRef } from './useArtifactDataBridge';
 import { pollRunUntilSettled } from './pollRunUntilSettled';
-import { ACTION_GATE_MESSAGE, actionsAllowed, type ActionGateRef } from './artifactActionGate';
 
 interface AgentBridgeArgs {
   /** Which app this is. Both fields may be absent for a preview that has not
@@ -37,7 +36,6 @@ interface AgentBridgeArgs {
   /** Shows, or with null takes away, the host's step for approving this browser (ArtifactApproval).
    *  A ref, so it never re-renders the sandbox. */
   approvalRef: MutableRefObject<((need: ArtifactApprovalNeed | null) => void) | null>;
-  actionGateRef?: ActionGateRef;
 }
 
 /**
@@ -74,7 +72,6 @@ export function useArtifactAgentBridge({
   canInvokeAgents,
   previewRef,
   approvalRef,
-  actionGateRef,
 }: AgentBridgeArgs): void {
   useEffect(() => {
     if (!canInvokeAgents) {
@@ -420,10 +417,6 @@ export function useArtifactAgentBridge({
 
     async function startRun(key: string, prompt: string, agentSlug?: string): Promise<void> {
       const state = stateFor(key);
-      if (!actionsAllowed(actionGateRef)) {
-        postEvent(key, { kind: 'error', error: ACTION_GATE_MESSAGE });
-        return;
-      }
       state.started += 1;
       state.status = 'starting';
       state.output = '';
@@ -461,7 +454,7 @@ export function useArtifactAgentBridge({
 
     async function cancelRun(key: string): Promise<void> {
       const state = stateFor(key);
-      if (!state.runId || !actionsAllowed(actionGateRef)) return;
+      if (!state.runId) return;
       try {
         await cancelArtifactAppAgentRun(state.runId);
       } catch {
@@ -504,7 +497,7 @@ export function useArtifactAgentBridge({
         state.watcher?.abort();
       });
     };
-  }, [appId, attachmentId, canInvokeAgents, previewRef, approvalRef, actionGateRef]);
+  }, [appId, attachmentId, canInvokeAgents, previewRef, approvalRef]);
 }
 
 /**

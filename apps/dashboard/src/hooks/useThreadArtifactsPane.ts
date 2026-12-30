@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import type { PanelTabCommand } from '../services/XyneAI/XyneAIArtifactsService';
 import type {
   PanelFile,
   PanelRequest,
@@ -147,6 +148,14 @@ export const announceThreadFile = (conversationId: string, file: PanelFile): voi
 export const announceThreadCard = (conversationId: string, card: PanelCardRef): void => {
   queueRequest(conversationId, { kind: 'card', card }, { preference: 'open', hasLinks: true });
   requestShow();
+};
+
+export const announceThreadBrowser = (conversationId: string): void => {
+  queueRequest(conversationId, { kind: 'link', url: null }, { preference: 'open', hasLinks: true });
+};
+
+export const sendThreadPanelCommand = (conversationId: string, command: PanelTabCommand): void => {
+  queueRequest(conversationId, { kind: 'command', command });
 };
 
 export const consumeThreadPanelQueue = (conversationId: string, throughSeq: number): void => {

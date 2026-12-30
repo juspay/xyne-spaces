@@ -39,6 +39,7 @@ export const CardHeader: React.FC<{
   trackCategory?: string;
   trackName?: string;
   className?: string;
+  wrapTitle?: boolean;
 }> = ({
   icon,
   title,
@@ -49,11 +50,19 @@ export const CardHeader: React.FC<{
   trackCategory = 'ARTIFACT_CARD',
   trackName = 'EXPAND_ARTIFACT',
   className,
+  wrapTitle = false,
 }) => {
   const content = (
     <>
       {icon && <CardTitleIcon>{icon}</CardTitleIcon>}
-      <span className='min-w-0 truncate font-medium text-foreground'>{title}</span>
+      <span
+        className={cn(
+          'min-w-0 font-medium text-foreground',
+          wrapTitle ? 'wrap-break-word' : 'truncate',
+        )}
+      >
+        {title}
+      </span>
       {meta && (
         <span className='flex shrink-0 items-center gap-2 text-xs text-muted-foreground'>
           {meta}
@@ -97,6 +106,9 @@ export const CardFooter: React.FC<{ children: React.ReactNode; className?: strin
 
 export const CARD_PRIMARY_BUTTON =
   'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 text-sm font-medium leading-[1.2] text-foreground transition-colors hover:bg-foreground/3 disabled:cursor-not-allowed disabled:opacity-60';
+
+export const CARD_DESTRUCTIVE_BUTTON =
+  'inline-flex items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-sm font-medium leading-[1.2] text-destructive transition-colors hover:bg-destructive/15 disabled:cursor-not-allowed disabled:opacity-60';
 
 export const CARD_SECONDARY_BUTTON =
   'inline-flex items-center gap-1.5 rounded-lg border border-transparent px-2 py-1.5 text-sm font-medium leading-[1.2] text-muted-foreground transition-colors hover:bg-foreground/4 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60';

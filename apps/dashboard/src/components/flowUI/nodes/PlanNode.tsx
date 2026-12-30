@@ -246,6 +246,7 @@ const ProposedPlan: React.FC<{
     <CardShell style={node.style}>
       <PlanHeader
         title={props.title}
+        wrapTitle={!terminal}
         meta={
           terminal ? (
             <span className={cn(rejected && 'text-destructive')}>
@@ -260,7 +261,7 @@ const ProposedPlan: React.FC<{
         onExpand={insidePreview ? undefined : (): void => setExpanded(true)}
       />
       <div className={cn('flex flex-col gap-2 px-4 pb-3', terminal && 'opacity-60')}>
-        {props.desc && <PlanDesc text={props.desc} />}
+        {props.desc && <PlanDesc text={props.desc} full={!terminal} />}
         <div className='flex flex-col gap-0.5'>
           {props.todos.map(todo => (
             <button
@@ -471,9 +472,11 @@ const PlanHeader: React.FC<{
   meta: React.ReactNode;
   onExpand?: (() => void) | undefined;
   actions?: React.ReactNode;
-}> = ({ title, meta, onExpand, actions }) => (
+  wrapTitle?: boolean;
+}> = ({ title, meta, onExpand, actions, wrapTitle = false }) => (
   <CardHeader
     className='px-4 py-2.5'
+    wrapTitle={wrapTitle}
     icon={<ListCheck size={16} aria-label='Plan' />}
     title={title}
     meta={meta}
@@ -485,8 +488,15 @@ const PlanHeader: React.FC<{
   />
 );
 
-const PlanDesc: React.FC<{ text: string }> = ({ text }) => (
-  <p className='line-clamp-2 text-xs leading-4 text-muted-foreground'>{text}</p>
+const PlanDesc: React.FC<{ text: string; full?: boolean }> = ({ text, full = false }) => (
+  <p
+    className={cn(
+      'text-xs leading-4 text-muted-foreground',
+      full ? 'wrap-break-word whitespace-pre-line' : 'line-clamp-2',
+    )}
+  >
+    {text}
+  </p>
 );
 
 const DotSlot: React.FC<{ children: React.ReactNode }> = ({ children }) => (

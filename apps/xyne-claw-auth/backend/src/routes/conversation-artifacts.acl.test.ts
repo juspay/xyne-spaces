@@ -13,9 +13,15 @@ const state = vi.hoisted(() => ({
   // Spaces-side ACL: `${conversationId}|${spacesUserId}` pairs that may access.
   spacesAccess: new Set<string>(),
   accessChecks: [] as Array<{ conversationId: string; userId: string }>,
+  panelCommands: [] as Array<Record<string, unknown>>,
+  preference: null as string | null,
   workspaceId: "ws-1" as string | null,
 }));
 
+vi.mock("../lib/panel-focus.js", () => ({
+  readPanelCommands: vi.fn(async () => state.panelCommands),
+  readThreadPreference: vi.fn(async () => state.preference),
+}));
 vi.mock("../lib/spaces-db.js", () => ({
   getWorkspaceIdForUser: vi.fn(async () => state.workspaceId),
   requestWorkspaceHint: () => undefined,
@@ -131,6 +137,8 @@ describe("conversation artifact route authorization", () => {
     // Spaces admits both writers to the thread (a thread follows conversation.read).
     state.spacesAccess = new Set(["cconv10000000000000000000|user-a", "cconv10000000000000000000|user-b"]);
     state.accessChecks = [];
+    state.panelCommands = [];
+    state.preference = null;
     state.workspaceId = "ws-1";
     vi.clearAllMocks();
   });
@@ -201,11 +209,31 @@ describe("conversation artifact route authorization", () => {
     expect(Object.values(await appsFor("user-b")).every((appId) => appId === null)).toBe(true);
   });
 
+  it("sends the thread's panel commands and preference to a member who can read it", async () => {
+    state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+    state.preference = "open";
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-b" });
+    expect(listed.body["commands"]).toEqual([{ home: true }, { closeTab: "Plan" }]);
+    expect(listed.body["preference"]).toBe("open");
+  });
+
+  it("keeps the thread's panel commands and preference from a user Spaces denies", async () => {
+    state.panelCommands = [{ home: true }, { closeTab: "Plan" }];
+    state.preference = "open";
+    const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-e" });
+    expect(listed.status).toBe(200);
+    expect(listed.body["artifacts"]).toEqual([]);
+    expect(listed.body).not.toHaveProperty("commands");
+    expect(listed.body).not.toHaveProperty("preference");
+  });
+
   it("keeps a removed member who once posted to their own items", async () => {
     state.spacesAccess.delete("cconv10000000000000000000|user-b");
     state.tables["ConversationArtifact"]!.push(artifact({ id: "art-own", refId: "pv-3", createdByUserId: "user-b" }));
+    state.panelCommands = [{ home: true }];
     const listed = await requestJson("GET", "/?conversationId=cconv10000000000000000000", { userId: "user-b" });
     expect(listed.body["artifacts"].map((a: { id: string }) => a.id)).toEqual(["art-own"]);
+    expect(listed.body).not.toHaveProperty("commands");
     expect((await requestJson("GET", "/art-1", { userId: "user-b" })).status).toBe(404);
     expect((await requestJson("GET", "/art-own", { userId: "user-b" })).status).toBe(200);
   });

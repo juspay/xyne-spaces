@@ -14,7 +14,7 @@ vi.mock('../../../services/claw/artifactAppsService', () => ({
   publishArtifactApp,
   unpublishArtifactApp,
 }));
-vi.mock('./ReactArtifactView', () => ({
+vi.mock('./ReactArtifactDisabled', () => ({
   ReactArtifactView: ({
     titleSlot,
     headerActions,

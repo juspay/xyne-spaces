@@ -15,7 +15,6 @@ import { screenUploadFiles } from "../lib/upload-screening.js";
 import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
-import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { baseConversationId } from "../lib/conversation-access.js";
 import { refusalStatus } from "../lib/http.js";
@@ -592,7 +591,6 @@ async function persistAssistantResult(args: {
             ...(attachmentMetadata ? { metadata: attachmentMetadata as import("@prisma/client").Prisma.InputJsonValue } : {}),
           },
         });
-        queueAgentFileThumbnail(row, buffer);
         const reactArtifactMeta =
           attachmentMetadata && typeof attachmentMetadata === "object"
             ? attachmentMetadata["reactArtifact"]

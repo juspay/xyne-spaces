@@ -8,6 +8,7 @@ import {
   announceThreadLink,
   consumeThreadPanelQueue,
   dropThreadPanelRequests,
+  sendThreadPanelCommand,
   useThreadArtifactsPane,
 } from '../useThreadArtifactsPane';
 
@@ -21,7 +22,8 @@ function Probe({ id }: { id: string }): null {
 
 const describeRequest = (request: PanelRequest): string => {
   if (request.kind === 'artifact') return `artifact:${request.artifactId}`;
-  if (request.kind === 'link') return `link:${request.url}`;
+  if (request.kind === 'link') return `link:${request.url ?? ''}`;
+  if (request.kind === 'command') return `command:${JSON.stringify(request.command)}`;
   return request.kind;
 };
 
@@ -70,17 +72,17 @@ it('keeps every link when several arrive together', () => {
   ]);
 });
 
-it('keeps links and artifacts in the order they were sent', () => {
+it('keeps tab commands, links and artifacts in the order they were sent', () => {
   act(() => root.render(<Probe id='order-thread' />));
   act(() => {
-    announceThreadLink('order-thread', 'https://a.example');
+    sendThreadPanelCommand('order-thread', { closeTab: 'this' });
     announceNewThreadArtifact('order-thread', 'report');
-    announceThreadLink('order-thread', 'https://b.example');
+    announceThreadLink('order-thread', 'https://a.example');
   });
   expect(pending.map(describeRequest)).toEqual([
-    'link:https://a.example',
+    'command:{"closeTab":"this"}',
     'artifact:report',
-    'link:https://b.example',
+    'link:https://a.example',
   ]);
   expect(pending.map(request => request.seq)).toEqual(
     [...pending.map(request => request.seq)].sort((a, b) => a - b),

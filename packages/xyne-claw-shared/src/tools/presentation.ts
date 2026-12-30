@@ -42,6 +42,7 @@ export const PRESENTATION_TOOL_SOURCES: ReadonlySet<string> = new Set([
   "custom:code-artifacts",
   // ask-user-question
   "custom:ask-question",
+  "custom:open-in-panel",
 ]);
 
 /** Catalog source label used for presentation tools in the fast-mode catalog. */

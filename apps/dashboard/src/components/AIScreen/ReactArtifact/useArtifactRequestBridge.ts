@@ -10,12 +10,6 @@ import { decryptResponseText } from '../../../services/encryptionInterceptors';
 import { forgetRules, isStaleManifestReply, SDK_MUTATE_PATH } from './sdkMutationEncryption';
 import { encryptSdkRequest } from './sdkRequestEncryption';
 import {
-  ACTION_GATE_MESSAGE,
-  actionsAllowed,
-  isReadRequest,
-  type ActionGateRef,
-} from './artifactActionGate';
-import {
   canvasMarkdownAddress,
   createCanvasFromMarkdown,
   isCanvasCreate,
@@ -41,7 +35,6 @@ interface BridgeArgs {
   /** The saved app's id. Injected into storage requests so an app can only ever
    *  touch its OWN storage — the app never sets (or can spoof) it. */
   appId?: string;
-  actionGateRef?: ActionGateRef;
 }
 
 /** Storage requests carry appId in their JSON body; the host owns that value. */
@@ -111,7 +104,7 @@ const ENCODED_SLASH = /%(2f|5c)/i;
  * Lives entirely in the effect — nothing enters React state, or the memoised
  * sandbox would tear down and re-bundle (see useArtifactDataBridge).
  */
-export function useArtifactRequestBridge({ previewRef, appId, actionGateRef }: BridgeArgs): void {
+export function useArtifactRequestBridge({ previewRef, appId }: BridgeArgs): void {
   useEffect(() => {
     /** The app's window, resolved at call time — the iframe is replaced on reload. */
     const appWindow = (): Window | null =>
@@ -229,10 +222,6 @@ export function useArtifactRequestBridge({ previewRef, appId, actionGateRef }: B
       const url = resolveUrl(rawUrl);
       if (!url) {
         reply(requestId, 403, {}, '', `Blocked: "${rawUrl}" is not an allowed backend URL.`);
-        return;
-      }
-      if (!isReadRequest(method, url.pathname) && !actionsAllowed(actionGateRef)) {
-        reply(requestId, 403, {}, '', ACTION_GATE_MESSAGE);
         return;
       }
       try {
@@ -391,5 +380,5 @@ export function useArtifactRequestBridge({ previewRef, appId, actionGateRef }: B
       for (const controller of streams.values()) controller.abort();
       streams.clear();
     };
-  }, [previewRef, appId, actionGateRef]);
+  }, [previewRef, appId]);
 }

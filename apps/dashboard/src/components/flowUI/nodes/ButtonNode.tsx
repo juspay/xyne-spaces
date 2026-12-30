@@ -3,7 +3,11 @@ import { Spinner } from '@xyne/icons';
 import { useFlow } from '../FlowContext';
 import { toast } from 'sonner';
 import { cn } from '../../../utils/classNames';
-import { CARD_PRIMARY_BUTTON, CARD_SECONDARY_BUTTON } from './cardPrimitives';
+import {
+  CARD_DESTRUCTIVE_BUTTON,
+  CARD_PRIMARY_BUTTON,
+  CARD_SECONDARY_BUTTON,
+} from './cardPrimitives';
 import type { FlowComponent } from '@xyne/shared';
 
 interface ButtonNodeProps {
@@ -61,7 +65,12 @@ export const ButtonNode: React.FC<ButtonNodeProps> = ({ node }) => {
     return false;
   };
 
-  const className = props?.variant === 'primary' ? CARD_PRIMARY_BUTTON : CARD_SECONDARY_BUTTON;
+  const className =
+    props?.variant === 'primary'
+      ? CARD_PRIMARY_BUTTON
+      : props?.variant === 'destructive'
+        ? CARD_DESTRUCTIVE_BUTTON
+        : CARD_SECONDARY_BUTTON;
 
   return (
     <button
