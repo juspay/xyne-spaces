@@ -1,5 +1,7 @@
--- AlterTable
-ALTER TABLE "workflow"."workflow_execution_states" ADD COLUMN     "workflowVersion" INTEGER;
+-- AlterTable. Every run so far is on version 1, by a default dropped at once: an UPDATE would hold this table's lock while
+-- it rewrites every run. Automations' runs get it too; nothing reads it there.
+ALTER TABLE "workflow"."workflow_execution_states" ADD COLUMN     "workflowVersion" INTEGER DEFAULT 1;
+ALTER TABLE "workflow"."workflow_execution_states" ALTER COLUMN "workflowVersion" DROP DEFAULT;
 
 -- CreateTable
 CREATE TABLE "workflow"."workflow_versions" (
@@ -32,8 +34,3 @@ WHERE "workflowType" = 'Workflow';
 
 -- A workflow is on, off or deleted; the rest is its version's.
 UPDATE "public"."workflows" SET "status" = 'DISABLED' WHERE "workflowType" = 'Workflow' AND "status" NOT IN ('ACTIVE', 'DISABLED', 'ARCHIVED');
-
--- Every run so far is on version 1.
-UPDATE "workflow"."workflow_execution_states" AS s SET "workflowVersion" = 1
-FROM "workflow"."workflow_executions" AS e
-WHERE e."id" = s."workflowExecutionId" AND e."workflowType" = 'Workflow';

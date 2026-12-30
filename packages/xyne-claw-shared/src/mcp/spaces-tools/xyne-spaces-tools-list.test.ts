@@ -1207,7 +1207,7 @@ describe("workflow tools", () => {
   });
 
   it("names what a write made in its facts, the only part an approved call answers with", async () => {
-    mocks.spacesFetch.mockResolvedValueOnce({ executionId: "e7" }).mockResolvedValueOnce({ name: "gh", credType: "pat", authType: "token", status: "ACTIVE" });
+    mocks.spacesFetch.mockResolvedValueOnce({ id: "w1", liveVersion: 1 }).mockResolvedValueOnce({ executionId: "e7" }).mockResolvedValueOnce({ name: "gh", credType: "pat", authType: "token", status: "ACTIVE" });
     expect((await text("spaces-workflow-run", { workflowId: "w1" })).meta).toEqual({ facts: { id: "e7", kind: "workflow-run" } });
     expect((await text("spaces-workflow-credential-create", { name: "gh", credType: "pat", values: { token: "x" } })).meta).toEqual({ facts: { id: "gh", kind: "workflow-credential" } });
   });
@@ -1429,20 +1429,22 @@ describe("flow tools", () => {
       reply: { options: [{ id: "o1", label: "Billing", kind: "next" }], text: { allowed: true } },
       events: [],
     };
-    mocks.spacesFetch.mockResolvedValue(turn);
+    // Nothing published yet: the conversation runs the draft.
+    mocks.spacesFetch.mockResolvedValueOnce({ id: "w1", liveVersion: null }).mockResolvedValue(turn);
     // The start answers an approved call with the conversation's id alone.
     const started = await call("spaces-workflow-run", { action: "start-conversation", workflowId: "w1", context: { plan: "pro" } });
     expect(started._meta).toEqual({ facts: { id: "c1", kind: "workflow-conversation" } });
-    expect(JSON.parse(mocks.spacesFetch.mock.calls[0]?.[1].body)).toEqual({ stream: false, workflowId: "w1", context: { plan: "pro" } });
+    expect(mocks.spacesFetch.mock.calls[1]?.[0]).toContain("/conversations?draft=1");
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[1]?.[1].body)).toEqual({ stream: false, workflowId: "w1", context: { plan: "pro" } });
     // Reading the open turn: the conversation's id and nothing else.
     const r = (await call("spaces-flow-converse", { conversationId: "c1" })).content[0]?.text ?? "";
     expect(r).toContain("conversation c1 [awaiting_reply] turnId=t1");
     expect(r).toContain("choice o1 — Billing");
-    expect(JSON.parse(mocks.spacesFetch.mock.calls[1]?.[1].body)).toEqual({ stream: false, conversationId: "c1" });
+    expect(JSON.parse(mocks.spacesFetch.mock.calls[2]?.[1].body)).toEqual({ stream: false, conversationId: "c1" });
     // Converse cannot start one, and an answer without its turn would be ignored by the backend: both refused here.
     expect((await call("spaces-flow-converse", { workflowId: "w1" })).isError).toBe(true);
     expect((await call("spaces-flow-converse", { conversationId: "c1", choice: "o1" })).isError).toBe(true);
-    expect(mocks.spacesFetch).toHaveBeenCalledTimes(2);
+    expect(mocks.spacesFetch).toHaveBeenCalledTimes(3);
     mocks.spacesFetch.mockReset();
   });
 

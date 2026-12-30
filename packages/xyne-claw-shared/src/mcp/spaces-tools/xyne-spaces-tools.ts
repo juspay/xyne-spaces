@@ -9134,7 +9134,7 @@ interface WorkflowRow {
   editable?: { version: number; status: string; config: string } | null;
 }
 
-/** On, off, or a draft when nothing was published yet. */
+/** On, off, or a draft when nothing was published yet; where that draft stands only on a single read. */
 const wfStatus = (w: WorkflowRow): string => (w.liveVersion === null ? (w.editable?.status ?? "DRAFT") : w.status);
 
 const wfRow = (w: WorkflowRow, tz: string): string =>
@@ -9260,7 +9260,7 @@ const spacesWorkflowsList: ToolDef = {
     properties: {
       folderId: { type: "string", description: "Only this folder (from spaces-workflow-folders)." },
       nameContains: { type: "string", description: "Keep workflows whose name contains this text." },
-      status: { type: "string", description: "Keep workflows in this status, e.g. ACTIVE, DRAFT, DISABLED, PENDING_APPROVAL." },
+      status: { type: "string", description: "Keep workflows in this status: ACTIVE, DISABLED, or DRAFT (never published). Whether edits wait for approval is on spaces-workflow-get." },
       timeZone: wfTzProp,
       limit: { type: "number", minimum: 1, maximum: 200, default: 25, description: "Page size (default 25)." },
       cursor: { type: "string", description: "nextCursor from a previous call." },
@@ -9272,6 +9272,7 @@ const spacesWorkflowsList: ToolDef = {
     if (wfStr(args["folderId"])) q.set("folderId", wfStr(args["folderId"]));
     const needle = wfStr(args["nameContains"]).toLowerCase();
     const status = wfStr(args["status"]).toUpperCase();
+    if (status && !["ACTIVE", "DISABLED", "DRAFT"].includes(status)) return err("status must be ACTIVE, DISABLED or DRAFT. Whether edits wait for approval or were rejected is on spaces-workflow-get.");
     let cursor = wfStr(args["cursor"]);
     const rows: WorkflowRow[] = [];
     // A name or status filter scans on until it has a page of matches (at most WF_MAX_SCAN_PAGES pages).
@@ -9476,7 +9477,7 @@ const spacesWorkflowSave: ToolDef = {
       body["metadata"] = { ...(wfIsObj(args["metadata"]) ? args["metadata"] : {}), ...draft.metadata };
     } else if (!config) return err("config must be an object (or pass conversational for a conversational flow)");
     const w = (await wfCall("/workflows", body)) as WorkflowRow;
-    const flow = flowOf(wfParsed(w.config));
+    const flow = flowOf(wfEdited(w));
     return withFacts(ok(`Created workflow ${w.id} "${String(body["name"])}" with status ${wfStatus(w)}.${flow ? `\n\n${CONVERSATIONAL_FLOW_KIND}:\n${flowDescribe(flow)}` : ""}`), { id: w.id, kind: "workflow" });
   }),
 };

@@ -7,7 +7,7 @@ import type { DbTx } from '@/database/db';
 import { logger } from '@/utils/logger';
 import { APPROVAL_STEP, gateKey } from '@/workflowsV2/permissions';
 import type { StepAssigneeMap } from '@/workflowsV2/stepAssignees';
-import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
+import { TERMINAL_EXECUTION_STATUSES, WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { isEditable } from '@/workflowsV2/utils';
 import { VersionStatus, type ExecutionOrigin, type ResourceAttributes } from '@xyne/workflow-sdk';
 
@@ -92,7 +92,7 @@ function withVersionsLocked<T>(
   patch: Prisma.WorkflowUpdateManyMutationInput,
   write: (tx: DbTx, at: { workspaceId: string; newest: WorkflowVersion | null; live: number | null }) => Promise<T>,
 ): Promise<T | null> {
-  return transaction(['Workflow', 'WorkflowVersion', 'WorkflowResourcePermission', 'User'], `${why}; tx is not ACL-wrapped`, db, async (tx) => {
+  return transaction(['Workflow', 'WorkflowVersion', 'WorkflowExecution', 'WorkflowResourcePermission', 'User'], `${why}; tx is not ACL-wrapped`, db, async (tx) => {
     const row = await tx.workflow.findFirst({ where: { ...where, id }, select: { workspaceId: true } });
     if (!row) return null;
     const { workspaceId } = row;
@@ -170,7 +170,18 @@ export async function publishVersionTx(
       where: { workspaceId, workflowId_version: { workflowId: id, version } },
       data: { status: VersionStatus.ACTIVE, title, publishedAt: new Date() },
     });
-    await syncStepAssigneesTx(tx, workspaceId, id, assigneesOf(newest.config), idsIn(newest.config));
+    // A run still under way on an earlier version may wait on a step this one dropped: its approvers stay until the
+    // next publish that finds no such run. With none, they lose their access to the workflow's runs now.
+    const older = await tx.workflowExecution.findFirst({
+      where: {
+        workspaceId,
+        workflowId: id,
+        status: { notIn: [...TERMINAL_EXECUTION_STATUSES, 'SKIPPED'] },
+        workflowExecutionState: { workflowVersion: { lt: version } },
+      },
+      select: { id: true },
+    });
+    await syncStepAssigneesTx(tx, workspaceId, id, assigneesOf(newest.config), older ? idsIn(newest.config) : undefined);
     return true;
   });
   return done ?? false;

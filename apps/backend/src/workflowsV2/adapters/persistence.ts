@@ -386,23 +386,25 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
    * Workflows awaiting review, latest submission first: read from the versions that wait, whose
    * last write was their submission.
    *
-   * Keyset-paged on the row's own key via Prisma's `cursor`, not on the timestamp: two submitted in
-   * the same millisecond are ordinary (a batch, a script), and a `lt` would drop one of them.
+   * Keyset-paged on that time and the workflow's id, not through Prisma's `cursor`: a row decided on
+   * since would end the list there.
    */
   async listPendingWorkflows(filter: XyneFilter, params: CursorPage): Promise<Paged<PendingWorkflowRecord>> {
-    const [afterWorkflow, afterVersion] = (params.cursor !== undefined && decodeSeek(params.cursor)) || [];
+    const [at, afterWorkflow] = (params.cursor !== undefined && decodeSeek(params.cursor)) || [];
+    const updatedAt = new Date(Number(at));
+    if (params.cursor !== undefined && (Number.isNaN(updatedAt.getTime()) || afterWorkflow === undefined)) return { items: [] };
     const rows = await db.workflowVersion.findMany({
       where: {
         workspaceId: filter.workspaceId,
         status: VersionStatus.PENDING_APPROVAL,
         workflow: { AND: [await visibleWorkflowsWhere(filter), NOT_ARCHIVED] },
+        ...(afterWorkflow !== undefined
+          ? { OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, workflowId: { lt: afterWorkflow } }] }
+          : {}),
       },
       include: { workflow: { include: WITH_LIVE_VERSION } },
       // `workflowId` breaks ties, which is what makes the cursor stable.
       orderBy: [{ updatedAt: 'desc' }, { workflowId: 'desc' }],
-      ...(afterWorkflow !== undefined
-        ? { cursor: { workflowId_version: { workflowId: afterWorkflow, version: Number(afterVersion) } }, skip: 1 }
-        : {}),
       // One extra row answers "is there another page?" without a second count.
       take: params.limit + 1,
     });
@@ -411,7 +413,7 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
     const page = hasMore ? rows.slice(0, params.limit) : rows;
     const items = page.map(({ workflow, ...version }) => ({ ...toWorkflowRecord(workflow), editable: toEditableVersion(version) }));
     const last = page.at(-1);
-    return hasMore && last ? { items, nextCursor: encodeSeek([last.workflowId, String(last.version)]) } : { items };
+    return hasMore && last ? { items, nextCursor: encodeSeek([String(last.updatedAt.getTime()), last.workflowId]) } : { items };
   }
 
   /**

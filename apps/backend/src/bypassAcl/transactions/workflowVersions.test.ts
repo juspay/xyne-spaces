@@ -7,7 +7,9 @@ const versionWrites: unknown[] = [];
 const updateWorkflow = jest.fn(async (_: unknown) => ({ count: 1 }));
 const deleteApprovers = jest.fn(async (_: unknown) => ({ count: 0 }));
 const createApprovers = jest.fn(async (_: unknown) => ({ count: 1 }));
+let waitingOnOlder: { id: string } | null;
 const tx = {
+  workflowExecution: { findFirst: async () => waitingOnOlder },
   workflow: { findFirst: async () => ({ workspaceId: 'ws1' }), updateMany: updateWorkflow },
   workflowVersion: {
     findFirst: async ({ orderBy }: { orderBy?: unknown }) => (orderBy ? newest : live),
@@ -37,7 +39,7 @@ jest.mock(
 );
 jest.mock('@xyne/shared', () => ({ UserType: { USER: 'USER' } }));
 jest.mock('@/workflowsV2/utils', () => ({ isEditable: (status: string) => status !== 'ACTIVE' && status !== 'ARCHIVED' }));
-jest.mock('@/workflowsV2/constants', () => ({ WORKFLOWS_TYPE: 'Workflow' }));
+jest.mock('@/workflowsV2/constants', () => ({ WORKFLOWS_TYPE: 'Workflow', TERMINAL_EXECUTION_STATUSES: [] }));
 jest.mock('@/workflowsV2/permissions', () => ({
   APPROVAL_STEP: 'approvalStep',
   gateKey: (workflowId: string, stepId: string) => `${workflowId}:${stepId}`,
@@ -55,6 +57,7 @@ const submit = () => setVersionStatusTx('wf', {}, 2, 'DRAFT', 'PENDING_APPROVAL'
 beforeEach(() => {
   jest.clearAllMocks();
   versionWrites.length = 0;
+  waitingOnOlder = { id: 'e1' };
   newest = row();
   live = { version: 1 };
 });
@@ -72,6 +75,12 @@ it('publishes the version it was given after archiving the live one, and leaves 
   expect(createApprovers).toHaveBeenCalledWith(
     expect.objectContaining({ data: [expect.objectContaining({ userId: 'u1', resourceId: 'wf:gate' })] }),
   );
+});
+
+it('drops the approvers of removed steps when no run waits on an older version', async () => {
+  waitingOnOlder = null;
+  await publish();
+  expect(deleteApprovers).toHaveBeenCalledWith({ where: { workspaceId: 'ws1', resourceType: 'approvalStep', resourceId: { startsWith: 'wf:' } } });
 });
 
 it('submits a draft, and changes nothing when it was published or submitted since it was read', async () => {

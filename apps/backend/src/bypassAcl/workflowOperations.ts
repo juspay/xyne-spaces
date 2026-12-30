@@ -95,8 +95,9 @@ export function resumeWorkflowClawCallback(
 
       // A JSON answer is saved as JSON, for a step that asked for one (withJsonResult).
       const run = await persistence.getExecution(executionId);
-      const workflow = run ? await persistence.getWorkflow(run.workflowId) : null;
-      const step = findStepNode(parseConfigOrNull(workflow?.config ?? null), leafStepId(nodePath));
+      // The version the run is on, which may not be the live one.
+      const version = run?.workflowVersion != null ? await persistence.getVersion(run.workflowId, run.workflowVersion) : null;
+      const step = findStepNode(parseConfigOrNull(version?.config ?? null), leafStepId(nodePath));
       const answer = withJsonResult(payload, step?.['config']);
 
       // TODO(phase-10): a system resume path, so this does not depend on a
