@@ -25,7 +25,7 @@ import { getEncryptionProvider } from '@/services/encryption';
 import type { DlpTokenizeRowResult } from '@/services/encryption/types';
 import { mailSchema, messageSchema, ticketSchema } from '@/vespa/src/types';
 import { dlpSettingsOf, type DlpWorkspaceSettings } from './dlpConfig';
-import { DlpServiceError, dlpErrorOf } from './dlpErrors';
+import { DLP_KEY_DESTROYED, DlpServiceError, dlpErrorOf } from './dlpErrors';
 import { dlpMetrics } from './dlpMetrics';
 import { DLP_REGISTRY } from './entityRegistry';
 import { modeOf, stateHash } from './storedValue';
@@ -220,9 +220,11 @@ export async function scanEntity(ref: EntityRef, reason: DlpScanReason, enqueued
     if (cfg.mode === 'enforce' && existingTokens > 0 && !scannedBefore) {
       await refreshCopies(ref, snapshot);
     }
-    const status = cfg.mode === 'audit' ? DlpScanStatus.AUDITED : DlpScanStatus.CLEAN;
+    // Nothing new to tokenize. A text that already holds tokens stays TOKENIZED: a second scan of
+    // a tokenized row must not make it count as clean.
+    const status = cfg.mode === 'audit' ? DlpScanStatus.AUDITED : existingTokens > 0 ? DlpScanStatus.TOKENIZED : DlpScanStatus.CLEAN;
     await setDlpFieldState(ref, { status, mode, found, ruleVersion, hasTokens: existingTokens > 0, tokenCount: existingTokens, lastError: null, scanned: true, resetAttempts: true });
-    dlpMetrics.scanJob(ref.entityType, cfg.mode === 'audit' ? 'audited' : 'clean');
+    dlpMetrics.scanJob(ref.entityType, cfg.mode === 'audit' ? 'audited' : status === DlpScanStatus.TOKENIZED ? 'tokenized' : 'clean');
     return status;
   }
 
@@ -281,6 +283,12 @@ export async function markScanFailed(ref: EntityRef, error: unknown): Promise<vo
     return; // no state row: the sweeper finds the row if it does exist
   }
   const code = error instanceof DlpServiceError ? error.code : 'worker_error';
+  // A destroyed workspace key never comes back: the row is skipped, not retried for ever.
+  if (code === DLP_KEY_DESTROYED) {
+    await setDlpFieldState(ref, { status: DlpScanStatus.SKIPPED, lastError: 'workspace_key_destroyed', nextRetryAt: null, scanned: true, resetAttempts: true });
+    dlpMetrics.scanJob(ref.entityType, 'skipped');
+    return;
+  }
   const previous = await getDlpFieldState(ref);
   // 1 h, 2 h, 4 h … capped at 24 h, so a row that can never be scanned does not loop every hour.
   const retries = Math.max(0, Math.floor((previous?.attempts ?? 0) / 6) - 1);

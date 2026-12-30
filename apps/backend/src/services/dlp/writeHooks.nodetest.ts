@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { config } from '@/config/env';
 import { ProviderRequestError } from '@/services/encryption/provider';
 import { DlpSettingsError, normaliseEmailDomains } from './dlpConfig';
-import { DlpServiceError, dlpErrorOf } from './dlpErrors';
+import { DLP_KEY_DESTROYED, DlpServiceError, dlpErrorOf } from './dlpErrors';
 import { dlpRefsForWrite, dlpWriteOfZeroOp } from './enqueueHooks';
 import { stateHash } from './storedValue';
 
@@ -63,6 +63,8 @@ describe('the Zero hook only works out what was written', () => {
 describe('a failed DLP call', () => {
   it('keeps the encryption service\'s own error code when it is a plain one', () => {
     assert.equal(dlpErrorOf(new ProviderRequestError('x', 502, { code: 'enc_dlp_unavailable' })).code, 'enc_dlp_unavailable');
+    // the encryption service's own codes are upper-case and must survive: a destroyed key is told apart by its code
+    assert.equal(dlpErrorOf(new ProviderRequestError('x', 410, { code: 'ENC_DLP_KEY_DESTROYED' })).code, DLP_KEY_DESTROYED);
     assert.equal(dlpErrorOf(new ProviderRequestError('x', 502, { error: { code: 'kms_unavailable' } })).code, 'kms_unavailable');
   });
   it('never carries text from an answer: anything else becomes a fixed code', () => {

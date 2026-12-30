@@ -45,14 +45,15 @@ export async function recordRevealAttempts(ref: EntityRef, actor: RevealActor, d
 }
 
 /**
- * An attempt the backend allowed but the DLP service refused: the token is not genuine, or not in
- * the text. No value was given. A second row, DENIED, beside the ALLOWED row `attemptId`.
+ * An attempt the backend allowed but that gave no value: the DLP service refused the token (not
+ * genuine, or not in the text), or the value could not be fetched at all (`unavailable`). A
+ * second row, DENIED, beside the ALLOWED row `attemptId`, so the log does not count it as seen.
  */
 export async function recordRevealRejected(
   ref: EntityRef,
   actor: RevealActor,
   decision: TokenDecision,
-  reason: Extract<RevealDenyReason, 'unknown_token' | 'not_present'>,
+  reason: Extract<RevealDenyReason, 'unknown_token' | 'not_present' | 'unavailable'>,
   attemptId: string | undefined,
 ): Promise<void> {
   await db.piiRevealAudit.create({

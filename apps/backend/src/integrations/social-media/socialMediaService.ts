@@ -12,7 +12,6 @@ import { type IngestionOptions } from '@/integrations/core/types';
 import { isSocialMediaPlatform } from './constants';
 import { logger } from '@/utils/logger';
 import { acquireLock, releaseLock } from '@/utils/distributedLock';
-import { auditDlpEgress, dlpRestoreFor } from '@/services/dlp/customerReply';
 import { applyDlpForEgress, dlpEgressOptions } from '@/services/dlp/egress';
 
 export { InteractionReplyValidationError };
@@ -122,35 +121,18 @@ class SocialMediaService {
       select: { name: true },
     });
 
-    // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
-    // when the workspace enforces DLP, any other DLP token as its placeholder.
-    // An UnreadableString body is sent through sendExternal, which sends placeholders.
-    const restore = await dlpRestoreFor(params.workspaceId, params.conversationId, params.userId);
-    const outbound =
-      typeof body === 'string'
-        ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, restore), 'social')
-        : null;
+    // The reply leaves the system: DLP tokens in a plain body go out as placeholders. Real values
+    // are put in only by the encryption service, and this send does not go through it. An
+    // UnreadableString body is sent through sendExternal, which sends placeholders too.
+    const outbound = typeof body === 'string' ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, undefined), 'social') : null;
 
-    // The reveal log row is written whether or not the provider call succeeds.
-    let sent = false;
-    let normalizedReply: Awaited<ReturnType<NonNullable<typeof adapter.sendInteractionReply>>>;
-    try {
-      normalizedReply = await adapter.sendInteractionReply({
-        source,
-        externalThreadId: inboundEmail.externalThreadId,
-        body: outbound ? outbound.text : body,
-        userId: params.userId,
-        authorName: user?.name ?? source.displayName,
-      });
-      sent = true;
-    } finally {
-      await auditDlpEgress(
-        { workspaceId: params.workspaceId, actorUserId: params.userId, entityType: 'conversation', entityId: params.conversationId, destination: `social:${source.sourceType}` },
-        outbound,
-        sent ? 'sent' : 'failed',
-        Boolean(restore),
-      );
-    }
+    const normalizedReply = await adapter.sendInteractionReply({
+      source,
+      externalThreadId: inboundEmail.externalThreadId,
+      body: outbound ? outbound.text : body,
+      userId: params.userId,
+      authorName: user?.name ?? source.displayName,
+    });
 
     const [result] = await externalSourceCore.sync(adapter, source.name, normalizedReply, source);
     if (!result?.entityId) throw new Error('Social media reply was not persisted');

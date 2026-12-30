@@ -12,7 +12,7 @@ import { recordEgressRestore } from './revealAuditService';
  * The restore option for a reply to the customer of `conversationId`, or undefined when the reply
  * must carry placeholders: DLP is not enforcing in the workspace, there is no conversation, or
  * the acting user may see none of its values. Which sends ask for a restore at all is decided by
- * which senders call this: mail replies, social replies and the three app events.
+ * which senders call this: mail replies and the three app events.
  *
  * `actorUserId` is the user the reply is sent for, and it is always named. A person: only the PII
  * types they may see in the conversation are restored, so sending a reply is never a way to read
@@ -49,9 +49,10 @@ export type DlpEgressOutcome = 'sent' | 'failed';
 
 /**
  * The reveal log row for a send that carried real values (basis EGRESS), with how it ended. A row
- * is written when values were restored, and also when a restore was asked for and the send
- * failed: the values may have left before the failure, and the counts may then be unknown (0).
- * Nothing is written for a send that restored nothing and went out. A failure to write is logged
+ * is written when values were restored; when a restore was asked for and the send failed (the
+ * values may have left before the failure, and the counts may then be unknown, 0); and when a
+ * restore was asked for but placeholders went out because the values could not be fetched
+ * (`degraded`). Nothing is written for a send that asked for no restore, or had nothing to restore. A failure to write is logged
  * and never fails or repeats the send.
  */
 export async function auditDlpEgress(
@@ -61,7 +62,10 @@ export async function auditDlpEgress(
   restoreAsked = false,
 ): Promise<void> {
   const restored = counts?.restored ?? 0;
-  if (restored <= 0 && !(outcome === 'failed' && restoreAsked)) {
+  // A restore that was asked for and fell back to placeholders is recorded too: the customer got
+  // `[PHONE]` in place of a value, and this row is the only trace of it.
+  const degraded = restoreAsked && counts?.degraded === true;
+  if (restored <= 0 && !degraded && !(outcome === 'failed' && restoreAsked)) {
     return;
   }
   const { destination, ...entry } = subject;

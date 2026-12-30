@@ -149,6 +149,12 @@ export const dlpRevealTokens = controller(api.dlp.revealTokens, { workspaceScope
     } catch (error) {
       if (error instanceof DlpServiceError) {
         logger.error('[DLP] reveal failed', { entityType: ref.entityType, entityId: ref.entityId, code: error.code });
+        // No value was given: each allowed attempt gets a second row saying so.
+        for (const [index, decision] of decisions.entries()) {
+          if (decision.allowed) {
+            await recordRevealRejected(ref, actor, decision, 'unavailable', auditIds[index]).catch(() => undefined);
+          }
+        }
         throw new ContractError(503, { error: 'DLP is not available', code: 'DLP_UNAVAILABLE' });
       }
       throw error;

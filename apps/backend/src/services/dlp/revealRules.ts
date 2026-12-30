@@ -30,6 +30,8 @@ export type RevealDenyReason =
   | 'no_grant'
   | 'unknown_token'
   | 'not_present'
+  /** The backend allowed it, but the value could not be fetched: no value was given. */
+  | 'unavailable'
   | 'rate_limited';
 
 export interface RevealUser {

@@ -9,7 +9,7 @@
 // last finished step left off, and a step that belongs to a replaced run stops by itself.
 // Rows that already have a scan state are skipped, so starting over is always safe.
 import { randomUUID } from 'crypto';
-import { dlpStatusCountsByEntity, listDlpRowsToScan } from '@/bypassAcl/dlpServices';
+import { dlpStatusCountsByEntity, listDlpRowsToScan, markDlpPending } from '@/bypassAcl/dlpServices';
 import { dlpScanQueue, type DlpBackfillStepJob } from '@/queues/dlpScanQueue';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
@@ -197,6 +197,8 @@ export async function runBackfillStep(job: DlpBackfillStepJob): Promise<void> {
   });
   if (!run.dryRun) {
     const reason: DlpScanReason = run.rescanBefore ? 'backfill-rescan' : 'backfill';
+    // On record first, like a live write: a job lost from here on is picked up again by age.
+    await markDlpPending(page.ids.map(entityId => ({ entityType, entityId, workspaceId })));
     for (const entityId of page.ids) {
       await dlpScanQueue.add({ entityType, entityId, workspaceId }, reason);
     }
