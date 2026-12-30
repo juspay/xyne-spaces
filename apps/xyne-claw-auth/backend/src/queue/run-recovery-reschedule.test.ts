@@ -74,6 +74,14 @@ vi.mock("../lib/run-control.js", () => ({
   runFor: async () => (m.starts++, await m.duringStart?.(), m.started),
   cancelRun: async (id: string) => (m.cancelled.push(id), { status: 200, body: {} }),
 }));
+const lookup = vi.hoisted(() => ({ fails: 0 }));
+vi.mock("../acl/identity.js", async (original) => ({
+  ...(await original<object>()),
+  userPrincipal: async (userId: string, orgId: string) => {
+    if (lookup.fails-- > 0) throw new Error("db down");
+    return { kind: "user", userId, ids: [userId], orgId };
+  },
+}));
 vi.mock("../repositories/index.js", () => ({ agentRunRepository: { startRetry: async () => true, setTask: async () => undefined, failIfRunning: async (id: string) => (m.failedIds.push(id), ++m.failedRows), findBySessionId: async (id: string) => ({ sessionId: id, userId: "user-a", agentSlug: "helper", conversationId: "chat-1", status: saved.row }) } }));
 
 const { readNote, signNote } = await import("../lib/session-note.js");
@@ -178,6 +186,17 @@ describe("a run's watchdog", () => {
   it("puts back a retry that was marked scheduled and lost", async () => {
     keep({ lastHeartbeatAt: 0, retryScheduled: true });
     wait(WATCHDOG, watchdog);
+    await run(WATCHDOG);
+    expect([...m.jobs.keys()]).toEqual([DISPATCH]);
+  });
+
+  it("waits while the run's person can't be read", async () => {
+    keep({ lastHeartbeatAt: 0 });
+    wait(WATCHDOG, watchdog);
+    lookup.fails = 1;
+    await run(WATCHDOG);
+    expect(m.jobs.get(WATCHDOG)).toMatchObject({ data: watchdog });
+    expect(state()).toMatchObject({ retryScheduled: false });
     await run(WATCHDOG);
     expect([...m.jobs.keys()]).toEqual([DISPATCH]);
   });

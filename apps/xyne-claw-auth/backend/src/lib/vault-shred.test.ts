@@ -36,7 +36,7 @@ vi.mock("../repositories/agentRepository.js", () => ({
 }));
 vi.mock("../acl/identity.js", () => ({
   servicePrincipal: (name: string) => ({ kind: "service", name }),
-  userPrincipal: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
+  userPrincipalIn: async (userId: string, orgId: string) => ({ kind: "user", userId, ids: [userId], orgId }),
 }));
 vi.mock("./encryption-scope-token.js", () => ({
   ENCRYPTION_SCOPE_TOKEN_HEADER: "x-claw-scope-token",

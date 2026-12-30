@@ -941,9 +941,18 @@ async function recoveryPrincipal(state: RunRecoveryState): Promise<Principal | n
   return isAgentRunUser(userId) ? agentPrincipal(orgId, agentSlug, state.activeSessionId) : userPrincipal(userId, orgId);
 }
 
+const PERSON_LOOKUP_RETRY_MS = 60_000;
+
 async function processRecoveryJob(job: Job<RunRecoveryJobData>, token?: string): Promise<void> {
   const state = await loadState(job.data.rootSessionId);
-  const principal = state ? await recoveryPrincipal(state) : null;
+  const principal = state
+    ? await recoveryPrincipal(state).catch(async (err: unknown) => {
+        // The lookup failed: the job waits and is tried again.
+        log.warn(`[run-recovery] could not read the run's person root=${job.data.rootSessionId}: ${errMsg(err)}`);
+        await job.moveToDelayed(Date.now() + PERSON_LOOKUP_RETRY_MS, token);
+        throw new DelayedError();
+      })
+    : null;
   const { userId, orgId } = state?.dispatchPayload ?? {};
   if (state?.status === "running" && principal && userId && orgId && !isPersonInOrg(principal)) {
     // Its person has left the org: the run is ended, in the org it was in, and not started again.
