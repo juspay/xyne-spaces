@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { loadCustomTools } from "../src/custom-tools.js";
-import { readsSandboxOnly, sandboxToolsFor } from "../src/read-only-sandbox.js";
+import { readsSandboxOnly, sandboxToolsFor, withoutSelfStarting } from "../src/read-only-sandbox.js";
 import { classifyToolRisk, getAllCustomTools, openPaletteAdmits, SBX_GIT } from "xyne-claw-shared";
 
 /**
@@ -126,12 +126,23 @@ describe("read-only runs", () => {
     expect(left.has("sandbox-read-file")).toBe(true);
   });
 
+  it.each([
+    ["a scheduled run", { scheduled: true, artifactApp: false }, ["schedule-task"]],
+    // Disabled (Artifact apps): create-app, publish-app and read-app-file are not registered.
+    ["an artifact app's run", { scheduled: false, artifactApp: true }, ["schedule-task"]],
+    ["any other run", { scheduled: false, artifactApp: false }, []],
+  ])("%s starts nothing of its own kind", (_what, startedBy, gone) => {
+    const all = load("all");
+    const left = names(withoutSelfStarting(startedBy, all));
+    expect([...names(all)].filter((name) => !left.has(name)).sort()).toEqual(gone);
+  });
+
   // The palette is put together inside /run's handler, so check there that all of it starts from the one list.
   it("take the list before the catalog, the subagents and a delegated agent get their tools", () => {
     const src = readFileSync(new URL("../src/routes/run.ts", import.meta.url), "utf8");
     expect(src).toContain("const restrictedMode = isPlanMode || isDailyBrief || isProactivity;");
-    expect(src).toContain("const customToolDefs = sandboxToolsFor(readOnlySandbox, customToolsResult.tools);");
-    expect(src).toContain('sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools)');
+    expect(src).toContain("const customToolDefs = withoutSelfStarting(startedBy, sandboxToolsFor(readOnlySandbox, customToolsResult.tools));");
+    expect(src).toContain('withoutSelfStarting(startedBy, sandboxToolsFor(calleeMeta["forceReadOnlySandbox"] === "true", calleeCustom.tools))');
     expect(src).not.toContain('"sandbox-run-detached"');
   });
 });

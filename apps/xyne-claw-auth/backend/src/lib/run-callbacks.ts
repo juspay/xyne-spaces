@@ -197,13 +197,13 @@ export function runStreamProgress(run: CallbackRun, streamId: string, body: unkn
   });
 }
 
-/** POST /internal/run-stream/:streamId/callback; `hint` is the URL's `assistantMessageId`. */
-export function runStreamCallback(run: CallbackRun, streamId: string, body: unknown, hint?: string): Promise<CallbackOutcome> {
+/** POST /internal/run-stream/:streamId/callback. */
+export function runStreamCallback(run: CallbackRun, streamId: string, body: unknown): Promise<CallbackOutcome> {
   return asRun(run, body, namedSession, async (claims, b) => {
     const answer = await revealedAnswer(b);
     if (!answer) return UNREVEALED;
     const { handleRunStreamCallback } = await import("../routes/run-stream.js");
-    return handleRunStreamCallback(claims.sid, streamId, answer.stored, answer.delivered, hint);
+    return handleRunStreamCallback(claims.sid, streamId, answer.stored, answer.delivered);
   });
 }
 
@@ -232,7 +232,7 @@ export async function sessionMcpTools(run: { sessionId: string; userId: string; 
 type Params = Record<string, string>;
 
 function chatAt(params: Params, query: URLSearchParams): AgentChatCallbackAt {
-  return { slug: params["slug"]!, convId: params["convId"]!, callbackId: query.get("callbackId") ?? undefined, hint: query.get("assistantMessageId") ?? undefined };
+  return { slug: params["slug"]!, convId: params["convId"]!, callbackId: query.get("callbackId") ?? undefined };
 }
 
 /** claw-auth's callback URLs a run may be handed, under /claw/api/v1, and the call each makes. */
@@ -244,7 +244,7 @@ const OWN_CALLBACKS: ReadonlyArray<[string, (run: CallbackRun, params: Params, q
   ["/internal/agent-chat/:slug/chat/:convId/progress", (run, p, q, body) => agentChatProgress(run, chatAt(p, q), body)],
   ["/internal/agent-chat/:slug/chat/:convId/callback", (run, p, q, body) => agentChatCallback(run, chatAt(p, q), body)],
   ["/internal/run-stream/:streamId/progress", (run, p, _q, body) => runStreamProgress(run, p["streamId"]!, body)],
-  ["/internal/run-stream/:streamId/callback", (run, p, q, body) => runStreamCallback(run, p["streamId"]!, body, q.get("assistantMessageId") ?? undefined)],
+  ["/internal/run-stream/:streamId/callback", (run, p, _q, body) => runStreamCallback(run, p["streamId"]!, body)],
   ["/internal/desk-canvas/callback/:canvasId", (run, p, q, body) => deskCanvasCallback(run, p["canvasId"]!, body, q.get("runId") ?? undefined)],
 ];
 

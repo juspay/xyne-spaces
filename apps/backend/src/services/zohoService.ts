@@ -32,6 +32,16 @@ interface SendReplyResponse {
 // Module-level cache survives across instances since fromEncryptedCredentials creates a new ZohoService per request
 const tokenCache = new Map<string, { token: string; expiresAt: Date }>();
 
+/**
+ * A Zoho id as an API path segment. Ids arrive in webhook bodies, which Zoho's token does not
+ * cover: anything but digits (`../contacts?x=`) could point our access token at another API.
+ */
+function zohoPathId(id: unknown): string {
+  const value = String(id);
+  if (!/^\d+$/.test(value)) throw new Error('Invalid Zoho id: digits expected');
+  return encodeURIComponent(value);
+}
+
 export class ZohoService {
   private client: AxiosInstance;
   private credentials: ZohoCredentials;
@@ -150,7 +160,7 @@ export class ZohoService {
       payload.inReplyToThreadId = inReplyToThreadId;
     }
 
-    const response = await this.client.post(`/tickets/${ticketId}/sendReply`, payload, {
+    const response = await this.client.post(`/tickets/${zohoPathId(ticketId)}/sendReply`, payload, {
       headers: {
         'Authorization': `Zoho-oauthtoken ${accessToken}`,
       },
@@ -172,7 +182,7 @@ export class ZohoService {
     // Get fresh access token with READ scope
     const accessToken = await this.getAccessToken('Desk.tickets.READ');
 
-    const response = await this.client.get(`/tickets/${ticketId}/threads/${threadId}`, {
+    const response = await this.client.get(`/tickets/${zohoPathId(ticketId)}/threads/${zohoPathId(threadId)}`, {
       headers: {
         'Authorization': `Zoho-oauthtoken ${accessToken}`,
       },

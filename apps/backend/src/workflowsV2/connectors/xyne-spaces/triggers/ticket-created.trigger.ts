@@ -1,5 +1,5 @@
 import type { FieldOptionsContext, FieldOptionsPage } from '@xyne/workflow-sdk';
-import { boardOptions, noOptions, optionsQuery } from '../options';
+import { boardOptions, channelOptions, noOptions, optionsQuery, projectOptions } from '../options';
 import type { XyneCtx } from '@/workflowsV2/types';
 import { z } from 'zod/v3';
 import { EventTrigger, TriggerCategory, withOptions } from '@xyne/workflow-sdk';
@@ -16,16 +16,13 @@ import { TICKET_CREATED_EVENT } from '@/automations/triggers/ticket-created.trig
 
 const TicketCreatedConfigSchema = z
   .object({
-    boardIds: withOptions(z
-      .array(z.string()))
+    boardIds: withOptions(z.array(z.string()))
       .optional()
       .describe('Limit to tickets on these boards. Empty matches every board you can see.'),
-    projectIds: z
-      .array(z.string())
+    projectIds: withOptions(z.array(z.string()))
       .optional()
       .describe('Limit to tickets on these projects. Empty matches every project.'),
-    channelIds: z
-      .array(z.string())
+    channelIds: withOptions(z.array(z.string()))
       .optional()
       .describe('Limit to tickets posted to these channels. Empty matches every channel.'),
   })
@@ -72,7 +69,10 @@ export class TicketCreatedTrigger extends EventTrigger<
   override getOptions(
     ctx: FieldOptionsContext<TicketCreatedConfig, Record<string, unknown>, XyneCtx>,
   ): Promise<FieldOptionsPage> {
-    return ctx.field === 'boardIds' ? boardOptions(optionsQuery(ctx)) : Promise.resolve(noOptions);
+    if (ctx.field === 'boardIds') return boardOptions(optionsQuery(ctx));
+    if (ctx.field === 'projectIds') return projectOptions(optionsQuery(ctx));
+    if (ctx.field === 'channelIds') return channelOptions(optionsQuery(ctx));
+    return Promise.resolve(noOptions);
   }
 
   override async validateConfig(

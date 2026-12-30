@@ -58,7 +58,7 @@ export function proactivityConversationId(episodeId: string, agentSlug: string):
 
 /**
  * A conversation a person has as a chat: one minted by a chat surface (`chat-<uuid>`) or a Spaces
- * thread. Everything else (daily briefs, WhatsApp, Slack, evals, desk, awakening, apps, a2a,
+ * thread. Everything else (daily briefs, Slack, desk, awakening, apps, a2a,
  * scheduled, automation and agent runs, any id of no known kind) is a run's, so every surface that
  * lists, names or materializes "your chats" leaves it out.
  */

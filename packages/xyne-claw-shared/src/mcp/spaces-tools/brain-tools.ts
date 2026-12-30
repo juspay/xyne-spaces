@@ -398,7 +398,7 @@ export function renderPage(read: PageRead, full: boolean, titles: Titles = new M
   ].join("\n");
 }
 
-/** A source chunk without the "title > heading" header the indexer adds, capped. */
+/** A source chunk without the title header the indexer adds, capped. */
 function passage(chunkText: string): string {
   const text = withoutCitationMarks(chunkText);
   const parts = text.split("\n");
@@ -408,7 +408,7 @@ function passage(chunkText: string): string {
 
 /**
  * A source's chunks as numbered lines. Each chunk is lines `L<a>-<b>` of the source after a
- * two-line header (the source title with the section path, then a blank line); a long run of lines
+ * two-line header (the source title, then a blank line); a long run of lines
  * may be several chunks with the same span (cut by length), joined before the lines are counted
  * from `a`. Only lines `from`..`to` are kept.
  */

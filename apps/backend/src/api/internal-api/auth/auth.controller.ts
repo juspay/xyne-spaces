@@ -22,7 +22,7 @@ type EmailLoginAnswer = {
 };
 
 /**
- * POST /internal/auth/email/login (routes/internal.ts before), internal-service login.
+ * POST /internal/auth/email/login (routes/internal.ts before), mtls-service login.
  * Validates email/password for an active org member:
  * - 200 { success: true, user: { email, name, orgId, orgName, orgRole, memberId } } when credentials are valid
  * - 200 { success: false } if the member does not exist, is inactive, has no password hash, or the password is incorrect,

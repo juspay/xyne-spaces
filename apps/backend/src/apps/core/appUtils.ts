@@ -2,15 +2,13 @@ import { isInstallWebhookHostAllowed } from './appUrlResolver';
 import { repositories } from '@/database/repositories';
 import { AuthProvider, UserType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
-import { encrypt, decrypt } from '@/services/encryptionService';
-import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
 import { isValidUrl } from '@/utils/urlUtils';
 import { db } from '@/database/client';
 import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
-import { claimAppSigningSecret } from '@/bypassAcl/appServices';
 import { syncInstalledCommandsTx } from '@/bypassAcl/transactions/appUtils';
 import { isSpacesAppClawAgent } from '@/services/clawAgentService';
+import { ContractError } from '@/framework/api';
+import { createAppToken } from '@/services/encryption/appSecret';
 
 /**
  * Install an external app
@@ -41,19 +39,10 @@ export async function installApp(appId: string, workspaceId: string) {
       throw new Error(`[INSTALL-APP] App with ID ${appId} not found`);
     }
 
-    // App-level signing secret (lazy-generate for legacy/migrated apps that lack one). One secret
-    // per app — the per-install JWT and outbound webhook HMAC are all signed with it. The write is
-    // atomic (COALESCE) so concurrent first-installs can't generate competing secrets: only the
-    // first writer sets it and every caller reads back the persisted (winning) value.
-    let signingSecretEnc = app.signingSecret;
-    if (!signingSecretEnc) {
-      const fresh = await encrypt(crypto.randomBytes(32).toString('hex'));
-      await claimAppSigningSecret(appId, fresh);
-      // Read back whichever secret is stored now (ours, or a concurrent install's).
-      const stored = await repositories.apps.findById(appId);
-      signingSecretEnc = stored?.signingSecret ?? fresh;
+    // One secret per app: the per-install JWT and outbound webhook HMAC are all signed with it.
+    if (!app.signingSecret) {
+      throw new Error(`[INSTALL-APP] App ${appId} has no signing secret`);
     }
-    const signingSecret = decrypt(signingSecretEnc);
 
     // 1. Update path — already installed IN THIS WORKSPACE (scoped via the app user's workspace,
     // since installs have no workspaceId column). Re-mint token, re-sync commands + permissions, bump version.
@@ -61,7 +50,7 @@ export async function installApp(appId: string, workspaceId: string) {
       where: { appId, user: { workspaceId } },
     });
     if (existingInstallation) {
-      const jwtToken = jwt.sign({ appId, userId: existingInstallation.userId }, signingSecret, { noTimestamp: true });
+      const jwtToken = await createAppToken(app, { appId, userId: existingInstallation.userId });
       await repositories.appPermissions.syncFromAppApproved(appId, existingInstallation.id);
       await syncInstalledCommands(existingInstallation.id, appId, workspaceId);
       await repositories.installedApps.update(existingInstallation.id, {
@@ -81,24 +70,29 @@ export async function installApp(appId: string, workspaceId: string) {
       .replace(/[^a-z0-9-]/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '');
-    const email = `${botName}-${workspaceId}@app.xyne.ai`;
-
     const workspace = await db.workspace.findUnique({ where: { id: workspaceId }, select: { orgId: true } });
     if (!workspace) {
       throw new Error(`[INSTALL-APP] Workspace ${workspaceId} not found`);
     }
 
+    // The bot is found by the app's id, never its name: two apps can have names that reduce to the same address.
+    const providerUserId = `xyne-app-${appId}`;
+    let appUser = await repositories.users.findByProviderUserId(providerUserId, workspaceId);
+    const email = appUser?.email ?? `${botName}-${workspaceId}@app.xyne.ai`;
+    if (!appUser && (await repositories.users.findByEmail(email, workspaceId))) {
+      throw new ContractError(409, { error: 'App with this name already exists', code: 'DUPLICATE_APP_NAME' });
+    }
+
     // Reuse an existing orgMember/app-user if present (idempotent — survives prior manual cleanup).
     // Resolves the app's own bot membership, not the installer's.
     const orgMember = await findOrCreateAppBotOrgMember(email, workspace.orgId);
-    let appUser = await repositories.users.findByEmail(email, workspaceId);
     if (!appUser) {
       // AGENT vs APP is set once at creation; a failed lookup throws so the install can be retried.
       const userType = (await isSpacesAppClawAgent(appId)) ? UserType.AGENT : UserType.APP;
       appUser = await repositories.users.create({
         name: app.name,
         email,
-        providerUserId: `xyne-app-${appId}`,
+        providerUserId,
         authProvider: AuthProvider.API_KEY,
         userType,
         status: 'ACTIVE',
@@ -108,7 +102,7 @@ export async function installApp(appId: string, workspaceId: string) {
     }
 
     // Per-install JWT, signed with the app-level secret.
-    const jwtToken = jwt.sign({ appId, userId: appUser.id }, signingSecret, { noTimestamp: true });
+    const jwtToken = await createAppToken(app, { appId, userId: appUser.id });
 
     const now = new Date();
     const installedApp = await repositories.installedApps.create({
@@ -199,15 +193,7 @@ export async function regenerateJwt(appId: string, workspaceId: string) {
       throw new Error(`[REGENERATE-JWT] Installed app with appId ${appId} not found in workspace ${workspaceId}`);
     }
 
-    // Decrypt the app-level signing secret
-    const signingSecret = decrypt(app.signingSecret);
-
-    // Generate new JWT token
-    const jwtToken = jwt.sign(
-      { appId, userId: installedApp.userId },
-      signingSecret,
-      { noTimestamp: true }
-    );
+    const jwtToken = await createAppToken(app, { appId, userId: installedApp.userId });
 
     logger.info(`[REGENERATE-JWT] Regenerated JWT for app ${appId}`);
 
@@ -221,13 +207,13 @@ export async function regenerateJwt(appId: string, workspaceId: string) {
 }
 
 /**
- * Get decrypted signing secret for an installed app
+ * The app's signing secret, sealed: the answer to the client carries it encrypted for them.
  * Only app creator or ADMIN can access this.
  *
  * @param appId - The ID of the app
  * @param userId - The ID of the user requesting the secret
  * @param isAdmin - Whether the user is an admin
- * @returns The decrypted signing secret
+ * @returns The sealed signing secret
  */
 export async function getSigningSecret(appId: string, userId: string, isAdmin: boolean) {
   try {
@@ -246,13 +232,10 @@ export async function getSigningSecret(appId: string, userId: string, isAdmin: b
       throw new Error(`[GET-SIGNING-SECRET] App ${appId} has no signing secret`);
     }
 
-    // Decrypt the app-level signing secret
-    const signingSecret = decrypt(app.signingSecret);
-
     logger.info(`[GET-SIGNING-SECRET] Retrieved signing secret for app ${appId} by user ${userId}`);
 
     return {
-      signingSecret: signingSecret,
+      signingSecret: app.signingSecret,
     };
   } catch (error) {
     logger.error(`[GET-SIGNING-SECRET] Error retrieving signing secret for app ${appId}:`, error);

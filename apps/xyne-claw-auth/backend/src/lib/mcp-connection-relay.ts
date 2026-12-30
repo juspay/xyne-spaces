@@ -63,6 +63,9 @@ export async function connectionTarget(
 /** No connection for the write: none resolved, or a row nothing may use. */
 export class NoConnectionError extends Error {}
 
+/** The write now resolves to another connection than the one it was queued on. */
+export class ConnectionChangedError extends NoConnectionError {}
+
 /** A stored connection's write needs the person's proof (their device signature), and none came. */
 export class DeviceSignatureRequiredError extends Error {
   readonly reason = "device-signature-required";
@@ -82,6 +85,8 @@ export interface ApprovedMcpWrite {
   agentSlug?: string | undefined;
   agentOrgId?: string | undefined;
   subagentId?: string | undefined;
+  /** The stored connection the write was queued on (lib/write-action-terms.ts); unset for a write queued without one. */
+  connection?: string | undefined;
   /** Required for a stored connection (DeviceSignatureRequiredError without it); unused for an issued one. */
   proof: ConnectionProof | undefined;
   /** What the person's tool signature names (data-plane executeApproved). */
@@ -100,6 +105,9 @@ export interface ApprovedMcpWrite {
 export async function runApprovedMcpWrite(write: ApprovedMcpWrite): Promise<{ result: McpCallResult; effective: EffectiveCredentials }> {
   const effective = await loadEffectiveCredentials(write.ownerUserId, write.serverType, write.agentSlug, undefined, write.agentOrgId, write.subagentId);
   if (!effective) throw new NoConnectionError(`No ${write.serverType} connection for this user.`);
+  if (write.connection && write.connection !== effective.connectionId) {
+    throw new ConnectionChangedError(`The ${write.serverType} connection has changed since this was requested. Ask the agent to do it again.`);
+  }
   if (!effective.sealed) {
     const result = await callTool(write.ownerUserId, write.serverType, effective.credentials, write.tool, write.params, write.agentSlug, undefined, effective.instance, write.runId);
     return { result, effective };

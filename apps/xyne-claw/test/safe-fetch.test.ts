@@ -164,4 +164,24 @@ describe("createStreamingFetch", () => {
       server.close();
     }
   });
+
+  it("follows a redirect only to an address it may open", async () => {
+    vi.unstubAllGlobals();
+    const { createServer } = await import("node:http");
+    const { createStreamingFetch } = await import("xyne-claw-shared/mcp/safe-fetch");
+    let to = "";
+    const server = createServer((req, res) => void (req.url === "/end" ? res.end("end") : res.writeHead(307, { location: to }).end()));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const { port } = server.address() as { port: number };
+    const send = createStreamingFetch({ allowHosts: ["localhost"], lookup: async () => [{ address: "127.0.0.1", family: 4 }] });
+    const get = () => send(`http://localhost:${port}/`, { method: "POST", body: "x" }).then((r) => r.text());
+    try {
+      to = "/end";
+      expect(await get()).toBe("end");
+      to = `http://127.0.0.1:${port}/end`;
+      await expect(get()).rejects.toMatchObject({ code: "blocked-address" });
+    } finally {
+      server.close();
+    }
+  });
 });

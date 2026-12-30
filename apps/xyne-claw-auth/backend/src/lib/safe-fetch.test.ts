@@ -5,6 +5,7 @@ import {
   SafeFetchError,
   assertSafeOutboundUrl,
   configOrigins,
+  callbackFetch,
   internalFetch,
   isConfigOrigin,
   safeFetch,
@@ -392,5 +393,10 @@ describe("config-origin policy", () => {
     await expect(internalFetch("http://xyne-backend.default.svc/hook")).rejects.toMatchObject({
       code: "not-config-origin",
     });
+  });
+
+  it("callbackFetch takes a cluster service only when it is configured", async () => {
+    await expect(callbackFetch("http://some-service.default.svc.cluster.local/hook")).rejects.toMatchObject({ code: "blocked-scheme" });
+    await expect(callbackFetch("https://10.1.2.3/hook")).rejects.toMatchObject({ code: "blocked-address" });
   });
 });

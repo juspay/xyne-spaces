@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeRepoUrl } from "../tools/sandbox/repo-url.js";
 import { REPO_CONFIGS } from "../tools/sandbox/repo-configs.js";
 import type { RepoSetupConfig } from "../tools/sandbox/tools.js";
-import { GitScopeError, gitScopeReposForProfile, isCanonicalGitScopeHost, isCanonicalGitScopeRepo, type GitScopeProfileRepos } from "./index.js";
+import { GitScopeError, gitScopePushEntriesForProfile, gitScopeReposForProfile, isCanonicalGitScopeHost, isCanonicalGitScopeRepo, type GitScopeProfileRepos } from "./index.js";
 
 
 const aux = (name: string, url: string) => ({ name, url, defaultBranch: "main", workDir: `/workspace/${name}` });
@@ -53,6 +53,12 @@ describe("gitScopeReposForProfile", () => {
       auxRepos: [aux("tools", "git@github.com:example-org/tools.git")],
     };
     expect(gitScopeReposForProfile(config)).toEqual(["github.com/example-org/app", "github.com/example-org/tools"]);
+  });
+
+  it("takes push branches only for a repository whose default branch is named", () => {
+    const profile = { repoUrl: "https://github.com/example-org/app", pushBranches: { "github.com/example-org/app": ["fix/*"] } };
+    expect(gitScopePushEntriesForProfile({ ...profile, defaultBranch: "dev" })).toEqual([{ repo: "github.com/example-org/app", access: "rw", push: ["fix/*"] }]);
+    for (const defaultBranch of [undefined, ""]) expect(() => gitScopePushEntriesForProfile({ ...profile, defaultBranch })).toThrow("defaultBranch");
   });
 
   it("can list every built-in profile", () => {

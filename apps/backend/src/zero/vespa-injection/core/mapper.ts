@@ -30,7 +30,6 @@ import { findFormEntityValues } from '@/database/repositories/formEntityValueRep
 import {
   Project,
   CollectionItem,
-  Apps,
 } from '@prisma/client';
 import { transformUserToVespa } from '@/services/vespaTransformers';
 import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
@@ -46,7 +45,7 @@ import { config } from '@/config/env';
 import { TextStrategy } from '../strategies/TextStrategy';
 import { buildFormFieldGramEntries, buildFormFields, type TicketDynamicFieldRow } from './form-fields';
 import { DESK_EMAIL_SOURCE_TYPE } from '@/tags';
-import type { DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
+import type { DbApps, DbCall, DbCanvas, DbChannel, DbEmail as Email, DbMessage, DbTicket, DbUser } from '@/database/db';
 import { orchestratorWrites } from '@/services/indexing/orchestratorClient';
 import { applyFileContent, type FileContentSource, type FileParts, type LabeledLine } from '@/services/indexing/fileContent';
 
@@ -561,7 +560,7 @@ export const mapProject = async (args: InsertValue<ProjectsSchema>, workspaceId?
  * name + description are embedded inside Vespa at feed time; creator/org fields are
  * lexical-only.
  */
-export const mapApp = async (args: Apps): Promise<VespaAppDocument> => {
+export const mapApp = async (args: DbApps): Promise<VespaAppDocument> => {
   const [creator, org] = await Promise.all([
     db.user.findUnique({
       where: { id: args.createdBy },
@@ -1622,7 +1621,7 @@ export const mapBySchema = async (
       case mailSchema:
         return mapEmail(args as unknown as Email, workspaceId, orgId);
       case appSchema:
-        return mapApp(args as Apps);
+        return mapApp(args as DbApps);
       default:
         throw new Error(`Unknown schema: ${schemaName}`);
     }
@@ -1676,7 +1675,7 @@ export const fetchDataBySchema = async (
   schema: VespaSchema,
   docId: string,
   app?: SubApp
-): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | Apps | DbUser | null> => {
+): Promise<DbChannel | DbMessage | Project | DbTicket | Email | RCAWithRelations | DbCanvas | DbCall | CollectionItem | DbApps | DbUser | null> => {
   switch (schema) {
     case userSchema:
       return await db.user.findUnique({

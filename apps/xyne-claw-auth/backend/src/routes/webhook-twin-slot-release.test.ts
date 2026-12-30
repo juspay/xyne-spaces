@@ -23,11 +23,11 @@ describe("twin slot release scope", () => {
   });
 
   it("goes by the owner only for a mentioned twin: one that is written to took the conversation's slot", () => {
-    expect(webhookSrc).toContain('resultUserScope = resolved.agentSlug === "digital-twin" && resolved.responseMode === "approval" ?');
+    expect(webhookSrc).toContain('resultUserScope = draftOwnerScope(resolved) ?? ""');
     // Its progress keeps that same slot.
-    expect(webhookSrc).toContain('const scope = ctx.responseMode === "approval" ? ctx.mentionedUserId : undefined;');
-    expect(webhookSrc).toContain("await refreshSlot(conversationId, agentSlug, undefined, scope)");
-    expect(webhookSrc).toContain("await attachSlotSession(conversationId, agentSlug, sessionId, scope)");
+    expect(webhookSrc).toContain("const owner = draftOwnerScope(ctx);");
+    expect(webhookSrc).toContain("await refreshSlot(conversationId, agentSlug, undefined, owner)");
+    expect(webhookSrc).toContain("await attachSlotSession(conversationId, agentSlug, sessionId, owner)");
   });
 
   it("never releases a twin-reachable slot with the bare 2-arg form", () => {

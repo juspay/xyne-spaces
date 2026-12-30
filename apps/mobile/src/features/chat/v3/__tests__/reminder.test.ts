@@ -34,7 +34,6 @@ const pendingMeta = {
 };
 
 const context = {
-  messagePreview: 'hello',
   conversationId: 'conv-1',
   initialMessageId: 'msg-1',
   channelId: 'chan-1',

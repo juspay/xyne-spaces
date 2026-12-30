@@ -9,7 +9,6 @@ DASHBOARD_EDGE_IMAGE_NAME ?= xyne-spaces-dashboard-edge
 EXTERNAL_DASHBOARD_IMAGE_NAME ?= xyne-spaces-dashboard-external
 LIGHTON_OCR_WRAPPER_IMAGE_NAME ?= xyne-spaces-lighton-ocr-server
 TEI_BATCH_PROXY_IMAGE_NAME ?= xyne-spaces-tei-batch-proxy
-MEET_BOT_IMAGE_NAME ?= xyne-meet-bot
 TRANSFORMER_IMAGE_NAME ?= xyne-transformer
 CALL_AGENT_BACKEND_IMAGE_NAME ?= xyne-call-agent-backend
 MEDIA_SERVICE_IMAGE_NAME ?= xyne-media-service
@@ -163,22 +162,6 @@ push-transformer:
 	docker buildx build -f apps/transformer/Dockerfile -t $(NS)/$(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --build-arg "SOURCE_COMMIT=$(SOURCE_COMMIT)" --push .
 	$(info Successfully pushed: $(NS)/$(TRANSFORMER_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
 
-# Meet bot targets (Xyne Automatic, apps/meet-bot). Root build context (.) because the
-# Dockerfile installs the pnpm workspace; its build stage runs the bot's typecheck and tests.
-# amd64: Google ships Chrome only for amd64 (arm64 gets Debian's Chromium).
-build-meet-bot:
-	$(info Building $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) / git-head: $(SOURCE_COMMIT))
-	docker buildx build --platform linux/amd64 -f apps/meet-bot/Dockerfile -t $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
-
-push-meet-bot:
-	$(info Pushing to registry: $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-	docker buildx build --platform linux/amd64 -f apps/meet-bot/Dockerfile -t $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --push .
-	$(info Successfully pushed: $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT))
-
-clean-meet-bot:
-	docker rmi $(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
-	docker rmi $(NS)/$(MEET_BOT_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) || true
-
 # The split transcription pipeline: the keyless call agent and the media service that opens its audio.
 build-call-agent-backend:
 	docker buildx build --platform linux/amd64 -f apps/call-agent-backend/Dockerfile -t $(CALL_AGENT_BACKEND_IMAGE_NAME):$(SOURCE_SHORT_COMMIT) --load .
@@ -323,4 +306,4 @@ configure-docker:
 revoke-sa:
 	gcloud auth revoke $$(gcloud config get account 2>/dev/null) -q || true
 
-.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-meet-bot push-meet-bot clean-meet-bot build-call-agent-backend push-call-agent-backend build-media-service push-media-service build-transformer push-transformer build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard run-pr-police build-all push-all clean-all test configure-docker revoke-sa
+.PHONY: build-backend push-backend clean-backend prisma-generate build-runner push-runner clean-runner build-dashboard push-dashboard clean-dashboard export-dashboard-bundle build-dashboard-edge push-dashboard-edge clean-dashboard-edge build-external-dashboard push-external-dashboard clean-external-dashboard build-lighton-ocr-wrapper push-lighton-ocr-wrapper clean-lighton-ocr-wrapper build-tei-batch-proxy push-tei-batch-proxy clean-tei-batch-proxy build-call-agent-backend push-call-agent-backend build-media-service push-media-service build-transformer push-transformer build-claw push-claw clean-claw build-claw-auth-backend push-claw-auth-backend clean-claw-auth-backend build-claw-auth-frontend push-claw-auth-frontend clean-claw-auth-frontend build-claw-mcp-service push-claw-mcp-service clean-claw-mcp-service build-claw-all push-claw-all clean-claw-all lint-dashboard run-pr-police build-all push-all clean-all test configure-docker revoke-sa

@@ -40,7 +40,7 @@ import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { serviceAuthHeaders } from "./service-assertion.js";
 import { REF_MARKER_RE, TEXT_MARKER_RE, collectRefMarkers, collectTextMarkers, hasMarker, isTextId, refOf } from "./markers.js";
-import { artifactSignal, checkReplyFormat, isSealedJson, runPush, toolErrorClass, type ReplyFormatCheck, type ResultSectionLimits, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
+import { artifactSignal, isSealedJson, runPush, toolErrorClass, type RunPush, type SealForClaimRequest, type ToolFacts } from "xyne-claw-shared";
 import { bodyHash } from "xyne-claw-shared/mcp/protocol";
 import { heldFor, type HeldCitation, type HeldDebug } from "./citations.js";
 import { slowReplyDispatcher } from "./http-dispatcher.js";
@@ -158,9 +158,6 @@ export type ToolCallResult = z.infer<typeof ToolCallResultSchema>;
 
 const RefsReply = z.object({ items: z.array(RefSchema) });
 const MeasureReply = z.object({ items: z.array(RefFactsSchema) });
-const FormatReply = z.object({
-  items: z.array(z.object({ format: z.object({ words: z.number(), sections: z.array(z.number()) }).nullish() })),
-});
 const ClassifierReply = z.object({ answers: z.record(z.string(), z.unknown()).nullish() });
 const ReadReply = z.object({
   page: RefSchema.nullish(),
@@ -714,7 +711,8 @@ export function sealToolResults<T extends { execute: ToolExecute; name: string; 
         const failed = { content: [{ type: "text", text: errorText(err) }] };
         const { card } = await sealToolEnd(run, tool, toolCallId, args[1], failed, true);
         if (toolCallId) run.cards.set(callKey(toolCallId), card);
-        throw err;
+        // pi puts this message into the history: the same marker the card holds.
+        throw new Error((card.result.content[0] as { text: string }).text);
       }
       const { history, card } = await sealToolEnd(run, tool, toolCallId, args[1], result);
       if (toolCallId) run.cards.set(callKey(toolCallId), card);
@@ -1008,7 +1006,7 @@ export function sealArgsFor(tool: string, schema: unknown, opts: { reply?: boole
   if (pointers.length > 0 && opts.reply) run.replyArgs.add(tool);
 }
 
-// ── Classifier, facts, format ───────────────────────────────────────────────
+// ── Classifier, facts ───────────────────────────────────────────────
 
 /**
  * The classifier (xor.ts) through the data plane: `state` and the instructions may hold
@@ -1063,33 +1061,6 @@ export async function measureTexts(run: DataPlaneRun, ids: string[]): Promise<vo
     const refused = { chars: TEXT_MARKER_LENGTH, tokens: Math.ceil(TEXT_MARKER_LENGTH / 4), empty: false };
     batch.forEach((id, j) => run.facts.set(id, texts[j] ?? refused));
   }
-}
-
-/**
- * The chat-format check (xyne-claw-shared `checkReplyFormat`) for an answer that may hold
- * reference markers: the data plane counts its words and sections (`measure`, `format: true`),
- * so claw learns numbers, never the text. Text without markers is checked here.
- * A problem names a section by its number, not its heading.
- */
-export async function checkReplyFormatAnywhere(text: string, limits: ResultSectionLimits): Promise<ReplyFormatCheck> {
-  if (!hasMarker(text)) return checkReplyFormat(text, limits);
-  const run = requireRun();
-  let format: { words: number; sections: number[] } | null | undefined;
-  try {
-    const ref = refOf(text) ?? (await putTexts(run, [text]))[0]!.ref;
-    const { items } = await op(run, "/v1/measure", { refs: [ref], format: true }, FormatReply);
-    format = items[0]?.format;
-  } catch (err) {
-    // A check that can't be made doesn't hold the answer back; delivery still splits it.
-    log.warn(`[data-plane] reply format check failed: ${errorText(err)}`);
-  }
-  if (!format || format.words <= limits.maxWords) return { ok: true, problems: [] };
-  const problems: string[] = [];
-  if (format.sections.length > limits.maxSections) problems.push(`${format.sections.length} sections (max ${limits.maxSections})`);
-  format.sections.forEach((words, i) => {
-    if (words > limits.maxWords) problems.push(`section ${i + 1} has ${words} words (max ${limits.maxWords})`);
-  });
-  return { ok: problems.length === 0, problems };
 }
 
 const MatchReply = z.object({ counts: z.array(z.number()) });

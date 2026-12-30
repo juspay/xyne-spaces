@@ -36,6 +36,7 @@
     "@xyne/brain-core": "workspace:*",
     "@xyne/icons": "workspace:*",
     "@xyne/kata-sdk": "workspace:*",
+    "@xyne/workflow-sdk": "4.0.12",
     "exceljs": "4.4.0",
     "jszip": "3.10.1",
     "linkedom": "0.18.13",

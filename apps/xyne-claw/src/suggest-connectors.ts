@@ -35,6 +35,7 @@ import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createLogger } from "./logger.js";
 import { SERVER } from "./config.js";
+import { currentDataPlaneRun, sealArgsFor } from "./data-plane.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { internalFetch } from "./safe-fetch.js";
 
@@ -127,6 +128,8 @@ export function buildSuggestConnectorsTool(
   userId?: string,
   agent: AgentScope = {},
 ): ToolDefinition {
+  // The card's heading, sealed as reply text; the names are looked up here.
+  if (currentDataPlaneRun()) sealArgsFor(SUGGEST_CONNECTORS_TOOL_NAME, { type: "object", properties: { title: { type: "string" } } }, { reply: true });
   return {
     name: SUGGEST_CONNECTORS_TOOL_NAME,
     label: "Suggest Connectors",

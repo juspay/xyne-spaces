@@ -17,11 +17,11 @@ services:
     ports:
       # Feed / document API. Published on 8083 because y-sweet owns 8080 and MESSAGE_CLASSIFIER_URL uses 8082.
       # Container-internal port stays 8080, so services.xml needs no change.
-      - "${VESPA_FEED_PORT:-8083}:8080"
+      - "127.0.0.1:${VESPA_FEED_PORT:-8083}:8080"
       # Query
-      - "${VESPA_QUERY_PORT:-8081}:8081"
+      - "127.0.0.1:${VESPA_QUERY_PORT:-8081}:8081"
       # Config server (vespa deploy target)
-      - "19071:19071"
+      - "127.0.0.1:19071:19071"
     volumes:
       - ./vespa-data:/opt/vespa/var
     networks:

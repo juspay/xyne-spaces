@@ -121,4 +121,15 @@ export const clawAgents = route('/claw-agents', {
     path: '/bot-note',
     response: z.object({ success: z.literal(true), note: z.string() }),
   },
+  /**
+   * `collectionIds` are all the collections an agent is granted: the private ones are shared with its bot, as
+   * viewer (claw-auth, for the user its Claw session token names, who must have access to them; others are
+   * left out of `shared`), and earlier shares of this route for collections not listed end (`unshared`).
+   */
+  shareCollections: {
+    method: 'POST',
+    path: '/share-collections',
+    body: z.object({ appId: z.string().min(1), collectionIds: z.array(z.string()).max(500) }),
+    response: z.object({ success: z.literal(true), shared: z.array(z.string()), unshared: z.array(z.string()) }),
+  },
 });

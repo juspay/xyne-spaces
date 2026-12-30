@@ -72,6 +72,7 @@ for (const path of ["../lib/spaces-bot.js", "../lib/spaces-db.js", "../lib/users
 const { default: exported, ...rest } = (await import("./agents.js")) as Record<string, unknown>;
 const router = (rest["agentsRouter"] ?? exported) as { handle: (req: Request, res: Response, next: (err?: unknown) => void) => void };
 const { errorMiddleware } = await import("../lib/http.js");
+const { runAs } = await import("../acl/principal.js");
 const { DataPlaneError } = await import("../lib/data-plane.js");
 
 function call(method: string, url: string, body: Record<string, unknown> = {}): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -83,7 +84,8 @@ function call(method: string, url: string, body: Record<string, unknown> = {}): 
       setHeader: () => res,
       json: (payload: Record<string, unknown>) => (resolve({ status, body: payload }), res),
     } as unknown as Response;
-    router.handle(req, res, (err) => errorMiddleware(err, req, res, () => resolve({ status: 404, body: {} })));
+    const asker = { kind: "user" as const, userId: "user-1", ids: ["user-1"], orgId: "org-1" };
+    runAs(asker, () => router.handle(req, res, (err) => errorMiddleware(err, req, res, () => resolve({ status: 404, body: {} }))));
   });
 }
 const ask = (body: Record<string, unknown> = {}) => call("POST", "/helper/delegation-grants", { calleeSlug: "ledger", ...body });

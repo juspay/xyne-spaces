@@ -8,7 +8,7 @@ const WARN_MS = 5_000;
 
 /**
  * This service exports no event-loop metrics, and a pod frozen for 30s loses
- * its WhatsApp leases and job locks without saying why. Log each freeze with
+ * its job locks without saying why. Log each freeze with
  * the pod and heap size, so it can be matched to what the pod was doing.
  */
 export function startEventLoopMonitor(): void {

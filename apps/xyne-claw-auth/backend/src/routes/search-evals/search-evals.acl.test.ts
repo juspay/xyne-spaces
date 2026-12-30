@@ -33,7 +33,8 @@ const repo = vi.hoisted(() => ({
     return run && sheet ? { ...run, sheet, results: [], queriesScored: null, status: "completed" } : null;
   }),
 }));
-vi.mock("../../repositories/index.js", () => ({
+vi.mock("../../repositories/index.js", async () => ({
+  toTopResults: (await vi.importActual<typeof import("../../repositories/searchEvalRepository.js")>("../../repositories/searchEvalRepository.js")).toTopResults,
   searchEvalRepository: repo,
   computeSearchEvalSummary: () => ({}),
   toMetricsSummary: () => ({}),
@@ -90,6 +91,22 @@ describe("search evals are the org's own", () => {
       expect(enqueue).not.toHaveBeenCalled();
     });
   }
+
+  it("shows each result's ids, rank and score, whatever else an older row holds", async () => {
+    repo.getRunWithResults.mockResolvedValueOnce({
+      id: "run-1", orgId: "org-1", sheetId: "sheet-1", queriesScored: null, status: "completed",
+      sheet: { ...state.sheets[0]!, queries: [{ id: "q1", query: "launch date", goldAnswer: null, goldId: "m1" }] },
+      results: [{
+        queryId: "q1", hit: true, rank: 1, debug: [],
+        topResults: [{ id: "m1", xyneId: null, messageId: "m1", conversationId: "c1", relevanceScore: 0.5, snippet: "we launch on Friday", raw: { title: "Launch", context: "we launch on Friday" } }],
+      }],
+    } as never);
+    const { body } = await call(A, "GET", "/runs/run-1");
+    expect((body["rows"] as Array<Record<string, unknown>>)[0]).toMatchObject({ hit: true, rank: 1 });
+    expect((body["rows"] as Array<Record<string, unknown>>)[0]!["topResults"]).toEqual([
+      { rank: 1, id: "m1", xyneId: null, messageId: "m1", conversationId: "c1", relevanceScore: 0.5 },
+    ]);
+  });
 
   it("starts a run as the requester in their org, and the job carries that org", async () => {
     expect((await call(A, "POST", "/sheets/sheet-1/runs", { queryType: [] })).status).toBe(200);

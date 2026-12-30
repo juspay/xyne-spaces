@@ -853,6 +853,22 @@ export const NotificationHandler: React.FC = () => {
   const sdlcResourceChangedListenerRef = useRef(({ kind }: { kind?: unknown }): void => {
     if (isSdlcResourceKind(kind)) refreshSdlcResource(kind);
   });
+  // The server refused this socket's events for a while. A refused subscribe is lost, so reconnect
+  // once the wait is over: every subscriber subscribes again on 'connect'.
+  const rateLimitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rateLimitedListenerRef = useRef(({ retryAfterMs }: { retryAfterMs: number }): void => {
+    const seconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    toast.error('Too many requests', {
+      id: 'socket-rate-limited',
+      description: `Live updates are paused. Reconnecting in ${seconds} seconds.`,
+      duration: seconds * 1000,
+    });
+    if (rateLimitTimerRef.current) clearTimeout(rateLimitTimerRef.current);
+    rateLimitTimerRef.current = setTimeout(() => {
+      rateLimitTimerRef.current = null;
+      websocketService.forceReconnect();
+    }, seconds * 1000);
+  });
 
   useEffect(() => {
     handleNotificationRef.current = handleNotification;
@@ -870,6 +886,7 @@ export const NotificationHandler: React.FC = () => {
           websocketService.on('notification_received', notificationReceivedListenerRef.current);
           websocketService.on('client_command', clientCommandListenerRef.current);
           websocketService.on('sdlc_resource_changed', sdlcResourceChangedListenerRef.current);
+          websocketService.on('rate_limited', rateLimitedListenerRef.current);
 
           // Setup presence listeners after socket is connected
           setupPresenceListeners(user.id, websocketService);
@@ -899,6 +916,11 @@ export const NotificationHandler: React.FC = () => {
           'sdlc_resource_changed',
           sdlcResourceChangedListenerRef.current,
         );
+        websocketService.removeListener('rate_limited', rateLimitedListenerRef.current);
+      }
+      if (rateLimitTimerRef.current) {
+        clearTimeout(rateLimitTimerRef.current);
+        rateLimitTimerRef.current = null;
       }
 
       websocketService.disconnect();

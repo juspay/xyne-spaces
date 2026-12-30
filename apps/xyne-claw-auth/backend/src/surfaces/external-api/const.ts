@@ -13,9 +13,7 @@ export const RETRYABLE_STATUS_MIN = 500;
  *  MAX_DELIVERY_ATTEMPTS, so worst case is this × attempts plus backoff). */
 export const CALLBACK_TIMEOUT_MS = 15_000;
 
-/** SSRF policy: outbound callbacks may only target plain http(s)… */
-export const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
-/** …and never cloud metadata or link-local addresses. */
+/** Outbound callbacks are https (delivery.ts) and never target cloud metadata or link-local addresses. */
 export const BLOCKED_HOSTNAMES = new Set(["metadata.google.internal"]);
 export const LINK_LOCAL_IPV4_RE = /^169\.254\.\d{1,3}\.\d{1,3}$/;
 

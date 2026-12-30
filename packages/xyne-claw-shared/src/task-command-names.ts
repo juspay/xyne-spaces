@@ -56,8 +56,6 @@ const CONTROL_FORMS: Readonly<Record<string, string>> = {
   "/debug": "/debug",
   "/debug all": "/debug all",
   "/debug sessions": "/debug all",
-  "/debug chain": "/debug chain",
-  "/debug workflow": "/debug chain",
   "/fast": "/fast on",
   "/fast on": "/fast on",
   "/fast off": "/fast off",
@@ -65,7 +63,6 @@ const CONTROL_FORMS: Readonly<Record<string, string>> = {
 /** Paused: answered with a notice, whatever follows them. The loops go by /experiment. */
 const PAUSED_FORMS: Readonly<Record<string, string>> = {
   "/goal": "/goal",
-  "/eval": "/eval",
   "/experiment": "/experiment",
   "/understanding": "/experiment",
   "/framework": "/experiment",

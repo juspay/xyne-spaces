@@ -34,6 +34,7 @@ import {
   forkSignature,
   oauthStartSignature,
   HttpError,
+  isDeviceKey,
   type PendingDevice,
   jobSignature,
   PASSKEY_SETUP_FAILURES,
@@ -178,24 +179,62 @@ export async function startDesktopApproval(): Promise<DesktopApproval | null> {
 }
 
 /**
- * Approve the desktop app whose device key is `publicKey`, from a click on the approval page.
- * Resolves to null once approved, else to why it wasn't ("wrong-code": not the code that app shows;
- * "other-account": this browser is no longer signed in as `member`, the app's person).
+ * Approve the desktop app (or, with `client` "sdk", an SDK or MCP client) whose device key is
+ * `publicKey`, from a click on the approval page. Resolves to null once approved, else to why it
+ * wasn't ("wrong-code": not the code that app shows; "other-account": this browser is no longer
+ * signed in as `member`, the app's person).
  */
 export async function approveDesktopApp(
   publicKey: string,
   member: string,
   code: string,
+  client: 'desktop' | 'sdk' = 'desktop',
 ): Promise<PasskeyFailure | 'wrong-code' | 'other-account' | null> {
   try {
     // Asked again now: another tab may have signed in as someone else since the page opened.
     const { data } = await apiInstance.get<{ user?: { memberId?: string } }>('/auth/validate');
     if (data.user?.memberId !== member) return 'other-account';
-    await devices.approveOther(passkeyUser(signedInPasskeyUser()), publicKey, code);
+    await devices.approveOther(
+      passkeyUser(signedInPasskeyUser()),
+      publicKey,
+      code,
+      client === 'sdk' ? SDK_DEVICE_LABEL : undefined,
+    );
     return null;
   } catch (err) {
     if (err instanceof HttpError && err.reason === 'wrong-code') return 'wrong-code';
     return approvalFailure(err, 'approving the desktop app failed');
+  }
+}
+
+/** Whether `value` is a device public key as a link carries it (an uncompressed P-256 point). */
+export const isClawDeviceKey = (value: string): boolean => isDeviceKey(value);
+
+/** How an SDK client's device key is listed among the user's devices (fixed: a link must not name it). */
+const SDK_DEVICE_LABEL = 'Spaces SDK or MCP';
+
+/**
+ * Approve the device key of an SDK or MCP client the user is signing in (`publicKey`, from the
+ * sign-in link's fragment), from a click on the sign-in page. The person signed in here is the one
+ * the sign-in is for, so there is no member to compare. Resolves to null once approved, else to why
+ * it wasn't ("wrong-code": not the code that client shows).
+ */
+export async function approveSdkClient(
+  publicKey: string,
+  code: string,
+): Promise<PasskeyFailure | 'wrong-code' | null> {
+  try {
+    await devices.approveOther(
+      passkeyUser(signedInPasskeyUser()),
+      publicKey,
+      code,
+      SDK_DEVICE_LABEL,
+    );
+    void queryClient.invalidateQueries({ queryKey: ['claw-devices'] });
+    return null;
+  } catch (err) {
+    if (err instanceof HttpError && err.reason === 'wrong-code') return 'wrong-code';
+    return approvalFailure(err, 'approving an SDK client failed');
   }
 }
 
@@ -584,7 +623,7 @@ export type {
   ConnectionFeature as ClawConnectionFeature,
 };
 
-/** What the user has let run without a browser on their connections (WhatsApp, Gmail inbox, apps…). */
+/** What the user has let run without a browser on their connections (Gmail inbox, apps…). */
 export function listClawConnectionDelegations(): Promise<ConnectionDelegation[]> {
   return devices.connectionDelegations();
 }
@@ -638,7 +677,7 @@ const PROOF_ERROR_TEXT: Record<string, string> = {
   'device-signature-required': "Approve in Spaces from a browser you've approved.",
   'device-not-approved': "Approve in Spaces from a browser you've approved.",
   'device-unknown': "This browser's approval has expired or was revoked. Try again.",
-  'delegation-missing': 'Allow this connection on WhatsApp in its settings.',
+  'delegation-missing': 'Allow this use of the connection in its settings.',
   'admin-passkey-required': 'Confirm with your passkey to do this.',
   'connector-address-not-approved': 'An org admin needs to approve this connector first.',
   'passkey-cancelled': 'Passkey prompt cancelled.',

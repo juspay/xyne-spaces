@@ -81,7 +81,7 @@ export type SandboxCallSigner = (target: SandboxTarget, lifetimeSeconds: number)
 export interface KataClientOptions {
   routerUrl: string;
   /** Signs each call to the router. The router refuses a call without it. */
-  signCall?: SandboxCallSigner;
+  signCall: SandboxCallSigner;
   namespace?: string;
   template?: string;
   /**
@@ -103,7 +103,7 @@ export interface SessionConstructorOptions {
   namespace: string;
   routerUrl: string;
   k8sClient: CustomObjectsApi;
-  signCall?: SandboxCallSigner;
+  signCall: SandboxCallSigner;
   idleTimeoutMs?: number;
   /** The sandbox has an owner: it stays when this process stops, and another one may use it too. */
   kept?: boolean;

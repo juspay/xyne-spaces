@@ -31,7 +31,7 @@ describe("messageCommand", () => {
 
   it("reads every built-in loop, /goal and /eval as paused", () => {
     for (const { command } of LOOP_COMMANDS) expect(messageCommand(`${command} 1h focus`), command).toBe("/experiment");
-    for (const command of ["/goal", "/eval", "/experiment"]) expect(isPausedCommand(messageCommand(`${command} x`)!)).toBe(true);
+    for (const command of ["/goal", "/experiment"]) expect(isPausedCommand(messageCommand(`${command} x`)!)).toBe(true);
     expect(isPausedCommand("/stop")).toBe(false);
   });
 });

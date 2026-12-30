@@ -508,7 +508,7 @@ function ClusterDetail({ userId, subsystem, onBack }: { userId: string; subsyste
     setBusy(true);
     setErr(null);
     try {
-      await approveDigitalTwinCluster(userId, subsystem);
+      await approveDigitalTwinCluster(userId, subsystem, (candidates ?? []).map((c) => c.id));
       onBack();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

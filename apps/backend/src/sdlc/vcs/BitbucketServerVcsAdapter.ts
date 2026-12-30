@@ -1,4 +1,3 @@
-import { createHash } from 'crypto';
 import type {
   CapabilityEvidence,
   ParsedRepository,
@@ -15,7 +14,8 @@ import { VcsProviderError } from './types';
 import { repositoryHost } from './repositoryHost';
 import { assertHostIsExternal, SsrfBlockedError } from '@/utils/ssrfGuard';
 import type { FieldFacts, GatewayAnswerName } from '@xyne/spec';
-import { sendExternal } from '@/services/encryption/egress';
+import type { UnreadableString } from '@xyne/spec';
+import { sendExternal, unreadableText } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 
 const hostNotAllowedError = (): VcsProviderError =>
@@ -57,7 +57,7 @@ const countOf = (page: Paged) => (Array.isArray(page.values) ? page.values.lengt
 /** What one host's adapters share: the server version and the counted reach. */
 interface BitbucketHostCache {
   version: Promise<string | null> | null;
-  // Keyed by a token hash: counting pages through every repository the token reads.
+  // Keyed by credential and revision: counting pages through every repository the token reads.
   reach: Map<string, { at: number; value: RepositoryReach }>;
 }
 
@@ -150,7 +150,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   }
 
   /** Personal HTTP access tokens only: project and repository tokens act as a bot with no email. */
-  async validateCredential(token: string): Promise<ValidatedCredential> {
+  async validateCredential(token: UnreadableString): Promise<ValidatedCredential> {
     const { headers } = await this.call('/rest/api/1.0/application-properties', token);
     // The login, URL-encoded (`jane%40example.com`); it is not the user slug.
     const header = headers['x-ausername']?.trim() ?? '';
@@ -187,9 +187,8 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   }
 
   // Display only, never a gate. Bitbucket pages carry no totals, so count the pages.
-  async repositoryReach(token: string): Promise<RepositoryReach> {
-    const key = createHash('sha256').update(token).digest('hex');
-    const cached = this.cache.reach.get(key);
+  async repositoryReach(token: UnreadableString, cacheKey: string): Promise<RepositoryReach> {
+    const cached = this.cache.reach.get(cacheKey);
     if (cached && Date.now() - cached.at < REACH_TTL_MS) return cached.value;
     try {
       let count = 0;
@@ -202,7 +201,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
         start = page.nextPageStart;
       }
       const value = { repositoryOwner: null, repositoryCount: count };
-      this.cache.reach.set(key, { at: Date.now(), value });
+      this.cache.reach.set(cacheKey, { at: Date.now(), value });
       return value;
     } catch {
       return { repositoryOwner: null, repositoryCount: null };
@@ -210,7 +209,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   }
 
   /** Bitbucket's `name` filter only matches prefixes; the search API matches inside names. */
-  async searchRepositories(token: string, query: string, limit: number): Promise<ParsedRepository[]> {
+  async searchRepositories(token: UnreadableString, query: string, limit: number): Promise<ParsedRepository[]> {
     if (!query.trim()) {
       const { body, facts } = await this.call(`/rest/api/1.0/repos?permission=REPO_READ&limit=${limit}`, token, {
         answer: 'bitbucketRepos',
@@ -229,7 +228,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   async inspectRepository(input: {
     repository: ParsedRepository;
     baseBranch?: string;
-    token?: string;
+    token?: UnreadableString;
   }): Promise<RepositoryInspection> {
     const { repository, token } = input;
     const { body: repoBody, facts } = await this.call(this.repoPath(repository), token, { answer: 'bitbucketRepo' });
@@ -294,7 +293,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     };
   }
 
-  async createPullRequest(token: string, input: PullRequestInput): Promise<PullRequestResult> {
+  async createPullRequest(token: UnreadableString, input: PullRequestInput): Promise<PullRequestResult> {
     const repository = { slug: input.repository, project: { key: input.owner } };
     const draft = input.draft && (await this.supportsDrafts(token));
     const { body, facts } = await this.call(
@@ -332,7 +331,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   }
 
   async inspectPullRequest(
-    token: string,
+    token: UnreadableString,
     repository: ParsedRepository,
     number: number
   ): Promise<PullRequestInspection> {
@@ -361,7 +360,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
   }
 
   async resolveBranchHead(
-    token: string | undefined,
+    token: UnreadableString | undefined,
     repository: ParsedRepository,
     branch: string
   ): Promise<string> {
@@ -446,7 +445,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
    * The project's writable repositories, page by page, matched by slug. (Bitbucket's `name` filter
    * takes the display name, which does not come back through the egress gateway.)
    */
-  private async hasWritePermission(token: string, repository: ParsedRepository): Promise<boolean> {
+  private async hasWritePermission(token: UnreadableString, repository: ParsedRepository): Promise<boolean> {
     let start = 0;
     // Capped at 10k repositories in one project.
     for (let pageNumber = 0; pageNumber < 10; pageNumber += 1) {
@@ -481,7 +480,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
     return repositories;
   }
 
-  private async supportsDrafts(token: string): Promise<boolean> {
+  private async supportsDrafts(token: UnreadableString): Promise<boolean> {
     this.cache.version ??= this.call('/rest/api/1.0/application-properties', token, { answer: 'bitbucketVersion' })
       .then(({ facts }) => fact(facts, 'version', 'externalId') ?? null)
       .catch(() => null);
@@ -508,7 +507,7 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
    */
   private async call(
     path: string,
-    token: string | undefined,
+    token: UnreadableString | undefined,
     options: { method?: 'GET' | 'POST'; body?: unknown; answer?: GatewayAnswerName } = {}
   ): Promise<{ body: unknown; headers: Record<string, string>; facts: Facts }> {
     let response;
@@ -524,11 +523,13 @@ export class BitbucketServerVcsAdapter implements VcsProviderAdapter {
             'User-Agent': 'xyne-spaces-sdlc',
             // Bitbucket rejects write calls without it as XSRF.
             'X-Atlassian-Token': 'no-check',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(token ? { Authorization: unreadableText`Bearer ${token}` } : {}),
           },
         },
         // A GET sends none; the seal takes JSON.
         body: options.body ?? {},
+        // Whose keys open the sealed token.
+        ...(this.workspaceId ? { workspaceId: this.workspaceId } : {}),
         timeoutMs: 20_000,
         operation: 'bitbucket-sdlc',
       });

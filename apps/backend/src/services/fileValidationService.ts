@@ -53,7 +53,7 @@ export class FileValidationService {
    * Validate uploaded file
    */
   async validateFile(input: FileValidationInput): Promise<FileValidationResult> {
-    logger.info(`File validation: checking ${input.originalName} (${input.size} bytes, ${input.mimeType})`);
+    logger.info(`File validation: checking file (${input.size} bytes, ${input.mimeType})`);
     const errors: string[] = [];
     const warnings: string[] = [];
 
@@ -117,7 +117,6 @@ export class FileValidationService {
       };
 
       logger.info('File validation completed', {
-        filename: input.originalName,
         mimeType: input.mimeType,
         size: input.size,
         isValid: result.isValid,

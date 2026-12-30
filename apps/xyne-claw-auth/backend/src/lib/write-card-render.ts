@@ -4,6 +4,7 @@ import { createLogger } from "../logger.js";
 import { buildAgentUpdateCardFlow } from "./agent-update-card.js";
 import { isAgentRunUser } from "./agent-owned-run.js";
 import { errMsg } from "./errors.js";
+import { encodedTerms } from "./write-action-terms.js";
 import { postFlowCard, type XyneAiCardTarget } from "./flow-card-delivery.js";
 import { mentionShorthandToText } from "xyne-claw-shared/mcp/mention-transform";
 import { hasSealedText } from "xyne-claw-shared/text-refs";
@@ -87,6 +88,26 @@ export function formatActionDescription(tool: string, params: Record<string, unk
     return finish(lines, content && content === params["content"] ? ["content"] : []);
   }
 
+  if (tool === "spaces-brain-add-chat-note") {
+    // The person approves what goes into their brain, so the card shows the note whole (the tool takes at
+    // most 20,000 characters; the card scrolls), as code like any other tool's arguments: the note is the
+    // model's text, and must not render as a link or image on the card.
+    const title = typeof params["title"] === "string" ? params["title"] : "";
+    const full = typeof params["note"] === "string" ? params["note"] : "";
+    // A longer note is refused when it runs; the card still never grows past the cap.
+    const note = full.length > CHAT_NOTE_CARD_MAX_CHARS ? `${full.slice(0, CHAT_NOTE_CARD_MAX_CHARS)}\n… (too long: it will be refused)` : full;
+    const fence = (text: string): string => "`".repeat(Math.max(3, longestBacktickRun(text) + 1));
+    return [
+      `**Save to your brain**`,
+      `Your next Build all adds this note to your brain's pages.`,
+      ``,
+      `**Title:**`,
+      fence(title), title, fence(title),
+      `**Note:**`,
+      fence(note), note, fence(note),
+    ].join("\n");
+  }
+
   if (tool === "spaces-create-ticket") {
     const title = params["title"] as string ?? "";
     const desc = params["description"] as string ?? "";
@@ -166,6 +187,15 @@ export function formatActionDescription(tool: string, params: Record<string, unk
   return [`**${tool}**`, "", ...approvalFields(params)].join("\n");
 }
 
+/** The most of a chat note its card shows: the tool refuses a longer note. */
+const CHAT_NOTE_CARD_MAX_CHARS = 20_000;
+
+function longestBacktickRun(text: string): number {
+  let longest = 0;
+  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  return longest;
+}
+
 export function readPendingWriteAction(raw: unknown): PendingWriteAction | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -213,7 +243,7 @@ export async function mintWriteCardAction(
   const runConversationId = id.runConversationId !== id.conversationId && hasSealedText(action.params) ? id.runConversationId : undefined;
   return {
     ...pendingActionPayload,
-    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, runConversationId, cardId }) }),
+    signature: signAction({ ...pendingActionPayload, ...writeCardBinding({ ...id, runConversationId, cardId }) }, encodedTerms(action.signature)),
     agentSlug: id.agentSlug,
     cardId,
     ...(id.channelId !== undefined ? { channelId: id.channelId } : {}),

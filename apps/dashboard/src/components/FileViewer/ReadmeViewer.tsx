@@ -4,7 +4,8 @@ import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeRaw from 'rehype-raw';
 import { MermaidBlock } from '../Markdown/MermaidBlock';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
+import { AnswerImage, answerImageSchema } from '../Markdown/AnswerImage';
+import rehypeSanitize from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
 import type { Components } from 'react-markdown';
 import { BaseViewerProps } from './utils';
@@ -18,10 +19,10 @@ import { brainHeader, brainLinkTarget, linkifyBrainMarkdown } from './brainMarkd
 // `href` restricted to http(s)/mailto) and additionally preserves the
 // `checked` attribute so GFM task-list checkboxes still render their state.
 const markdownSanitizeSchema = {
-  ...defaultSchema,
+  ...answerImageSchema,
   attributes: {
-    ...defaultSchema.attributes,
-    input: [...(defaultSchema.attributes?.['input'] ?? []), 'checked'],
+    ...answerImageSchema.attributes,
+    input: [...(answerImageSchema.attributes?.['input'] ?? []), 'checked'],
   },
 };
 
@@ -45,7 +46,12 @@ const ErrorDisplay: React.FC<{ error: string }> = ({ error }) => (
   </div>
 );
 
-export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
+interface ReadmeViewerProps extends BaseViewerProps {
+  /** The caller knows the file is not a Brain's. Without it, outside the KB, nothing from outside is loaded. */
+  notBrain?: boolean;
+}
+
+export const ReadmeViewer: React.FC<ReadmeViewerProps> = memo(({ source, notBrain }) => {
   // ----- State (always runs) -----
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,9 +61,9 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
 
   // A Brain wiki page (its KB collection is a Brain): its details are shown as a header, and
   // footnote source ids and [[slug]] links open their files. Any other markdown renders exactly as written.
-  const brainCollection = useIsBrainCollection();
+  const brainCollection = useIsBrainCollection(notBrain);
   const isBrain = brainCollection === true;
-  // Until the collection is known a file may be a Brain's: nothing from outside is loaded for it.
+  // Until it is known not to be one, a file may be a Brain's: nothing from outside is loaded for it.
   const noOutside = brainCollection !== false;
   const renderedMarkdown = useMemo(
     () => (isBrain ? linkifyBrainMarkdown(brainHeader(markdownContent)) : markdownContent),
@@ -264,7 +270,7 @@ export const ReadmeViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
         noOutside ? (
           <span>[image: {alt}]</span>
         ) : (
-          <img src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
+          <AnswerImage src={src} alt={alt} className='max-w-full h-auto rounded my-4' />
         ),
       table: ({ children }) => (
         <div className='overflow-x-auto mb-4'>

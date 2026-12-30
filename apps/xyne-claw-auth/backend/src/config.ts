@@ -138,13 +138,6 @@ export const CONFIG = {
   xorApiKey: (
     process.env["XOR_API_KEY"] || process.env["OUR_NORMAL_JEV_API_KEY"] || process.env["OUR_JEV_API_KEY"] || process.env["LITELLM_API_KEY"] || ""
   ).trim(),
-  /**
-   * Claw agent (prisma.agent.id) that "import from Spaces" eval jobs act as, on
-   * behalf of the importing user. It must be added to the workspace in Spaces;
-   * the import route primes it from the user's cookie (2-hour window), or the
-   * user gives it a stored delegation. Empty disables Spaces eval imports.
-   */
-  evalImportAgentId: (process.env["CLAW_EVAL_IMPORT_AGENT_ID"] ?? "").trim(),
   // Platform LiteLLM proxy base URL. Default endpoint the agent-level "litellm"
   // provider lists models from (and, at run time, the runtime falls back to
   // when a credential omits its own baseUrl). Owners bringing their own LiteLLM
@@ -192,9 +185,6 @@ export const CONFIG = {
    *  follow-up suggestions (generated after the answer). 0 closes on `done`;
    *  the suggestions then only appear from conversation history. */
   followUpStreamHoldMs: Math.max(0, Number(process.env["FOLLOW_UP_STREAM_HOLD_MS"] ?? 30_000)),
-  // Python agent (Azure STT behind /transcribe-audio). Same service the Spaces
-  // voice input proxies to; empty disables voice-note transcription.
-  pythonAgentUrl: (process.env["PYTHON_AGENT_URL"] ?? "").replace(/\/+$/, ""),
   spacesBackendUrl: process.env["SPACES_BACKEND_URL"] ?? "http://localhost:3001",
   // Cluster-internal Spaces URL — used for high-volume server-to-server API
   // calls (auth/me on every authenticated request, chat/postMessage on every

@@ -63,6 +63,13 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
     "spaces-automation-variables",
     "spaces-automation-webhook",
     "spaces-automation-agents",
+    "spaces-workflows-list",
+    "spaces-workflow-get",
+    "spaces-workflow-schema",
+    "spaces-workflow-folders",
+    "spaces-flow-converse",
+    "spaces-workflow-runs",
+    "spaces-workflow-analytics",
   ],
   healthCheck: { name: "spaces-channels", params: { limit: 1 } },
   // Tools listed here are gated by the HITL (write-action) approval flow —
@@ -71,7 +78,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
   // message AS THE USER, so it must require explicit consent before sending.
   // apps-send-message (in the sibling xyne-spaces-app-tools MCP) is NOT
   // gated by design — that one acts as the bot identity, autonomously.
-  writeTools: ["spaces-create-ticket", "spaces-create-bulk-tickets", "spaces-update-ticket", "spaces-update-bulk-tickets", "spaces-send-ticket-email", "spaces-schedule-call", "spaces-start-call", "spaces-create-canvas", "spaces-edit-canvas", "user-send-message", "spaces-upload-to-kb", "spaces-automation-create", "spaces-automation-update", "spaces-automation-submit", "spaces-automation-webhook-issue", "spaces-sdlc-create-track", "spaces-sdlc-create-track-folder", "spaces-sdlc-create-artifact-type", "spaces-sdlc-write-artifact", "spaces-sdlc-archive-artifact", "spaces-sdlc-create-pull-request"],
+  writeTools: ["spaces-create-ticket", "spaces-create-bulk-tickets", "spaces-update-ticket", "spaces-update-bulk-tickets", "spaces-send-ticket-email", "spaces-schedule-call", "spaces-start-call", "spaces-create-canvas", "spaces-edit-canvas", "user-send-message", "spaces-upload-to-kb", "spaces-automation-create", "spaces-automation-update", "spaces-automation-submit", "spaces-automation-webhook-issue", "spaces-sdlc-create-track", "spaces-sdlc-create-track-folder", "spaces-sdlc-create-artifact-type", "spaces-sdlc-write-artifact", "spaces-sdlc-archive-artifact", "spaces-sdlc-create-pull-request", "spaces-brain-add-chat-note", "spaces-workflow-save", "spaces-flow-edit", "spaces-workflow-run", "spaces-workflow-credential-create"],
   credentialFields: [
     { name: "url", label: "Xyne Spaces URL", type: "text", placeholder: "https://app.example.org" },
     { name: "token", label: "Google Auth Token", type: "password", placeholder: "Paste your google_access_token" },
@@ -109,12 +116,7 @@ export const xyneSpacesAdapter: StdioMcpAdapter = {
         // benchmark Vespa endpoint on this session. Direct-query the bench
         // cluster from THIS child, never through prod's spaces backend.
         ...(credentials["directVespa"] === "true"
-          ? {
-              ONYX_BENCH_VESPA: "true",
-              ...(typeof credentials["vespaEndpoint"] === "string" && (credentials["vespaEndpoint"] as string).trim()
-                ? { VESPA_QUERY_ENDPOINT: String(credentials["vespaEndpoint"]).trim() }
-                : {}),
-            }
+          ? { ONYX_BENCH_VESPA: "true" }
           : {}),
       },
     };

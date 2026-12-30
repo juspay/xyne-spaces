@@ -58,7 +58,7 @@
  *   POST /devices/delegate  { delegation: { agent, job, task, context?, workspace?, label?, until }, challenge,
  *                             assertion } → { delegationId }: one scheduled job
  *   POST /devices/delegate-connection         { delegation: { server, feature, until }, challenge,
- *        assertion }: a standing grant on one connection for one feature ("whatsapp" | "gmail-inbox"
+ *        assertion }: a standing grant on one connection for one feature ("gmail-inbox"
  *        | "app-connectors" | "automation-approve"). Both end at most 90 days ahead.
  *   POST /devices/connection-delegations      → the user's connection grants
  *

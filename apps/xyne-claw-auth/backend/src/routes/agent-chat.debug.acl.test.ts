@@ -97,4 +97,10 @@ describe("an editor of one agent, in a shared thread", () => {
     expect(body["data"].runs[0].data.task).toBe("task s-b");
     expect(JSON.stringify(body)).not.toContain("task s-shared");
   });
+
+  it("gets the events the session itself holds, not the separate list", async () => {
+    (state.bundle["data"] as Record<string, unknown>)["debugSession"] = { sessionId: "s-b", userId: "b", events: [{ kind: "tool_execution_start", tool: "calendar" }] };
+    const { body } = await debugAs("b");
+    expect(body["data"].debugEvents).toEqual([{ kind: "tool_execution_start", tool: "calendar" }]);
+  });
 });

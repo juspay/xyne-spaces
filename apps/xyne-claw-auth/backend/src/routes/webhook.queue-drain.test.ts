@@ -10,6 +10,8 @@ const m = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   queue: [] as Array<Record<string, unknown>>,
   released: 0,
+  unread: 0,
+  old: 0,
   findRun: vi.fn(),
   finalize: vi.fn(async () => undefined),
   posted: [] as Array<{ markdownText: string; metadata?: Record<string, any> }>,
@@ -17,7 +19,7 @@ const m = vi.hoisted(() => ({
   drafts: [] as Array<Record<string, unknown>>,
   as: [] as unknown[],
   redisDown: false,
-  waiting: [] as string[],
+  waiting: [] as Array<[string, string]>,
   dispatched: [] as Array<{ body: Record<string, unknown>; who: Record<string, unknown> }>,
   startAnswer: null as null | { ok: false; status: number; error: string },
 }));
@@ -36,7 +38,7 @@ vi.mock("../config.js", () => ({
     frontendUrl: "https://auth.example.internal/",
     encryptionKey: randomBytes(16).toString("hex"),
     actionSigningKey: randomBytes(32),
-    sessionSigningKey: randomBytes(32).toString("hex"),
+    sessionSigningKey: randomBytes(32),
     spacesDelegationPublicKeys: {},
     runRecoveryMaxRetries: 0,
   },
@@ -85,7 +87,6 @@ vi.mock("../repositories/index.js", () => ({
   agentShareRepository: {},
   agentRunRepository: { finalize: m.finalize, startedByPerson: vi.fn(async () => true), findBySessionId: async () => null },
   chatMessageRepository: { latestMessageId: async () => null, create: async () => ({}) },
-  agentChainWorkflowRepository: {},
   activeGoalRepository: { findActiveByConversation: async () => null },
   experimentRepository: {},
   agentRequestRepository: {},
@@ -107,7 +108,11 @@ vi.mock("../lib/run-control.js", () => ({
 }));
 vi.mock("../lib/message-queue.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  dequeueMessage: vi.fn(async () => m.queue.shift() ?? null),
+  dequeueMessage: vi.fn(async (_c: string, _a: string, _t: unknown, unread?: () => void) => {
+    for (; m.unread > 0; m.unread--) unread?.();
+    return m.queue.shift() ?? null;
+  }),
+  dropOldQueue: vi.fn(async () => m.old),
   enqueueMessage: vi.fn(async (msg: Record<string, unknown>) => (m.queue.push(msg), { enqueued: true, deduped: false, full: false, position: 1 })),
   releaseSlot: vi.fn(async () => void m.released++),
   refreshSlot: vi.fn(async () => undefined),
@@ -148,6 +153,9 @@ const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
 
+const { readNote, signNote } = await import("../lib/session-note.js");
+const read = (key: string) => readNote<any>(key, m.redis.get(key))!;
+
 const THREAD = "cthread100000000000000000";
 const CALLBACK = "http://spaces.example.internal/api/internal/automations/claw-callback/ex-1/step";
 const mention = (over: Record<string, unknown> = {}) => ({
@@ -166,9 +174,9 @@ const drain = () =>
 beforeEach(() => {
   m.finalize.mockClear();
   m.findRun.mockReset();
-  Object.assign(m, { redis: new Map(), queue: [], released: 0, posted: [], forwarded: [], drafts: [], waiting: [], dispatched: [], as: [], startAnswer: null });
+  Object.assign(m, { redis: new Map(), queue: [], unread: 0, old: 0, released: 0, posted: [], forwarded: [], drafts: [], waiting: [], dispatched: [], as: [], startAnswer: null });
   // The started run, whose marker the session keeps as its task.
-  m.redis.set("claw:data-plane-run:sess-new", JSON.stringify({ runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
+  m.redis.set("sealed:claw:data-plane-run:sess-new", signNote("sealed:claw:data-plane-run:sess-new", { runId: "run_1", task: { ref: "r_000000000000000000000001", facts: { chars: 1, tokens: 1, empty: false } } }));
 });
 
 const DONE = { sessionId: "s-a", status: "completed" as const, result: "the answer" };
@@ -219,10 +227,11 @@ it("drains the run queue on a Redis read error", async () => {
 it.each([["mentioned", "s-other", "user-a"], ["written to", "s-a", undefined]])("a twin that was %s goes on with its own queue when its context can't be read", async (_how, holder, scope) => {
   const queue = await import("../lib/message-queue.js");
   vi.spyOn(await import("./webhook-acl.js"), "resolveResultContext").mockRejectedValueOnce(new Error("redis down"));
-  m.redis.set(`claw:busymeta:${THREAD}:digital-twin`, JSON.stringify({ userId: "user-a", sessionId: holder }));
+  const held = `sealed:claw:busymeta:${THREAD}:digital-twin`;
+  m.redis.set(held, signNote(held, { userId: "user-a", sessionId: holder }));
   m.findRun.mockResolvedValueOnce({ ...row, agentSlug: "digital-twin" });
   await expect(finish()).rejects.toThrow("redis down");
-  expect(queue.dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", scope);
+  expect(vi.mocked(queue.dequeueMessage).mock.lastCall?.slice(0, 3)).toEqual([THREAD, "digital-twin", scope]);
 });
 
 it("drains the run queue when the agent's org can't be looked up", async () => {
@@ -240,7 +249,7 @@ it("a twin run without its context leaves a draft for its owner only, and drains
   m.findRun.mockResolvedValue({ ...row, agentSlug: "digital-twin" });
   m.queue = [mention()];
   await finish({ twinDelivery: { action: "reply", message: "on it" } });
-  expect(dequeueMessage).toHaveBeenLastCalledWith(THREAD, "digital-twin", "user-a");
+  expect(vi.mocked(dequeueMessage).mock.lastCall?.slice(0, 3)).toEqual([THREAD, "digital-twin", "user-a"]);
   expect(m.dispatched).toHaveLength(1);
   expect(m.posted).toEqual([]);
   expect(m.forwarded).toEqual([]);
@@ -275,10 +284,19 @@ describe("a mention that waited", () => {
     await drain();
     expect(m.posted).toHaveLength(1);
     expect(m.posted[0]!.metadata!["clawApproval"]).toMatchObject({ userId: "spaces-b", messageId: "msg-1", agent: "app-1", passkey: true });
-    const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
     expect(kept.retry).toMatchObject({ userId: "user-b", message: "msg-1", workspaceId: "ws-1", alreadyPersisted: true });
     expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-b", "user-c"]);
     expect(m.released).toBe(0);
+  });
+
+  it("plans first when it was queued so, also once approved again", async () => {
+    m.queue = [mention({ mode: "plan" }), mention()];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    expect(m.dispatched.map((d) => d.body["mode"])).toEqual(["plan", undefined]);
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
+    expect([kept.retry.mode, kept.context.mode]).toEqual(["plan", "plan"]);
   });
 
   it("keeps its recordings in its session, and for the run its sender approves again", async () => {
@@ -286,7 +304,7 @@ describe("a mention that waited", () => {
     m.queue = [mention({ recordingRefs })];
     await drain();
     expect(m.dispatched[0]!.body["recordingRefs"]).toEqual(recordingRefs);
-    expect(JSON.parse(m.redis.get("session:sess-new")!).recordingRefs).toEqual(recordingRefs);
+    expect(read("sealed:session:sess-new").recordingRefs).toEqual(recordingRefs);
     // Its session was in use: it waits again.
     const locked = { sessionId: "sess-new", conversationId: THREAD, agentSlug: "helper", status: "failed" as const, error: "session_locked" };
     await handleRunResult(locked, { ...locked });
@@ -294,8 +312,25 @@ describe("a mention that waited", () => {
     m.queue = [mention({ recordingRefs })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
     await drain();
-    const kept = JSON.parse(m.redis.get(`approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`)!);
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
     expect(kept.retry.recordingRefs).toEqual(recordingRefs);
+  });
+
+  it("keeps its tool limit when it waits again, and for the run its sender approves again", async () => {
+    const runToolLimit = { subagents: [], direct: [], custom: ["web-search"], callableAgents: [], skills: [], collections: [], allKnowledge: false };
+    m.queue = [mention({ runToolLimit })];
+    await drain();
+    expect(m.dispatched[0]!.body["agentConfig"]).toEqual({ runToolLimit });
+    expect(read("sealed:session:sess-new").runToolLimit).toEqual(runToolLimit);
+    // Its session was in use: it waits again, still limited.
+    const locked = { sessionId: "sess-new", conversationId: THREAD, agentSlug: "helper", status: "failed" as const, error: "session_locked" };
+    await handleRunResult(locked, { ...locked });
+    expect(m.queue).toEqual([expect.objectContaining({ eventId: "lock:sess-new", runToolLimit })]);
+    m.queue = [mention({ runToolLimit })];
+    m.startAnswer = { ok: false, status: 403, error: "approval-required" };
+    await drain();
+    const kept = read(`sealed:approval-retry:${m.posted[0]!.metadata!["clawApproval"].retryToken}`);
+    expect(kept.retry.runToolLimit).toEqual(runToolLimit);
   });
 
   it("starts as the sender's own message only when it was queued as one", async () => {
@@ -321,13 +356,31 @@ describe("a mention that waited", () => {
   });
 });
 
+describe("messages dropped unread", () => {
+  const target = { conversationId: THREAD, agentSlug: "helper", channelId: "ch-1", orgId: "org-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
+
+  it("are told to the thread when nothing else waits, and when a message follows", async () => {
+    m.old = 2;
+    await runAs({ kind: "service", ids: [], purpose: "run-lookup" } as never, () => drainNextQueued(THREAD, "helper", undefined, undefined, target));
+    expect(m.posted).toHaveLength(1);
+    expect(m.released).toBe(1);
+    Object.assign(m, { old: 0, unread: 1, queue: [mention()], posted: [] });
+    await runAs({ kind: "service", ids: [], purpose: "run-lookup" } as never, () => drainNextQueued(THREAD, "helper", undefined, undefined, target));
+    expect(m.posted).toHaveLength(1);
+    expect(m.dispatched).toHaveLength(1);
+  });
+});
+
 describe("an automation that waited for the agent's other runs", () => {
   it("tells its caller when it can't start", async () => {
     m.startAnswer = { ok: false, status: 403, error: "refused" };
-    m.waiting = [JSON.stringify({
+    const waiting = {
       sessionId: "auto-sess", agentSlug: "helper", orgId: "org-1", enqueuedAt: 1, attempts: 0,
       body: { sessionId: "auto-sess", runAs: "agent", task: "⟦ref:r_000000000000000000000002⟧", workspaceId: "ws-1", callbackUrl: CALLBACK, clawRunAgent: "spaces-note" },
-    })];
+    };
+    // Only an entry kept under its own session is started or reported.
+    const entry = signNote("sealed:claw:agent-runq:payloads:org-1:helper:auto-sess", waiting);
+    m.waiting = [["auto-sess", JSON.stringify({ ...waiting, body: { ...waiting.body, callbackUrl: `${CALLBACK}-plain` } })], ["other-sess", entry], ["auto-sess", entry]];
     await drainAgentRunQueues();
     await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
   });
@@ -368,14 +421,14 @@ describe("an agent's own automation that waited", () => {
 describe("a mention's run that ends in an error", () => {
   const end = async (error: string) => {
     const ctx = { conversationId: THREAD, channelId: "chan", agentSlug: "helper", agentOrgId: "org-1", senderId: "user-b", responseMode: "conversation", task: "go", bot: { clawAgentId: "ag-1", workspaceId: "ws-1" } };
-    m.redis.set("session:s-1", JSON.stringify(ctx));
-    m.redis.set("run-recovery:s-1", JSON.stringify({
+    m.redis.set("sealed:session:s-1", signNote("sealed:session:s-1", ctx));
+    m.redis.set("sealed:run-recovery:s-1", signNote("sealed:run-recovery:s-1", {
       rootSessionId: "s-1", activeSessionId: "s-1", status: "running", retriesUsed: 0, maxRetries: 3, timeoutMs: 60_000, retryBackoffMs: 1_000, lastHeartbeatAt: 0,
       retryScheduled: false, lastError: null, dispatchPayload: {}, sessionContext: ctx, sessionHistory: ["s-1"],
     }));
     const payload = { sessionId: "s-1", status: "failed", error } as Parameters<typeof handleRunResult>[0];
     await handleRunResult(payload, payload);
-    return { posts: m.posted.map((p) => p.markdownText), recovery: JSON.parse(m.redis.get("run-recovery:s-1")!) as Record<string, unknown> };
+    return { posts: m.posted.map((p) => p.markdownText), recovery: read("sealed:run-recovery:s-1") as Record<string, unknown> };
   };
 
   it("says once that its answer could not be sent, and isn't started again", async () => {

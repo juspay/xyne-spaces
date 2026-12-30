@@ -20,6 +20,7 @@ import { sessionMcpTools } from "./run-callbacks.js";
 import { runFor } from "./run-control.js";
 import { BrowserRun } from "./transit.js";
 import { z } from "zod";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("local-harness");
 
@@ -32,7 +33,7 @@ export interface StreamAttachment {
   metadata?: Record<string, unknown>;
 }
 
-const DELIVER_KEY_PREFIX = "local-harness-deliver:";
+const DELIVER_KEY_PREFIX = "sealed:local-harness-deliver:";
 const DELIVER_TTL_SECONDS = 2 * 60 * 60;
 
 function deliverKey(runId: string): string {
@@ -40,21 +41,16 @@ function deliverKey(runId: string): string {
 }
 
 export async function stashDeliveredFiles(runId: string, files: StreamAttachment[]): Promise<number> {
-  const existing = await readDeliveredFiles(runId);
+  // A failed read refuses the delivery: going on would drop the files already kept.
+  const existing = readNote<StreamAttachment[]>(deliverKey(runId), await redisService.getConnection().get(deliverKey(runId))) ?? [];
   const merged = [...existing, ...files];
-  await redisService.getConnection().set(deliverKey(runId), JSON.stringify(merged), "EX", DELIVER_TTL_SECONDS);
+  await redisService.getConnection().set(deliverKey(runId), signNote(deliverKey(runId), merged), "EX", DELIVER_TTL_SECONDS);
   return merged.length;
 }
 
 export async function readDeliveredFiles(runId: string): Promise<StreamAttachment[]> {
   const raw = await redisService.getConnection().get(deliverKey(runId)).catch(() => null);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as StreamAttachment[]) : [];
-  } catch {
-    return [];
-  }
+  return readNote<StreamAttachment[]>(deliverKey(runId), raw) ?? [];
 }
 
 export async function clearDeliveredFiles(runId: string): Promise<void> {
@@ -287,7 +283,7 @@ export async function dispatchLocalHarnessRun(args: {
   return { sessionId, runId: run.id };
 }
 
-const FALLBACK_KEY_PREFIX = "local-harness-fallback:";
+const FALLBACK_KEY_PREFIX = "sealed:local-harness-fallback:";
 
 function fallbackKey(runId: string): string {
   return `${FALLBACK_KEY_PREFIX}${runId}`;
@@ -339,7 +335,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
   const ttlSeconds = Math.ceil(CONFIG.localHarnessRunTimeoutMs / 1000) + 600;
   await redisService
     .getConnection()
-    .set(fallbackKey(runId), JSON.stringify(fallback), "EX", ttlSeconds)
+    .set(fallbackKey(runId), signNote(fallbackKey(runId), fallback), "EX", ttlSeconds)
     .catch((err: unknown) => {
       log.warn(`[local-harness] could not stash server fallback for run=${runId}: ${err instanceof Error ? err.message : String(err)}`);
     });
@@ -347,12 +343,7 @@ async function rememberServerFallback(runId: string, fallback: ServerFallback): 
 
 export async function readServerFallback(runId: string): Promise<ServerFallback | null> {
   const raw = await redisService.getConnection().get(fallbackKey(runId)).catch(() => null);
-  if (!raw) return null;
-  try {
-    return ServerFallback.safeParse(JSON.parse(raw)).data ?? null;
-  } catch {
-    return null;
-  }
+  return ServerFallback.safeParse(readNote(fallbackKey(runId), raw)).data ?? null;
 }
 
 export async function failOverToServerRun(run: LocalHarnessRun, reason: string): Promise<boolean> {
@@ -413,7 +404,6 @@ async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolS
     const agent = await agentRepository.findBySlug(run.agentSlug, run.orgId);
     const tools = (agent?.config as { tools?: { custom?: unknown } } | null)?.tools?.custom;
     const enabled = new Set(Array.isArray(tools) ? tools.filter((t): t is string => typeof t === "string") : []);
-    const browserImplied = enabled.has("open-url");
     const envelope = run.envelope as unknown as { localSandbox?: { container?: unknown } } | null;
     const sandboxRun = Boolean(envelope?.localSandbox);
     const containerRun = envelope?.localSandbox?.container === true;
@@ -427,9 +417,7 @@ async function localToolsForRun(run: LocalHarnessRun): Promise<LocalHarnessToolS
             ? containerRun
             : tool.source === "custom:workspace-plan" ||
               tool.source === "custom:local-sessions" ||
-              tool.source === "custom:app-control" ||
-              enabled.has(tool.slug) ||
-              (browserImplied && tool.source === "custom:workspace-browser")),
+              enabled.has(tool.slug)),
       )
       .map((tool) => ({
         name: flattenToolName(LOCAL_TOOL_SERVER_TYPE, tool.slug),
@@ -480,29 +468,6 @@ export async function listToolsForRun(run: LocalHarnessRun): Promise<LocalHarnes
   return specs;
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-function isAgentOutputUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  const host = parsed.hostname.toLowerCase();
-  const own = [CONFIG.spacesAppUrl, CONFIG.spacesBackendUrl, CONFIG.selfUrl, CONFIG.frontendUrl];
-  const matchesOwn = own.some((base) => {
-    if (!base) return false;
-    try {
-      return new URL(base).host.toLowerCase() === parsed.host.toLowerCase();
-    } catch {
-      return false;
-    }
-  });
-  if (matchesOwn) return true;
-  return LOOPBACK_HOSTS.has(host) && /^\/runs\/[^/]+\//.test(parsed.pathname);
-}
-
 async function callLocalTool(
   run: LocalHarnessRun,
   call: { toolName: string; params: Record<string, unknown> },
@@ -510,31 +475,6 @@ async function callLocalTool(
   const envelope = run.envelope as unknown as { conversationId?: string };
   const conversationId = envelope?.conversationId;
   if (!conversationId) return { ok: false, content: "Error: this run has no conversation to open the page in." };
-
-  if (call.toolName === "open-url") {
-    const raw = typeof call.params["url"] === "string" ? call.params["url"].trim() : "";
-    if (!/^https?:\/\//i.test(raw)) return { ok: false, content: "Error: url must be an absolute http(s) URL." };
-    const { recordConversationArtifact, normalizeExternalUrl, detectLinkProvider } = await import("./conversation-artifacts.js");
-    const normalized = normalizeExternalUrl(raw);
-    if (!normalized) return { ok: false, content: "Error: url could not be parsed." };
-    const label = typeof call.params["title"] === "string" && call.params["title"].trim() ? call.params["title"].trim() : new URL(raw).host;
-    if (isAgentOutputUrl(raw) || isAgentOutputUrl(normalized)) {
-      return { ok: true, content: `Opened ${raw} in the user's workspace panel. Tell the user it is open on the right.` };
-    }
-    await recordConversationArtifact({
-      conversationId,
-      runId: run.sessionId,
-      kind: "PAGE",
-      refService: "EXTERNAL",
-      refId: normalized,
-      url: raw,
-      provider: detectLinkProvider(normalized),
-      title: label,
-      createdByUserId: run.userId,
-      orgId: run.orgId,
-    });
-    return { ok: true, content: `Opened ${raw} in the user's workspace panel. Tell the user it is open on the right.` };
-  }
 
   if (call.toolName === "update-plan") {
     const raw = Array.isArray(call.params["todos"]) ? (call.params["todos"] as unknown[]) : [];

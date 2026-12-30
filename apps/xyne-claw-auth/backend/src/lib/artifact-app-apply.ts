@@ -5,7 +5,7 @@
  * action and it executes HERE, on approval — not in xyne-claw. It has no MCP
  * connector, so like agent-tools and create-skill it is applied directly
  * against claw-auth's own tables. Every approval path (claw chat
- * `/approve-action`, Spaces flow cards, approved-write) must route through
+ * `/approve-action`, Spaces flow cards) must route through
  * this one function so the rules cannot drift between them.
  *
  * The HMAC over {serverType, tool, params, userId} proves the action is the

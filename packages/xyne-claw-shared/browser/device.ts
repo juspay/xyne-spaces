@@ -110,10 +110,10 @@ export const DeviceList = z.object({
 });
 export type DeviceList = z.infer<typeof DeviceList>;
 /**
- * What a connection delegation lets run without this browser: WhatsApp writes, the Gmail inbox
+ * What a connection delegation lets run without this browser: the Gmail inbox
  * worker, artifact-app connectors, or others in the org approving the owner's automation writes.
  */
-export type ConnectionFeature = "whatsapp" | "gmail-inbox" | "app-connectors" | "automation-approve";
+export type ConnectionFeature = "gmail-inbox" | "app-connectors" | "automation-approve";
 const ConnectionDelegation = z.object({
   server: z.string(),
   feature: z.string(),
@@ -490,10 +490,10 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
      * Approve another app's device key, from the link it opened: only when `code`, typed by the
      * user, is the one that app shows. Rejects with HttpError "wrong-code" otherwise. Call from a click.
      */
-    approveOther: async (user: User, publicKey: string, code: string): Promise<void> => {
+    approveOther: async (user: User, publicKey: string, code: string, name = "Xyne desktop app"): Promise<void> => {
       if (!hasPasskeys()) throw new HttpError(400, "passkeys-unsupported");
       if (!isDeviceKey(publicKey) || typedCode(code) !== (await deviceCode(publicKey))) throw new HttpError(400, "wrong-code");
-      await approveKey(api, user, vouch, publicKey, "Xyne desktop app");
+      await approveKey(api, user, vouch, publicKey, name);
     },
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
@@ -609,13 +609,13 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
      * Approve one scheduled job of `agentId` with the user's passkey: it may then start runs without a browser, only
      * with the task and context approved here, for 90 days or until revoked. A new approval for
      * the job replaces the old one, so renewing is approving again. Other runs with no browser
-     * (Slack, WhatsApp, automations) are refused.
+     * (Slack, automations) are refused.
      */
     delegate: async (user: User, job: ScheduledJob) => {
       await delegateWith("delegate", user, await jobDelegation(job));
     },
     /**
-     * Let `feature` use the user's `server` connection without this browser (WhatsApp, the
+     * Let `feature` use the user's `server` connection without this browser (the
      * Gmail inbox, apps, others approving automation writes), approved with the user's passkey,
      * for 90 days or until revoked.
      */

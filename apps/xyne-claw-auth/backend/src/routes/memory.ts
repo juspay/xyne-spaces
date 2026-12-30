@@ -17,6 +17,7 @@
 
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { pausedFor } from "../lib/http.js";
+import { runCallLimiter } from "../middleware/rate-limiters.js";
 import { errKind, errMsg } from "../lib/errors.js";
 import { editAgentConfig } from "../lib/agent-config.js";
 import { bankIdForAgentOrg, buildRetainMission, DIGITAL_TWIN_BANK_ID, getMemoryProvider, isDigitalTwinAgent, isUserMemorySubsystem } from "xyne-claw-shared";
@@ -2089,7 +2090,7 @@ interface RecallHitInput {
   recalledAt: string;
 }
 
-memoryInternalRouter.post("/recall-hits", requireAgentRun, guard({ who: ["run"] }), async (req, res) => {
+memoryInternalRouter.post("/recall-hits", requireAgentRun, runCallLimiter, guard({ who: ["run"] }), async (req, res) => {
   try {
     const body = (req.body ?? {}) as { hits?: RecallHitInput[] };
     const hits = Array.isArray(body.hits) ? body.hits : [];

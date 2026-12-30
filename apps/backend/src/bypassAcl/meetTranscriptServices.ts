@@ -1,5 +1,5 @@
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
-import { type TranscriptEntry, transcriptService } from '@/services/transcriptService';
+import { transcriptService } from '@/services/transcriptService';
 import type { ComposedTranscript } from '@/services/encryption/unreadableBuilder';
 import { asService } from './base';
 import type { DbCall } from '@/database/db';
@@ -20,8 +20,8 @@ function asMeetTranscriptOwner<T>(call: OwnedCall, reason: string, fn: () => Pro
 /** Saves a fetched Meet transcript on the organiser's call, as the organiser. */
 export function storeMeetTranscriptAsOwner(
   call: OwnedCall & Pick<DbCall, 'externalId'>,
-  /** Plaintext entries (the Meet bot's), or a transcript compose built (Meet's own, read through the gateway). */
-  transcript: TranscriptEntry[] | ComposedTranscript,
+  /** A transcript compose built (Meet's own, read through the gateway). */
+  transcript: ComposedTranscript,
 ): Promise<void> {
   return asMeetTranscriptOwner(
     call,

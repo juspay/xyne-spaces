@@ -107,8 +107,10 @@ function internalError(error: unknown): ContractError {
 /** Zero's answers are its own (objects or tuples). */
 type ZeroAnswer = Record<string, unknown> | unknown[];
 
+// No rate limit on push and query: zero/server.ts counts these itself (services/zeroRateLimiter.ts).
+
 /** POST /zero/push: zero-cache's mutation push. */
-export const zeroPush = controller(api.zero.push, async (input) => {
+export const zeroPush = controller(api.zero.push, { rateLimit: 'none' }, async (input) => {
   try {
     return (await handleMutate(webRequestFor(input), input.transitCaller)) as ZeroAnswer;
   } catch (error) {
@@ -117,7 +119,7 @@ export const zeroPush = controller(api.zero.push, async (input) => {
 });
 
 /** POST /zero/query: zero-cache's query transform. */
-export const zeroQuery = controller(api.zero.query, async (input) => {
+export const zeroQuery = controller(api.zero.query, { rateLimit: 'none' }, async (input) => {
   try {
     return (await handleQueries(webRequestFor(input))) as ZeroAnswer;
   } catch (error) {
@@ -144,11 +146,19 @@ export const zeroPushFallback = controller(api.zero.pushFallback, async (input) 
   }
 });
 
+/** The most queries one fallback request may carry. The apps send one, and a few when a notification opens a chat. */
+const MAX_FALLBACK_QUERIES = 20;
+
 /** POST /zero/query-fallback: queries answered directly in fallback mode. */
 export const zeroQueryFallback = controller(api.zero.queryFallback, async (input) => {
   try {
+    const { queries } = (input.body ?? {}) as { queries?: unknown };
+    if (Array.isArray(queries) && queries.length > MAX_FALLBACK_QUERIES) {
+      throw new ContractError(400, { error: 'too_many_queries', message: `At most ${MAX_FALLBACK_QUERIES} queries per request` });
+    }
     return (await handleQueriesFallback(webRequestFor(input))) as ZeroAnswer;
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('Fallback query error', error);
     throw internalError(error);
   }

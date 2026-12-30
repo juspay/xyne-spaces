@@ -112,11 +112,6 @@ interface SearchOptions {
   // Display name(s) of scoped mention chips, highlighted as exact phrases in results (not in YQL).
   mentionHighlights?: string[];
   /**
-   * The query is text the user has not sent — a composer draft. It is kept out of
-   * the logs and the search analytics; the search itself is unchanged.
-   */
-  privateQuery?: boolean;
-  /**
    * Search the query as plain text: words like "today" or "latest" stay search terms
    * instead of turning into a time filter, and a query in double quotes is not an
    * exact phrase. For prose, such as a draft, rather than a search someone typed.
@@ -323,7 +318,6 @@ export class SearchService {
         mentionHighlights = [],
         workspaceId,
         captureDebug,
-        privateQuery = false,
         literalQuery = false,
       } = options;
       // alpha belongs to `tunable` alone; every other profile searches exactly as without it.
@@ -333,6 +327,7 @@ export class SearchService {
       const effectiveWorkspaceId = workspaceId
         || (await db.user.findUnique({ where: { id: userId }, select: { workspaceId: true } }))?.workspaceId
         || undefined;
+      if (!effectiveWorkspaceId) throw new Error('a search needs a workspace');
 
       // Exact-match mode: the user wrapped the whole query in double quotes (e.g. "quarterly
       // report") to match it as a strict adjacent-term phrase (grammar:"phrase" + rules.off),
@@ -460,7 +455,7 @@ export class SearchService {
       // With the gateway, lean's hashed text is refilled from Postgres anyway, so ask Vespa only for what it alone knows.
       const summaryClass = appConfig.vespa.hydrateResultsFromDb && requestedSummary === DEFAULT_PRESENTATION_SUMMARY
         ? HYDRATE_SUMMARY : requestedSummary;
-      const buildPayload = (useSemanticAnyway: boolean, wsId: string | undefined) => {
+      const buildPayload = (useSemanticAnyway: boolean) => {
         const escapedQuery = escapeQueryForUserInput(searchQuery);
         const effectiveQuery = escapedQuery || '*';
         const { yql, params: boundParams } = this.yqlBuilder.buildYql(
@@ -476,7 +471,7 @@ export class SearchService {
           mail,
           call,
           useSemanticAnyway,
-          wsId,
+          effectiveWorkspaceId,
           sort,
           isExactMatch,
           rankProfile,
@@ -550,18 +545,7 @@ export class SearchService {
         superpositionDefault('vespa_search_new_fallback_method', false),
         {}
       );
-      // Passes effectiveWorkspaceId to YqlBuilder, so the top-level `workspaceId contains
-      // @ws` guard bounds the `user` branch to the caller's workspace.
-      // Those two branches carry no per-app guard of their own, so this is the only thing
-      // scoping them; it defaults on and the Superposition flag exists to turn it off, not
-      // to turn it on. A document ingested without a workspaceId will not match while this
-      // is enabled, so the schema has to be backfilled before the results are complete.
-      const enableWorkspaceFiltering = await superpositionClient.getBooleanValue(
-        'enableWorkSpaceFiltering',
-        superpositionDefault('enableWorkSpaceFiltering', true),
-        {}
-      );
-      const payload = buildPayload(useSemanticAnyway, enableWorkspaceFiltering ? effectiveWorkspaceId : undefined);
+      const payload = buildPayload(useSemanticAnyway);
       // The payload holds what the user typed: its field names are logged, not their values.
       this.logger.info(`Payload fields: ${Object.keys(payload).join(', ')}`);
       if (captureDebug) {
@@ -574,7 +558,7 @@ export class SearchService {
 
       const totalStartTime = Date.now();
       const exactStartTime = Date.now();
-      let response = await this.vespa.search<VespaSearchResponse>(payload, { privateQuery, workspaceId: effectiveWorkspaceId });
+      let response = await this.vespa.search<VespaSearchResponse>(payload, { workspaceId: effectiveWorkspaceId });
       // Vespa may hold hashed values (encryption gateway): refill with plaintext before anything reads or highlights it.
       // Loaded lazily: a static import closes a cycle back to services/vespaSearch, which crashes the worker at startup.
       const { hydrateHitsFromDb } = await import('@/services/vespaSearch/hydrateHits');
@@ -645,10 +629,9 @@ export class SearchService {
       }
 
       if (appConfig.env === 'development') {
-        // Log only specific fields
+        // Ids and scores only: hit text may be sealed, and printing it throws
         const simplifiedResults = response.root?.children?.map((child: any) => ({
           id: child.fields?.docId,
-          context: child.fields?.text,
           relevanceScore: child.relevance,
           matchfeatures: child.fields?.matchfeatures,
         })) || [];
@@ -665,7 +648,6 @@ export class SearchService {
         searchId: searchId || '',
         userId,
         apps: app.join(','),
-        searchQuery: privateQuery ? '' : searchQuery || '',
         queryLength: searchQuery?.trim()?.split(/\s+/)?.filter(Boolean)?.length || 0,
         rankProfile,
         useSemanticAnyway,
@@ -682,8 +664,7 @@ export class SearchService {
       return response;
 
     } catch (error) {
-      const loggedQuery = options.privateQuery ? '(private)' : `"${query}"`;
-      this.logger.error(`Error in searchVespa with query ${loggedQuery}: ${getErrorMessage(error)}`);
+      this.logger.error(`Error in searchVespa (query of ${query?.length ?? 0} characters): ${getErrorMessage(error)}`);
       throw error;
     }
   };

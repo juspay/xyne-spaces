@@ -69,7 +69,6 @@ vi.mock("../repositories/index.js", () => ({
   agentShareRepository: {},
   agentRunRepository: {},
   chatMessageRepository: {},
-  agentChainWorkflowRepository: {},
   activeGoalRepository: {},
   experimentRepository: {},
   agentRequestRepository: {},
@@ -200,5 +199,28 @@ describe("forwardResult to a claw-auth target", () => {
   it("drops a result whose session has no run row", async () => {
     await forwardResult(url, { sessionId: "sess-none", status: "completed" }, "# done");
     expect(m.ownCallbacks).toEqual([]);
+  });
+});
+
+describe("handleAutomationWebhook: a run limited to the tools its workflow step allows", () => {
+  const limit = { subagents: ["spaces"], direct: [], custom: [], callableAgents: [], skills: [], collections: [], allKnowledge: false };
+
+  it("starts the run with the limit in its agentConfig, where start-run narrows it", async () => {
+    await handleAutomationWebhook(automation({ allowedTools: { subagents: ["spaces"] } }), response(), "desk", "org-1");
+    expect((m.dispatched[0]!.body["agentConfig"] as Record<string, unknown>)["runToolLimit"]).toEqual(limit);
+  });
+
+  it("refuses a limit that is not one, rather than run with all the agent's tools", async () => {
+    for (const allowedTools of ["all", { subagents: "spaces" }, { direct: [1] }]) {
+      const res = response();
+      await handleAutomationWebhook(automation({ allowedTools }), res, "desk", "org-1");
+      expect(res.statusCode).toBe(400);
+    }
+    expect(m.dispatched).toEqual([]);
+  });
+
+  it("starts a run with no limit as before", async () => {
+    await handleAutomationWebhook(automation(), response(), "desk", "org-1");
+    expect((m.dispatched[0]!.body["agentConfig"] as Record<string, unknown> | undefined)?.["runToolLimit"]).toBeUndefined();
   });
 });

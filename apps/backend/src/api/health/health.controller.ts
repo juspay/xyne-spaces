@@ -13,8 +13,10 @@ import { ContractError, controller } from '@/framework/api';
 const now = () => new Date().toISOString();
 const failed = (error: string, status: number) => new ContractError(status, { success: false, error, timestamp: now() });
 
+// No rate limit on these four: the probes come from Kubernetes, and blocking them would restart healthy pods.
+
 /** GET /health */
-export const health = controller(api.health.health, async (_input, reply) => {
+export const health = controller(api.health.health, { rateLimit: 'none' }, async (_input, reply) => {
   try {
     const healthy = await DatabaseClient.healthCheck();
     reply.status(healthy ? 200 : 503);
@@ -25,7 +27,7 @@ export const health = controller(api.health.health, async (_input, reply) => {
 });
 
 /** GET /health/details (login): memory, uptime, version, environment, both databases. */
-export const healthDetails = controller(api.health.details, async (_input, reply) => {
+export const healthDetails = controller(api.health.details, { rateLimit: 'none' }, async (_input, reply) => {
   try {
     const memoryUsage = process.memoryUsage();
     const healthy = await DatabaseClient.healthCheck();
@@ -52,7 +54,7 @@ export const healthDetails = controller(api.health.details, async (_input, reply
 });
 
 /** GET /health/readiness */
-export const readiness = controller(api.health.readiness, async () => {
+export const readiness = controller(api.health.readiness, { rateLimit: 'none' }, async () => {
   try {
     const ready = (await DatabaseClient.healthCheck()) && DatabaseClient.isConnectionReady();
     if (!ready) throw new ContractError(503, { success: false, error: 'Service not ready', data: { status: 'not_ready' }, timestamp: now() });
@@ -64,6 +66,6 @@ export const readiness = controller(api.health.readiness, async () => {
 });
 
 /** GET /health/liveness: the process answers, so it is alive. */
-export const liveness = controller(api.health.liveness, async () => {
+export const liveness = controller(api.health.liveness, { rateLimit: 'none' }, async () => {
   return { success: true as const, data: { status: 'alive' as const }, timestamp: now() };
 });

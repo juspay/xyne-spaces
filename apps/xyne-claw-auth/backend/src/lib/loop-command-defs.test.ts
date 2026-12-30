@@ -105,10 +105,10 @@ describe("running a custom command", () => {
   });
 
   it("lists your loop commands in /help, marking drafts", () => {
-    const text = help.buildHelpText({ chat: false, loops: [{ name: "perf-hunt", description: input.description, template: "until-condition", published: false, maxDurationMinutes: 90 }] });
+    const text = help.buildHelpText({ loops: [{ name: "perf-hunt", description: input.description, template: "until-condition", published: false, maxDurationMinutes: 90 }] });
     expect(text).toContain("*Loop commands built in your org*");
     expect(text).toContain("`/perf-hunt` — Hunt performance regressions in payments _(draft, only you)_");
-    expect(help.buildHelpText({ chat: false, command: "perf-hunt", loops: [{ name: "perf-hunt", description: "d", template: "until-condition", published: true, maxDurationMinutes: 90 }] })).toContain("Loop: Until condition");
+    expect(help.buildHelpText({ command: "perf-hunt", loops: [{ name: "perf-hunt", description: "d", template: "until-condition", published: true, maxDurationMinutes: 90 }] })).toContain("Loop: Until condition");
   });
 });
 

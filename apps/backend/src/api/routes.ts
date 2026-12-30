@@ -1,8 +1,9 @@
 import { AccessType } from '@xyne/shared';
-import { api } from '@xyne/spec';
+import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
-import { group, implement } from '@/framework/api';
+import { clawWorkflowCaller } from '@/api/workflows-v2/claw.access';
+import { type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -15,7 +16,7 @@ import {
   addFacebookPage,
   addGooglePlayApps,
   addInstagramAccount,
-  addMember,
+  // addMember,
   addReaction,
   agentProgress,
   aggregateMetrics,
@@ -104,6 +105,7 @@ import {
   clawConversationMeta,
   clawCreateCanvas,
   clawDeclineReplyDraft,
+  clawDownloadAttachment,
   clawDownloadCallRecording,
   clawDownloadCollectionItem,
   clawDownloadRecording,
@@ -140,6 +142,7 @@ import {
   clawBrainBuildFinish,
   clawBrainBuildItem,
   clawBrainCallSource,
+  clawBrainChatSource,
   clawBrainPagesCheck,
   clawBrainTaskSearch,
   clawBrainTaskId,
@@ -181,9 +184,9 @@ import {
   clawWorkflowStats,
   ClearqueueManagementController,
   collectionController,
-  communityJoin,
-  communityJoinRequests,
-  communityReviewJoinRequest,
+  // communityJoin,
+  // communityJoinRequests,
+  // communityReviewJoinRequest,
   configureAppWebhook,
   confirmTag,
   connect,
@@ -288,7 +291,6 @@ import {
   emailDemergeController,
   encryptionManifest,
   endCallForAll,
-  executeBot,
   executeFlowAction,
   facebookOAuthCallback,
   facebookOAuthStart,
@@ -348,26 +350,19 @@ import {
   instagramOAuthCallback,
   instagramOAuthStart,
   installAppHandler,
-  internalAutodraftCallback,
   internalClawCanvasKey,
   internalConversationAccess,
-  internalAutomationClawCallback,
-  internalCallAiClawCallback,
   internalBrainBuildEnded,
   internalBrainRetryGivenUp,
   internalClawUserProfile,
   internalDeadTransitKeyOwners,
   internalTransitKeyOwnerInWorkspace,
-  internalDeskCanvasCallback,
-  internalDeskReportCallback,
   internalSdlcAgentRegistered,
   internalSdlcHubKnowledge,
   internalSdlcHubSkill,
   internalSdlcRepositoryContext,
   internalTransitProxyClientManifest,
   internalTransitProxyVerifyToken,
-  internalTwinReplyDraft,
-  internalWorkflowClawCallback,
   invitationController,
   inviteUsers,
   issueWebhook,
@@ -406,7 +401,7 @@ import {
   listEmojis,
   listFormFieldValues,
   listIncomingWebhooks,
-  listJoinRequests,
+  // listJoinRequests,
   listInstalledCommands,
   listMerchants,
   listNotifications,
@@ -431,8 +426,6 @@ import {
   markAllRead,
   markRead,
   me,
-  meetBot,
-  meetCallback,
   meetTranscripts,
   memberCounts,
   memoryCleanupAll,
@@ -449,8 +442,6 @@ import {
   microsoftAuthController,
   microsoftCalendarWebhook,
   microsoftCallback,
-  migrateToSharedSub,
-  multiPullRequestController,
   muteAllParticipants,
   muteParticipant,
   myAffinity,
@@ -515,12 +506,12 @@ import {
   replyFromSlackDesk,
   replyFromSocialMedia,
   repos,
-  requestJoinWorkspace,
+  // requestJoinWorkspace,
   resources,
   revokeGuestAccess,
   revokeIncomingWebhook,
   rewriteEmail,
-  reviewJoinRequestRoute,
+  // reviewJoinRequestRoute,
   saveConfig,
   saveCustomInstruction,
   saveSettings,
@@ -609,13 +600,11 @@ import {
   setAttachedResources,
   setDeskLabelRuleStatus,
   setFallbackConfig,
+  setGuestKeyBox,
   setHostControls,
   setInstalledPermissions,
   setManualTags,
-  sendMeetBot,
-  sendMeetBotToLink,
   setMeetTranscripts,
-  stopMeetBot,
   setSkillEnabled,
   setSlackTriggerMode,
   setTranscriptDisposition,
@@ -672,7 +661,6 @@ import {
   telephonySoftphone,
   telephonySubscribe,
   testAuthController,
-  testConnection,
   testFixturesController,
   TicketMigrationController,
   ticketReportController,
@@ -765,7 +753,6 @@ import {
   uploadBotPicture,
   dispatchChannelCommand,
   putFetchConfig,
-  testFetchConfig,
   cancelAppCall,
   getCallSummary,
   getCallTranscript,
@@ -825,6 +812,7 @@ import {
   clawAgentPasskeyVouch,
   clawAgentWebOrigin,
   clawAgentPersonBotNote,
+  clawAgentShareCollections,
   clawAgentUserBinding,
   sdkHealth,
   sdkRetiredV1Mutate,
@@ -854,20 +842,24 @@ import {
   deleteTriggerDraft,
   deleteWorkflow,
   deleteWorkflowFolder,
+  deleteWorkflowTemplate,
   getWorkflow,
   getWorkflowFolder,
   listMyTriggerDrafts,
   listPendingWorkflows,
   listTriggerDrafts,
   listWorkflowFolders,
+  listWorkflowTemplates,
   listWorkflows,
   moveWorkflowsBatch,
   rejectWorkflow,
   runTriggerDraft,
+  saveWorkflowTemplate,
   triggerWorkflowManually,
   updateTriggerDraft,
   updateWorkflow,
   updateWorkflowFolder,
+  useWorkflowTemplate,
   validateWorkflow,
   workflowCapabilities,
   workflowCounts,
@@ -902,14 +894,47 @@ import {
   workflowsSchemaOperators,
   workflowsSchemaAvailableContext,
   workflowsCredentialsList,
+  workflowsSharingGet,
+  workflowsSharingGrant,
+  workflowsSharingRevoke,
+  workflowsSharingSetPublic,
+  workflowsSharingGetCredentialHosts,
+  workflowsSharingSetCredentialHosts,
   workflowsCredentialsCreate,
   workflowsCredentialsReplace,
   workflowsCredentialsRevoke,
+  workflowsCredentialsUpdateAccess,
   workflowsBackfillCredentials,
   workflowsBackfillRuns,
+  workflowsBackfillOwners,
   workflowsWebhookHandshake,
   workflowsWebhookReceive,
 } from './controllers';
+
+/** A controller per contract of `T`, whichever route each was made for. */
+type TwinControllers<T> = { [K in keyof T]: T[K] extends AnyRouteContract ? { readonly kind: 'CONTROLLER'; readonly contract: AnyRouteContract } : TwinControllers<T[K]> };
+
+/**
+ * The workflow controllers at their Claw twins (`/workflows-v2/claw/...`, packages/spec): the same
+ * handler and options, bound to the twin contract, which is the route's own at another path. The
+ * twins carry no types, so that is checked here, once at startup: same method, same schemas.
+ */
+function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<T>): RoutesTree<T> {
+  const out: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(contracts)) {
+    const twin = (controllers as Record<string, unknown>)[name];
+    if ((entry as { kind?: string }).kind !== 'ROUTE') {
+      out[name] = clawTwins(entry as object, twin as never);
+      continue;
+    }
+    const [contract, own] = [entry as AnyRouteContract, (twin as { contract: AnyRouteContract }).contract];
+    if (contract.method !== own.method || !contract.path.endsWith(own.path.replace('/workflows-v2', '')) || contract.response !== own.response || contract.body !== own.body) {
+      throw new Error(`[api] ${contract.key}: its controller was made for ${own.key}, not for its twin`);
+    }
+    out[name] = { ...(twin as object), contract };
+  }
+  return out as RoutesTree<T>;
+}
 
 /**
  * Every typed route's controller, in the API's shape (packages/shared/src/api). Names only: each
@@ -919,6 +944,8 @@ import {
  * checks, and whether the test and SDK routes are mounted at all. A missing route, an extra one,
  * or a controller made for another route is a type error. Mounted once at startup (app.ts).
  */
+import { approve as approveConnection } from './connect-approvals/connect-approvals.controller';
+
 export const routes = implement(api, {
   apps: {
     chat: {
@@ -1054,7 +1081,6 @@ export const routes = implement(api, {
       fetchConfig: getFetchConfig,
       fetchConfigDelete: deleteFetchConfig,
       fetchConfigSet: putFetchConfig,
-      fetchConfigTest: testFetchConfig,
     },
     incomingWebhooks: {
       create: createIncomingWebhook,
@@ -1096,7 +1122,6 @@ export const routes = implement(api, {
     delete: deleteEmoji,
   },
   analytics: group({ checks: { workspace: analyticsWorkspace(), acl: routeAcl(), analytics: resourceAccess('ANALYTICS', AccessType.ADMIN) } }, {
-    multiPullRequests: multiPullRequestController.getAllPullRequests,
     messagesExchanged,
     activeUsers,
     currentActiveUsers,
@@ -1141,7 +1166,7 @@ export const routes = implement(api, {
   organizations: {
     list: listOrganizations,
     get: getOrganization,
-    addMember,
+    // addMember,
     updateMemberRole,
     removeMember,
   },
@@ -1218,6 +1243,9 @@ export const routes = implement(api, {
     switched,
     regenerate,
   },
+  connectApprovals: {
+    approve: approveConnection,
+  },
   health: {
     health,
     details: healthDetails,
@@ -1236,7 +1264,6 @@ export const routes = implement(api, {
     list: listBots,
     get: getBot,
     chat: chatWithBot,
-    execute: executeBot,
   },
   zero: {
     push: zeroPush,
@@ -1346,10 +1373,6 @@ export const routes = implement(api, {
       microsoft: syncMicrosoft,
       meetTranscripts,
       setMeetTranscripts,
-      meetBot,
-      sendMeetBot,
-      stopMeetBot,
-      sendMeetBotToLink,
     },
     watch: {
       status: watchStatus,
@@ -1488,7 +1511,6 @@ export const routes = implement(api, {
     },
     google: {
       seedSyncCursors,
-      migrateToSharedSub,
       connectInit,
       connect,
       connectWorkspaceInit,
@@ -1623,7 +1645,7 @@ export const routes = implement(api, {
     permissions: authPermissions,
     roles: userManagementController.getCurrentUserRoles,
     loginWorkspace: authV2Controller.loginWorkspace,
-    createOrg: authV2Controller.createOrg,
+    // createOrg: authV2Controller.createOrg,
     workspaces: authV2Controller.getWorkspaces,
     switchWorkspace: authV2Controller.switchWorkspace,
     createWorkspace: authV2Controller.createWorkspaceAuth,
@@ -1667,7 +1689,6 @@ export const routes = implement(api, {
   commitsAnalyze: {
     latestDeployed,
     repos,
-    testConnection,
   },
   customInstruction: {
     get: getCustomInstruction,
@@ -1829,6 +1850,7 @@ export const routes = implement(api, {
       sendEmail: sendCallEmail,
       leave: leaveCall,
       removeParticipant: removeCallParticipant,
+      guestKeyBox: setGuestKeyBox,
     },
     backgroundImage: callBackgroundImage,
     downloadTranscript: callController.downloadTranscriptFile,
@@ -1840,6 +1862,7 @@ export const routes = implement(api, {
     claw: {
       list: clawAttachments,
       get: clawAttachment,
+      download: clawDownloadAttachment,
     },
     upload: attachmentController.upload,
     stream: attachmentController.streamAttachment,
@@ -1996,7 +2019,7 @@ export const routes = implement(api, {
     canvas: { fromThread: canvasFromThread },
   },
   meet: {
-    callback: meetCallback,
+    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
   },
   conversations: {
     claw: {
@@ -2055,6 +2078,7 @@ export const routes = implement(api, {
       brainBuildFinish: clawBrainBuildFinish,
       brainBuildItem: clawBrainBuildItem,
       brainCallSource: clawBrainCallSource,
+      brainChatSource: clawBrainChatSource,
       brainPageWrite: clawBrainPageWrite,
       brainFileRead: clawBrainFileRead,
       brainPageVersions: clawBrainPageVersions,
@@ -2168,16 +2192,17 @@ export const routes = implement(api, {
   automationWebhooks: {
     trigger: automationWebhookTrigger,
   },
-  joinRequests: {
-    list: listJoinRequests,
-    request: requestJoinWorkspace,
-    review: reviewJoinRequestRoute,
-  },
-  community: {
-    joinRequests: communityJoinRequests,
-    join: communityJoin,
-    review: communityReviewJoinRequest,
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // joinRequests: {
+    // list: listJoinRequests,
+    // request: requestJoinWorkspace,
+    // review: reviewJoinRequestRoute,
+  // },
+  // community: {
+    // joinRequests: communityJoinRequests,
+    // join: communityJoin,
+    // review: communityReviewJoinRequest,
+  // },
   ysweet: {
     validate: ysweetValidateLegacy,
   },
@@ -2203,15 +2228,15 @@ export const routes = implement(api, {
       verifyToken: internalTransitProxyVerifyToken,
       clientManifest: internalTransitProxyClientManifest,
     },
-    twinReplyDraft: internalTwinReplyDraft,
+    // twinReplyDraft: internalTwinReplyDraft, DISABLED (go-live fa30d7-10): re-enable with its contract.
     clawCanvasKey: internalClawCanvasKey,
     conversationAccess: internalConversationAccess,
-    autodraftCallback: internalAutodraftCallback,
-    deskReportCallback: internalDeskReportCallback,
-    deskCanvasCallback: internalDeskCanvasCallback,
-    automationClawCallback: internalAutomationClawCallback,
-    workflowClawCallback: internalWorkflowClawCallback,
-    callAiClawCallback: internalCallAiClawCallback,
+    // autodraftCallback: internalAutodraftCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskReportCallback: internalDeskReportCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // deskCanvasCallback: internalDeskCanvasCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // automationClawCallback: internalAutomationClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // workflowClawCallback: internalWorkflowClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
+    // callAiClawCallback: internalCallAiClawCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
     brainBuildEnded: internalBrainBuildEnded,
     brainRetryGivenUp: internalBrainRetryGivenUp,
     clawUserProfile: internalClawUserProfile,
@@ -2233,8 +2258,47 @@ export const routes = implement(api, {
     webOrigin: clawAgentWebOrigin,
     clawUserBinding: clawAgentUserBinding,
     botNote: clawAgentPersonBotNote,
+    shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
+      workflows: {
+        list: listWorkflows,
+        counts: workflowCounts,
+        validate: validateWorkflow,
+        get: getWorkflow,
+        create: createWorkflow,
+        update: updateWorkflow,
+        trigger: triggerWorkflowManually,
+        listFolders: listWorkflowFolders,
+        createFolder: createWorkflowFolder,
+        updateFolder: updateWorkflowFolder,
+      },
+      executions: {
+        listExecutions: workflowsV2ListExecutions,
+        getExecution: workflowsV2GetExecution,
+        rerunExecution: workflowsV2RerunExecution,
+        cancelExecution: workflowsV2CancelExecution,
+        converse: workflowsV2Converse,
+      },
+      analytics: {
+        summary: workflowsAnalyticsSummary,
+        approvals: workflowsAnalyticsApprovals,
+        topErrors: workflowsAnalyticsTopErrors,
+        conversations: workflowsAnalyticsConversations,
+      },
+      schema: {
+        credentials: workflowsSchemaCredentials,
+        triggers: workflowsSchemaTriggers,
+        steps: workflowsSchemaSteps,
+        trigger: workflowsSchemaTrigger,
+        step: workflowsSchemaStep,
+        options: workflowsSchemaFieldOptions,
+        operators: workflowsSchemaOperators,
+        availableContext: workflowsSchemaAvailableContext,
+      },
+      credentials: { list: workflowsCredentialsList, create: workflowsCredentialsCreate },
+    })),
     workflows: {
       list: listWorkflows,
       pending: listPendingWorkflows,
@@ -2263,6 +2327,10 @@ export const routes = implement(api, {
       updateFolder: updateWorkflowFolder,
       deleteFolder: deleteWorkflowFolder,
       moveBatch: moveWorkflowsBatch,
+      listTemplates: listWorkflowTemplates,
+      saveTemplate: saveWorkflowTemplate,
+      deleteTemplate: deleteWorkflowTemplate,
+      useTemplate: useWorkflowTemplate,
     },
     executions: {
       uploadFiles: workflowsV2UploadFiles,
@@ -2304,14 +2372,24 @@ export const routes = implement(api, {
       create: workflowsCredentialsCreate,
       replace: workflowsCredentialsReplace,
       revoke: workflowsCredentialsRevoke,
+      updateAccess: workflowsCredentialsUpdateAccess,
     },
     maintenance: {
       backfillCredentials: workflowsBackfillCredentials,
       backfillRuns: workflowsBackfillRuns,
+      backfillOwners: workflowsBackfillOwners,
     },
     webhooks: {
       handshake: workflowsWebhookHandshake,
       receive: workflowsWebhookReceive,
+    },
+    sharing: {
+      get: workflowsSharingGet,
+      grant: workflowsSharingGrant,
+      revoke: workflowsSharingRevoke,
+      setPublic: workflowsSharingSetPublic,
+      getCredentialHosts: workflowsSharingGetCredentialHosts,
+      setCredentialHosts: workflowsSharingSetCredentialHosts,
     },
   },
 });

@@ -101,9 +101,10 @@ export async function finishSignIn(authUrl: string, workspaceId: string): Promis
 
 /**
  * End this browser's Spaces session, which Claw shares; what the person approved on other devices or for
- * scheduled jobs and connections stays (the logout body's `signOut` would end it). True once it is over, also when it already was.
+ * scheduled jobs and connections stays (the logout body's `signOut` would end it). True once it is over, also when it already was;
+ * with `ownCookie` false (the desktop app's panel) a missing login cookie doesn't say that it is.
  */
-export async function endSession(authUrl: string): Promise<boolean> {
+export async function endSession(authUrl: string, ownCookie = true): Promise<boolean> {
   const logout = () => fetch(`${authUrl}/logout`, { method: "POST", credentials: "include", headers: headers(), body: "{}" });
   try {
     const first = await logout();
@@ -111,7 +112,7 @@ export async function endSession(authUrl: string): Promise<boolean> {
     // The short-lived token ran out while the session may still be there: renew it, then end the session.
     const renewed = await fetch(`${authUrl}/refresh-session`, { credentials: "include", headers: headers() });
     // 401: no session. 403: the account may no longer use it, and the server ended it.
-    if (!renewed.ok) return renewed.status === 401 || renewed.status === 403;
+    if (!renewed.ok) return (renewed.status === 401 && ownCookie) || renewed.status === 403;
     return (await logout()).ok;
   } catch {
     return false;

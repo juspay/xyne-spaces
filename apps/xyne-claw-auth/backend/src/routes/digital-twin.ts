@@ -797,18 +797,13 @@ digitalTwinRouter.get("/clusters/:subsystem", requireUserAuth, guard({ who: ["us
 
 digitalTwinRouter.post("/clusters/:subsystem/approve", requireUserAuth, guard({ who: ["user"] }), pausedFor("memory-curation-paused"), guarded("[digital-twin] /clusters/:subsystem/approve failed", async (req, res, userId) => {
   const subsystem = String(req.params["subsystem"]);
-  const body = (req.body ?? {}) as { candidateIds?: string[] };
-
-  const where: Record<string, unknown> = {
-    userId,
-    subsystem,
-    status: "pending",
-  };
-  if (Array.isArray(body.candidateIds) && body.candidateIds.length > 0) {
-    where["id"] = { in: body.candidateIds };
+  const { candidateIds } = (req.body ?? {}) as { candidateIds?: unknown };
+  if (!Array.isArray(candidateIds) || candidateIds.length === 0 || !candidateIds.every((id) => typeof id === "string")) {
+    res.status(400).json({ success: false, error: "candidateIds (the proposals to approve) is required. Reload the page and try again." });
+    return;
   }
 
-  const candidates = await prisma.userMemoryCandidate.findMany({ where });
+  const candidates = await prisma.userMemoryCandidate.findMany({ where: { userId, subsystem, status: "pending", id: { in: candidateIds } } });
   if (candidates.length === 0) {
     res.json({ success: true, data: { approved: 0, retained: 0 } });
     return;

@@ -17,13 +17,7 @@ import {
   updateSkill,
   deleteSkill,
   submitSkillRequest,
-  listChainWorkflows,
-  deleteChainWorkflow,
-  requestWorkflowGlobal,
-  setChannelChainBindingEnabled,
-  deleteChannelChainBinding,
   type Skill,
-  type ChainWorkflow,
 } from "../lib/api";
 import type { McpServer, UserConnection, CredentialField, Gateway, AgentLight } from "../lib/types";
 import { ConnectionList } from "./ConnectionList";
@@ -35,7 +29,6 @@ import { AgentList } from "./AgentList";
 import { CreateAgentModal } from "./CreateAgentModal";
 import { SettingsTab } from "./SettingsTab";
 import { ActivityTab } from "./ActivityTab";
-import { CreateWorkflowModal } from "./CreateWorkflowModal";
 import { SubagentsTab } from "./SubagentsTab";
 import { listSubagents, type SubagentDef } from "../lib/api";
 import { SkillFilesPanel, readSkillFilesFromFileList, readSkillBundleFromFileList, type PendingSkillFile } from "./SkillFilesPanel";
@@ -176,19 +169,14 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const [gateways, setGateways] = useState<Gateway[]>([]);
   const [agents, setAgents] = useState<AgentLight[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
-  const [workflows, setWorkflows] = useState<ChainWorkflow[]>([]);
   const [loading, setLoading] = useState(false);
   const [gatewaysLoading, setGatewaysLoading] = useState(false);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [skillsLoading, setSkillsLoading] = useState(false);
-  const [workflowsLoading, setWorkflowsLoading] = useState(false);
-  const [deletingWorkflow, setDeletingWorkflow] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [dashboardTab, setDashboardTab] = useState<"agents" | "skills" | "subagents" | "gateways" | "workflows" | "settings" | "activity">("agents");
+  const [dashboardTab, setDashboardTab] = useState<"agents" | "skills" | "subagents" | "gateways" | "settings" | "activity">("agents");
   const [subagents, setSubagents] = useState<SubagentDef[]>([]);
   const [showCreateAgent, setShowCreateAgent] = useState(false);
-  const [showCreateWorkflow, setShowCreateWorkflow] = useState(false);
-  const [editingWorkflow, setEditingWorkflow] = useState<ChainWorkflow | null>(null);
   const [showCreateSkill, setShowCreateSkill] = useState(false);
   const [newSkill, setNewSkill] = useState({ slug: "", description: "", content: "" });
   const [newSkillFiles, setNewSkillFiles] = useState<PendingSkillFile[]>([]);
@@ -256,18 +244,6 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
     }
   }, [userId]);
 
-  const loadWorkflows = useCallback(async () => {
-    setWorkflowsLoading(true);
-    try {
-      const rows = await listChainWorkflows();
-      setWorkflows(rows.filter((r): r is ChainWorkflow => "definition" in r && !("workflowId" in r)));
-    } catch (err) {
-      console.error("[dashboard] load workflows error:", err);
-    } finally {
-      setWorkflowsLoading(false);
-    }
-  }, []);
-
   const loadSubagents = useCallback(async () => {
     try {
       setSubagents(await listSubagents());
@@ -282,41 +258,8 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
     loadGateways();
     loadAgents();
     loadSkills();
-    loadWorkflows();
     loadSubagents();
-  }, [loadConnections, loadServers, loadGateways, loadAgents, loadSkills, loadWorkflows, loadSubagents]);
-
-  const handleDeleteWorkflow = useCallback(async (id: string, name: string) => {
-    if (!confirm(`Delete workflow "${name}"? Channel bindings using it will be removed.`)) return;
-    setDeletingWorkflow(id);
-    try {
-      await deleteChainWorkflow(id);
-      await loadWorkflows();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete workflow");
-    } finally {
-      setDeletingWorkflow(null);
-    }
-  }, [loadWorkflows]);
-
-  const handleToggleBinding = useCallback(async (bindingId: string, nextEnabled: boolean) => {
-    try {
-      await setChannelChainBindingEnabled(bindingId, nextEnabled);
-      await loadWorkflows();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update binding");
-    }
-  }, [loadWorkflows]);
-
-  const handleDeleteBinding = useCallback(async (bindingId: string, channelId: string) => {
-    if (!confirm(`Unbind workflow from channel ${channelId}? The workflow itself stays — only the channel link is removed.`)) return;
-    try {
-      await deleteChannelChainBinding(bindingId);
-      await loadWorkflows();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to remove binding");
-    }
-  }, [loadWorkflows]);
+  }, [loadConnections, loadServers, loadGateways, loadAgents, loadSkills, loadSubagents]);
 
   const handleAddConnection = useCallback(async (mcpServerId: string, credentials: Record<string, string>) => {
     try {
@@ -428,10 +371,10 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
       {/* Tab bar */}
       <div className="mb-6 mt-10 flex items-center justify-between">
         <div className="flex gap-1 border-b border-zinc-800">
-          {(["agents", "skills", "subagents", "gateways", "workflows", "activity", "settings"] as const).map((t) => (
+          {(["agents", "skills", "subagents", "gateways", "activity", "settings"] as const).map((t) => (
             <button key={t} onClick={() => setDashboardTab(t)}
               className={`px-4 py-2 text-sm font-medium capitalize transition ${dashboardTab === t ? "border-b-2 border-zinc-100 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"}`}>
-              {t === "agents" ? `Agents (${agents.length})` : t === "skills" ? `Skills (${skills.length})` : t === "subagents" ? `Subagents (${subagents.length})` : t === "gateways" ? `Gateways (${gateways.length})` : t === "workflows" ? `Workflows (${workflows.length})` : t === "activity" ? "Control Center" : "Settings"}
+              {t === "agents" ? `Agents (${agents.length})` : t === "skills" ? `Skills (${skills.length})` : t === "subagents" ? `Subagents (${subagents.length})` : t === "gateways" ? `Gateways (${gateways.length})` : t === "activity" ? "Control Center" : "Settings"}
             </button>
           ))}
         </div>
@@ -451,12 +394,6 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
           <button onClick={() => setShowAddGateway(true)}
             className="rounded-lg bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900 transition hover:bg-white">
             + Add Gateway
-          </button>
-        )}
-        {dashboardTab === "workflows" && (
-          <button onClick={() => setShowCreateWorkflow(true)}
-            className="rounded-lg bg-zinc-100 px-3 py-1.5 text-sm font-medium text-zinc-900 transition hover:bg-white">
-            + Create Workflow
           </button>
         )}
       </div>
@@ -700,111 +637,6 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
         />
       )}
 
-      {/* Workflows tab */}
-      {dashboardTab === "workflows" && (
-        <div>
-          {workflowsLoading ? (
-            <p className="text-sm text-zinc-500">Loading workflows…</p>
-          ) : workflows.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              No workflows yet. Click <span className="text-zinc-300">+ Create Workflow</span> to define a multi-step agent flow. Bind it to a channel later from the agent's <span className="text-zinc-300">Chain Workflow</span> tab.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {workflows.map((w) => (
-                <div key={w.id} className="flex items-start justify-between rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-zinc-200">{w.name}</span>
-                      <span className={`rounded px-1.5 py-0.5 text-xs ${w.isPublished ? "bg-green-950 text-green-400" : "bg-zinc-800 text-zinc-500"}`}>
-                        {w.isPublished ? "published" : "draft"}
-                      </span>
-                      {w.global && (
-                        <span className="rounded bg-green-950 px-1.5 py-0.5 text-xs text-green-400">global</span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-xs text-zinc-500">
-                      {w.definition.nodes.length} node{w.definition.nodes.length === 1 ? "" : "s"} · {w.definition.edges.length} edge{w.definition.edges.length === 1 ? "" : "s"} · updated {new Date(w.updatedAt).toLocaleString()}
-                    </p>
-                    <p className="mt-1 font-mono text-xs text-zinc-600">{w.id}</p>
-                    {w.bindings && w.bindings.length > 0 && (
-                      <div className="mt-2 space-y-1">
-                        <p className="text-xs uppercase tracking-wide text-zinc-500">
-                          Bindings ({w.bindings.length})
-                        </p>
-                        <ul className="space-y-1">
-                          {w.bindings.map((b) => (
-                            <li
-                              key={b.id}
-                              className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2.5 py-1.5 text-xs"
-                            >
-                              <span className={`inline-block h-1.5 w-1.5 rounded-full ${b.enabled ? "bg-green-500" : "bg-zinc-600"}`} />
-                              <code className="text-zinc-300">{b.channelId}</code>
-                              <span className="text-zinc-600">→</span>
-                              <code className="text-zinc-400">{b.entryAgentSlug}</code>
-                              <button
-                                onClick={() => handleToggleBinding(b.id, !b.enabled)}
-                                className={`ml-auto rounded px-2 py-0.5 text-[10px] uppercase tracking-wide transition ${
-                                  b.enabled
-                                    ? "bg-green-950 text-green-400 hover:bg-green-900"
-                                    : "bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-                                }`}
-                                title={b.enabled ? "Click to deactivate this binding" : "Click to activate this binding"}
-                              >
-                                {b.enabled ? "active" : "paused"}
-                              </button>
-                              <button
-                                onClick={() => handleDeleteBinding(b.id, b.channelId)}
-                                className="rounded p-1 text-zinc-600 transition hover:bg-red-950 hover:text-red-400"
-                                title="Unbind from this channel"
-                              >
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {!w.global && (
-                      <button
-                        onClick={async () => {
-                          const ok = await withAdminRequestAlert(() => requestWorkflowGlobal(w.id, userId));
-                          if (ok !== undefined) loadWorkflows();
-                        }}
-                        className="rounded p-1.5 text-zinc-600 transition hover:bg-green-950 hover:text-green-400"
-                        title="Request: Push to Global"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        setEditingWorkflow(w);
-                        setShowCreateWorkflow(true);
-                      }}
-                      className="rounded px-2 py-1 text-xs text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
-                      title="Edit workflow"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleDeleteWorkflow(w.id, w.name)}
-                      disabled={deletingWorkflow === w.id}
-                      className="rounded p-1.5 text-zinc-600 transition hover:bg-red-950 hover:text-red-400 disabled:opacity-50"
-                      title="Delete workflow"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Activity tab (Agent Control Center) */}
       {dashboardTab === "activity" && (
         <ActivityTab userId={userId} />
@@ -847,17 +679,6 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
         onOpenChange={(open) => { if (!open) setLinkGatewayId(null); }}
         onSubmit={handleLinkIdentity}
         currentUserId={userId}
-      />
-
-      <CreateWorkflowModal
-        open={showCreateWorkflow}
-        onOpenChange={(next) => {
-          setShowCreateWorkflow(next);
-          if (!next) setEditingWorkflow(null);
-        }}
-        agents={agents}
-        onCreated={loadWorkflows}
-        editingWorkflow={editingWorkflow}
       />
     </>
   );

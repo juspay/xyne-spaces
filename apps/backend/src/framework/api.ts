@@ -37,13 +37,13 @@ import {
 } from '@xyne/spec';
 import { config } from '@/config/env';
 import { authMiddleware } from '@/middleware/auth';
+import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
 import { authenticateSdk } from '@/middleware/sdkAuth';
-import { internalServiceAuth } from '@/middleware/internalServiceAuth';
 import { verifySamCallback } from '@/middleware/samCallbackAuth';
 import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
 import { verifyTranscriptionAgent } from '@/middleware/transcriptionAgentAuth';
 import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService } from '@/claw/serviceAuth';
+import { authenticateClawService, authenticateService } from '@/claw/serviceAuth';
 import { typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -185,8 +185,8 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   key the Claw callbacks use). Sets no user; a route that acts as one resolves it itself.
  * - `transcription-agent`: the Python transcription agent, `x-api-key` against
  *   TRANSCRIPTION_AGENT_API_KEY (verifyTranscriptionAgent).
- * - `internal-service`: `x-internal-service-secret` against INTERNAL_SERVICE_SECRET
- *   (internalServiceAuth).
+ * - `mtls-service`: the mTLS certificate service, its signed one-shot service assertion, as
+ *   `claw-service`.
  * - `sam-service`: the SAM service's callbacks, `Authorization: Basic <SAM_API_KEY>`
  *   (verifySamCallback).
  * - `ysweet-token`: the y-sweet server, its signed service assertion
@@ -233,13 +233,38 @@ const AUTH_STEPS: Record<RouteAuth, RequestHandler[]> = {
   'slack-app': [slackAuthenticateApp as RequestHandler],
   's2s': [validateS2SKey as RequestHandler],
   'transcription-agent': [verifyTranscriptionAgent as RequestHandler],
-  'internal-service': [internalServiceAuth as RequestHandler],
+  'mtls-service': [authenticateService('xyne-mtls-auth') as RequestHandler],
   'sam-service': [verifySamCallback as RequestHandler],
   'ysweet-token': [requireYSweetServerToken as RequestHandler],
   'claw-service': [authenticateClawService as RequestHandler],
   'claw-session': [authenticateClawService as RequestHandler, authMiddleware.authenticateClawSession as RequestHandler],
   guest: [guestGatewayCaller],
   public: [] };
+
+/**
+ * The limit a route gets when it names none, by its login. Our own services are left out ('none')
+ * because one caller stands for everybody (the canvas server alone makes about 1,600 calls a
+ * minute). Being a full Record, a new kind of login does not compile until someone picks its limit.
+ */
+const DEFAULT_RATE_LIMIT: Record<MountAuth, RateLimitName | 'none'> = {
+  session: 'default',
+  // Not 'none' in effect: the SDK API's own steps (api/sdk/handler.ts sdkRouteSteps) count every SDK
+  // request under `sdk` and a write under `sdkWrite` too, after its login. A product route's own named
+  // limit still applies to its SDK copy.
+  sdk: 'none',
+  'claw-user': 'claw',
+  'claw-session': 'claw',
+  app: 'app',
+  'slack-app': 'app',
+  guest: 'public',
+  public: 'public',
+  s2s: 'none',
+  'transcription-agent': 'none',
+  'mtls-service': 'none',
+  'sam-service': 'none',
+  'ysweet-token': 'none',
+  'claw-service': 'none',
+};
 
 /** A route's own answer to a request that breaks its contract, given the contract's issues. */
 export type InvalidRequest = (issues: z.core.$ZodIssue[]) => ContractError;
@@ -415,10 +440,11 @@ export type ControllerOptions<_C, A extends AccessChecks> = {
   /** Upload parsing (multer): the only step allowed to fill the body before it is checked. */
   upload?: RequestHandler;
   /**
-   * Rate limiting (an express-rate-limit limiter, as the Express route had): it runs right after
-   * the login, so a limiter keyed by user sees the user.
+   * Rate limiting: the name of a row in RATE_LIMITS (middleware/rateLimiters.ts). It runs right
+   * after the login, so a limit keyed by user sees the user. Without one the route gets its
+   * login's default; 'none' switches it off and needs a comment at the route saying why.
    */
-  rateLimit?: RequestHandler;
+  rateLimit?: RateLimitName | 'none';
   /**
    * The body is kept as the exact bytes sent (a Buffer in the input's `rawBody`) instead of being
    * parsed: for webhooks that check a signature over the body. Such a contract has no `body`.
@@ -458,7 +484,7 @@ type RouteImpl = {
   auth: MountAuth;
   workspaceScoped?: boolean;
   upload?: RequestHandler;
-  rateLimit?: RequestHandler;
+  rateLimit?: RateLimitName | 'none';
   rawBody?: { limit?: string };
   keepRawBody?: { jsonLimit: string; urlencodedLimit: string };
   bodyLimit?: string;
@@ -477,6 +503,8 @@ type RouteImpl = {
 export type SdkRouteSteps = {
   /** First, after the response encryption step: the request's id and call log, and the SDK's error envelope for every refusal a later step writes. */
   readonly start: readonly RequestHandler[];
+  /** Right after the login, before the workspace scope and upload parsing: the SDK's rate limits, so a caller over them is refused before an upload is read. */
+  readonly limit?: readonly RequestHandler[];
   /** After the login, the rate limit and upload parsing, before the request is checked against its contract: the SDK's own checks and adjustments. */
   readonly before: readonly RequestHandler[];
   /** The JSON answer in the SDK's shape, after it is checked against the contract. */
@@ -987,8 +1015,15 @@ function encryptionSteps(contract: AnyRouteContract, auth: MountAuth, name: stri
     operation: name,
     resolveWorkspaceId: auth === 'guest' ? guestWorkspace : loginWorkspace,
     transitProxyIngress: viaTransitProxy(auth),
+    serviceLogin: serviceLogin(auth),
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
+}
+
+/** The logins of other Xyne services: they hold no transit key, so their encrypted fields arrive as plaintext. */
+function serviceLogin(auth: MountAuth): boolean {
+  return auth === 's2s' || auth === 'transcription-agent' || auth === 'mtls-service' || auth === 'sam-service'
+    || auth === 'ysweet-token' || auth === 'claw-service' || auth === 'claw-session';
 }
 
 /** A Claw user route's door step: the route's transform-request, made before its login (clawUserLogin). */
@@ -998,6 +1033,7 @@ function clawDoorStep(contract: AnyRouteContract, name: string | undefined) {
     operation: name,
     resolveWorkspaceId: loginWorkspace,
     transitProxyIngress: false,
+    serviceLogin: false,
     afterTransform: contractFieldsAndFacts(contract, encryption),
   });
 }
@@ -1227,14 +1263,15 @@ function behindTransitProxy(path: string, auth: MountAuth): boolean {
  * gate check → transit proxy check (/apps and the Claw app routes) → body parsing (or the raw
  * body) → response encryption (encryptResponseBodyMiddleware) → (an SDK API route's start steps) →
  * login (the Claw user login for a Claw route's /internal/claw/user copy, the SDK API's login for
- * an SDK API route) → rate limit → workspace scope → upload parsing → (an SDK API route's own
- * checks) → validation → access checks →
+ * an SDK API route) → rate limit (an SDK API route's own limits too) → workspace scope → upload
+ * parsing → (an SDK API route's own checks) → validation → access checks →
  * the route's manifest rule (requestRuleGate: skip, transform-request, or refused) → encryption
  * pipeline → handler → response (its stored ciphertext re-encrypted for the caller:
  * answerEncryption.ts), and the error answer for anything a step passes on.
  */
 function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleName: string | undefined = nameOf(contract)): MountedRoute<C> {
   const auth = impl.auth;
+  const rateLimitName = impl.rateLimit ?? DEFAULT_RATE_LIMIT[auth];
   const steps = encryptionSteps(contract, auth, ruleName);
   if (impl.keepRawBody && (impl.rawBody || impl.bodyLimit)) {
     throw new Error(`[api] ${contract.key}: keepRawBody parses the body itself; it cannot be combined with rawBody or bodyLimit`);
@@ -1262,7 +1299,8 @@ function build<C extends AnyRouteContract>(contract: C, impl: RouteImpl, ruleNam
         : auth === 'session' && CLAW_SESSION_ROUTES.has(contract)
           ? SESSION_OR_CLAW
           : AUTH_STEPS[auth]),
-    ...(impl.rateLimit ? [impl.rateLimit] : []),
+    ...(rateLimitName === 'none' ? [] : [rateLimitStep(rateLimitName)]),
+    ...(impl.sdk?.limit ?? []),
     ...(impl.workspaceScoped ? [typedRouteWorkspaceScope(contract.key)] : []),
     ...(impl.upload ? [impl.upload] : []),
     ...(impl.sdk?.before ?? []),
@@ -1353,20 +1391,6 @@ function mountClawUser(contract: AnyRouteContract, impl: RouteImpl): void {
   // The copy follows the Claw app route's rule by its name, under the `claw` tag (manifestTagOf), as the encryption service does.
   clawUserRouter[method](path, ...build(copy, { ...impl, auth: 'claw-user' }, nameOf(contract)).handlers);
 }
-
-/**
- * express-rate-limit's `handler` for a typed route's limiter: the limiter's own 429 answer, unless
- * the request's other caller set `res.locals.onRateLimited` (the SDK API, which answers in its
- * own error envelope).
- */
-export const rateLimitRefusal = (_req: Request, res: Response, next: NextFunction, options: { statusCode: number; message: unknown }): void => {
-  const onRateLimited = (res.locals as { onRateLimited?: (next: NextFunction) => void }).onRateLimited;
-  if (onRateLimited) {
-    onRateLimited(next);
-    return;
-  }
-  res.status(options.statusCode).send(options.message);
-};
 
 // ─── Controllers and the routes file ────────────────────────────────────────────
 

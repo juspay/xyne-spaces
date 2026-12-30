@@ -169,6 +169,32 @@ export async function resolveInheritedOwner(
     : null;
 }
 
+export async function fileDiscussion(
+  db: Db,
+  input: { owner: EntityLinkOwner; channelId: string; conversationId: string },
+  actor: EntityLinkActor
+): Promise<void> {
+  const { owner, channelId, conversationId } = input;
+  await linkCreatedEntities(db, input, actor);
+  const alreadyInTrackList = owner.sourceType === 'TRACK' || owner.sourceType === 'CANVAS';
+  if (alreadyInTrackList) return;
+  const trackId = await resolveItemTrackId(db, owner.sourceType, owner.sourceId);
+  if (trackId && (await isTrackInChannel(db, trackId, channelId))) {
+    await ensureLink(
+      db,
+      {
+        channelId,
+        sourceType: 'TRACK',
+        sourceId: trackId,
+        targetType: 'CONVERSATION',
+        targetId: conversationId,
+        relationType: SDLC_TRACK_FLAT_RELATION,
+      },
+      actor
+    );
+  }
+}
+
 export async function linkCreatedEntities(
   db: Db,
   input: {

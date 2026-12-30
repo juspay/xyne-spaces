@@ -7,7 +7,6 @@ import { jenkinsWebhookMiddleware } from '@/middleware/jenkinsWebhookValidator';
 import { githubWebhookService } from '@/services/githubWebhookService';
 import { githubWebhookMiddleware } from '@/middleware/githubWebhookValidator';
 import type { WebhookVerdict } from '@/middleware/webhookVerdict';
-import { webhookLimiter } from '@/middleware/rateLimiters';
 import { handleQaAlertJenkinsWebhookInDefaultWorkspace } from '@/bypassAcl/apiRouteServices';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';
 import { logger } from '@/utils/logger';
@@ -19,7 +18,7 @@ import { logger } from '@/utils/logger';
  */
 
 /** As app.ts read these bodies: `express.raw({ type: 'application/json' })`, default 100kb limit. */
-const options = { rawBody: { limit: '100kb' }, rateLimit: webhookLimiter };
+const options = { rawBody: { limit: '100kb' }, rateLimit: 'webhook' as const };
 
 /**
  * The body as `express.raw({ type: 'application/json' })` left it: the bytes of a JSON request,

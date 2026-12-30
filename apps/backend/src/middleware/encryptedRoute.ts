@@ -7,6 +7,8 @@ import {
   derivedFactsSchema,
   derivedNames,
   makeUnreadable,
+  mapAtPath,
+  parseRequestPath,
 } from '@xyne/spec';
 import type { RequestContract } from '@xyne/spec';
 import { config } from '@/config/env';
@@ -43,6 +45,8 @@ export type EncryptedRouteOptions = {
   resolveWorkspaceId: (req: Request) => Promise<string | undefined>;
   /** The route's callers are bots behind the ingress transit proxy (Xyne Apps). */
   transitProxyIngress: boolean;
+  /** The route's login is another Xyne service: it has no transit key and may send plaintext in encrypted fields. */
+  serviceLogin: boolean;
   /** The framework's field check and facts, right after the transform. */
   afterTransform: RequestHandler;
 };
@@ -101,16 +105,34 @@ function transformRequest(contract: RequestContract, options: EncryptedRouteOpti
       });
       return;
     }
-    // A caller with no transit key (another service, a guest without the proxy) cannot encrypt:
-    // its body goes on as sent, and the field check refuses ciphertext or plaintext where the
-    // contract says otherwise; only a sensitive field it sends in plaintext is stored that way.
+    // A caller with no transit key cannot encrypt: another Xyne service's body goes on as sent.
+    // Any other caller (a guest past the proxy, an SDK session with no key) that sends text in an
+    // encrypted field is refused, so plaintext is never stored with encryption on.
     const caller = transitCaller(req);
     if (!hasTransitCaller(caller)) {
+      if (!options.serviceLogin && sendsUnreadableText(contract, req.body)) {
+        recordEncTransformRefused({ ...labels, stage: 'before', code: 'TRANSIT_KEY_REQUIRED' });
+        res.status(400).json({ error: 'Bad request', code: 'TRANSIT_KEY_REQUIRED', message: 'Encrypted fields need a registered transit key' });
+        return;
+      }
       recordEncTransformSkipped({ ...labels, reason: 'no_transit_key' });
       return next();
     }
     return transformRequestBody(req, res, next, options, caller, contractDerived);
   };
+}
+
+/** Whether the body has a non-empty value in any of the contract's encrypted fields. */
+function sendsUnreadableText(contract: RequestContract, body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  let found = false;
+  for (const field of contract.unreadableFields) {
+    mapAtPath(body, parseRequestPath(field) ?? [field], (value) => {
+      if (value !== undefined && value !== null && value !== '') found = true;
+      return value;
+    });
+  }
+  return found;
 }
 
 /**

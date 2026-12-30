@@ -6,6 +6,7 @@ import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
 import { addHHMMDuration } from '@/utils/dateUtils';
+import { MAX_OCCURRENCES } from '@/utils/recurrenceUtils';
 import { DatabaseClient } from '@/database/client';
 import { CallVespaFeedSource, queueCallVespaFeed } from '@/services/callVespaQueue';
 import { queueCallCalendarPush, queueCallCalendarPushMany } from '@/queues/callCalendarPushQueue';
@@ -183,7 +184,7 @@ export class RecurringCallService {
 
     // Get all occurrences between fromDate and finalToDate (inclusive)
     // Use inclusive=true to include the fromDate if it matches the rule
-    const occurrences = rule.between(fromDate, finalToDate, true);
+    const occurrences = rule.between(fromDate, finalToDate, true, (_, i) => i < MAX_OCCURRENCES);
 
     return occurrences.filter((date) => date >= fromDate && date <= finalToDate);
   }

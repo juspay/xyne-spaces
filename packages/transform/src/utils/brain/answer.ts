@@ -5,6 +5,7 @@
 import { EVENT_KINDS, isRealDay, PAGE_TYPES, STATES, THING_KINDS } from './page.js';
 import { ROW_LIMITS, type BrainExtract, type BrainExtractProfile } from './extract.js';
 import { SOURCE_ID_RE } from './ids.js';
+import { MAX_CHUNKS } from './source.js';
 import { TASK_ID_RE, TASK_STATES } from './task.js';
 
 /** Field name → the position of its text in `chunks`, or of each of a list's. A field with no text is left out. */
@@ -86,7 +87,7 @@ const PLAIN_FIELDS: Record<BrainExtractProfile, Record<string, Check>> = {
   'brain-thing': PAGE_FIELDS,
   'brain-event': PAGE_FIELDS,
   'brain-task': TASK_FIELDS,
-  'brain-source': { chunkSpans: list(span, Infinity) },
+  'brain-source': { chunkSpans: list(span, MAX_CHUNKS) },
 };
 
 /** The first field of `value` that isn't one of `fields` or fails its check, or is missing; null when there is none. Never a value. */

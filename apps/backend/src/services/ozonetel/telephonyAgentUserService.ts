@@ -1,3 +1,4 @@
+import { sameEmail } from '@/utils/sameEmail';
 import { db } from '@/database/client';
 import { UserRepository } from '@/database/repositories/users';
 import { extractEmailAddress } from '@/utils/email';
@@ -50,7 +51,7 @@ async function resolveWorkspaceUserId(
       workspaceId,
       OR: [
         { id: normalizedCandidate },
-        { email: { equals: normalizedCandidate, mode: 'insensitive' } },
+        { email: sameEmail(normalizedCandidate) },
       ],
     },
     select: { id: true },

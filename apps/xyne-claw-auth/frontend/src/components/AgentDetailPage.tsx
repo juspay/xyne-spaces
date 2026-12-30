@@ -6,7 +6,6 @@ import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Set
 import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, generatePrompt, type SandboxRepoOption } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 import { PromptVersionHistory } from "./PromptVersionHistory";
-import { ChainWorkflowEditor } from "./ChainWorkflowEditor";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { MemoryTab } from "../v2/components/MemoryTab";
 import { AgentMcpTabV3 } from "../v3/components/agent-detail/tabs/AgentMcpTabV3";
@@ -360,14 +359,8 @@ export function AgentDetailPage({ userId, isAgentAdmin }: Props) {
       {/* Chain Configuration tab */}
       {activeTab === "chain" && agent && (
         <div className="space-y-8">
-          <ChainWorkflowEditor
-            agent={agent}
-            allAgents={allAgents.filter((a) => a.slug !== agent.slug)}
-          />
-
           <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">
-            <h3 className="mb-2 text-sm font-semibold text-zinc-300">Legacy per-user chain config</h3>
-            <p className="mb-4 text-xs text-zinc-500">Kept temporarily for compatibility; channel-level workflow above is the new path.</p>
+            <h3 className="mb-2 text-sm font-semibold text-zinc-300">Per-user chain config</h3>
             <ChainEditor
               agent={agent}
               userId={userId}

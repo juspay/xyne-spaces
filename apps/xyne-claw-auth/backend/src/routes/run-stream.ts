@@ -6,6 +6,7 @@ import type { FlowDefinition } from "xyne-claw-shared";
 import type { DraftAgentSpec } from "../lib/agent-card.js";
 import { draftCardForTurn } from "../lib/agent-draft-card.js";
 import { requireAuth, requireResultToken, resultRun } from "../middleware/require-auth.js";
+import { runStartLimiter } from "../middleware/rate-limiters.js";
 import { bindRun, boundRun, type BoundRun } from "../lib/callback-binding.js";
 import { matchesAuthenticatedUserId, getRequesterAliases } from "../middleware/pin-user-id-param.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -65,6 +66,8 @@ import {
 import { pushDelta, pushToolPart, endDeltaCoalescer } from "../lib/live-delta-coalescer.js";
 import { finalTurnFields, widgetErrorContent, type AssistantPart } from "../lib/chat-run-record.js";
 import { redisService } from "../redis.js";
+import { eventReader, sealEvent } from "../lib/channel-events.js";
+import { whenStored } from "../lib/stored-turn.js";
 import {
   branchPiConversationId,
   endRefusedTurn,
@@ -178,7 +181,7 @@ function normalizeRunStatus(status: unknown): "completed" | "failed" | "cancelle
    Redis being down degrades to liveness loss only — the message is
    still persisted and shows on the next /messages fetch.
    ───────────────────────────────────────────────────────────────────── */
-const STREAM_EVENTS_CHANNEL = "run-stream:events";
+const STREAM_EVENTS_CHANNEL = "sealed:run-stream:events";
 const STREAM_PERSIST_KEY_PREFIX = "run-stream:msg-persisted:";
 
 interface PersistedAttachment {
@@ -221,13 +224,14 @@ function ensureStreamEventsSubscriber(): void {
 function openStreamEventsSubscriber(): void {
   _streamSubReady = true;
   const sub = redisService.getConnection().duplicate();
+  const readEvent = eventReader();
   sub.subscribe(STREAM_EVENTS_CHANNEL).catch((err) => {
     _streamSubReady = false;
     log.error("[run-stream] events subscribe failed (cross-pod SSE forwarding off):", err instanceof Error ? err.message : err);
   });
   sub.on("message", (_ch: string, raw: string) => {
-    let msg: StreamBusEvent;
-    try { msg = JSON.parse(raw) as StreamBusEvent; } catch { return; }
+    const msg = readEvent<StreamBusEvent>(STREAM_EVENTS_CHANNEL, raw);
+    if (!msg) return;
     if (msg.kind === "follow_ups") {
       // The answer's pendingStreams entry is gone by now; the held stream is
       // tracked separately. Never republish — every pod already got this.
@@ -272,7 +276,7 @@ function partIdOf(body: Record<string, unknown>): { partId?: string } {
 function publishStreamEvent(event: StreamBusEvent): void {
   ensureStreamEventsSubscriber();
   redisService.getConnection()
-    .publish(STREAM_EVENTS_CHANNEL, JSON.stringify(event))
+    .publish(STREAM_EVENTS_CHANNEL, sealEvent(STREAM_EVENTS_CHANNEL, event))
     .catch((err) => log.warn("[run-stream] events publish failed:", err instanceof Error ? err.message : err));
 }
 
@@ -550,6 +554,7 @@ const runAgentSlug = (req: Request): string => {
 publicRouter.post(
   "/",
   requireAuth,
+  runStartLimiter,
   guard({
     who: ["user"],
     body: { userId: self, conversationId: conversation.write, designArtifactAttachmentId: attachment.own },
@@ -1429,6 +1434,13 @@ publicRouter.post(
         },
         allowDebug,
       });
+      if (assistantMsg) {
+        whenStored({ messageId: assistantMsg.id, sessionId: runSessionId }, () => pendingStreams.has(streamId), (turn) => {
+          pendingStreams.delete(streamId);
+          streamMeta.delete(streamId);
+          resolve(turn);
+        });
+      }
 
       setTimeout(() => {
         if (pendingStreams.has(streamId)) {
@@ -2061,7 +2073,7 @@ publicRouter.post(
     if (pendingRunSessionId) await failChatRun(pendingRunSessionId, err);
     if (pendingAssistantMsgId) {
       await chatMessageRepository
-        .update(pendingAssistantMsgId, {
+        .finishRunning(pendingAssistantMsgId, {
           content: PLATFORM_TEXT.stoppedUnexpectedly,
           status: "failed",
         })
@@ -2146,7 +2158,7 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
  *
  * Pod-independent: the SSE stream may live on a different replica than the
  * one this POST landed on. We build the SSE event list and either send it
- * to the local stream or publish it onto the run-stream:events bus for the
+ * to the local stream or publish it onto STREAM_EVENTS_CHANNEL for the
  * owning pod to forward. agent_run progress updates run on this pod
  * regardless — they're keyed on sessionId.
  */
@@ -2161,7 +2173,7 @@ export async function handleRunStreamProgress(sid: string, streamId: string, bod
   // Only the stream of the run its token names (requireResultToken): its own pod's map says so
   // itself, another pod reads the run bound to it (lib/callback-binding.ts).
   const local = streamMeta.get(streamId);
-  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId, sid).catch(() => null);
+  const run = local?.sessionId === sid ? { ...local, sid } : await boundRun(streamId).catch(() => null);
   if (run?.sid !== sid) return { status: run ? 403 : 503, body: { success: false, error: run ? "not this stream's run" : "try again" } };
   return { status: 200, body: { success: true }, after: () => sendRunStreamProgress(streamId, run, body) };
 }
@@ -2269,13 +2281,12 @@ async function sendRunStreamProgress(streamId: string, run: Omit<BoundRun, "sid"
  * Pod-independent: persistence + agent_run finalize run on whichever pod
  * receives this POST (claw's k8s Service load-balances across replicas).
  * If the browser's SSE stream lives on a different pod, the result event is
- * fanned out via the run-stream:events Redis channel so that pod can write
+ * fanned out via STREAM_EVENTS_CHANNEL so that pod can write
  * `event: done`. Redis SETNX on sessionId makes persistence idempotent
  * across claw's 3 callback retries.
  */
 internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?.sessionId), guard(session.RUN_SESSION_BODY), revealAnswerBody, async (req: Request<{ streamId: string }>, res: Response) => {
-  const hint = typeof req.query["assistantMessageId"] === "string" ? req.query["assistantMessageId"] : undefined;
-  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>, hint);
+  const out = await handleRunStreamCallback(resultRun(res).sid, req.params.streamId, req.body as Record<string, unknown>, res.locals["delivered"] as Record<string, unknown>);
   res.status(out.status).json(out.body);
   await out.after?.();
 });
@@ -2283,16 +2294,16 @@ internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?
 /**
  * A run's result on its stream (/:streamId/callback): refused unless it is the stream's run, else
  * acked, then persisted and finalized as `stored`, and sent to the stream as `delivered`
- * (lib/reveal-answer.ts). `hint` is the placeholder the URL names.
+ * (lib/reveal-answer.ts).
  */
-export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>, hint?: string): Promise<CallbackOutcome> {
+export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
   // Only the stream of the run its token names (requireResultToken): the local
   // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:
   // Redis failing or a stream not bound yet is a 503, which claw retries.
   let meta = streamMeta.get(streamId);
   if (meta?.sessionId !== sessionId) {
-    const run = await boundRun(streamId, sessionId, hint).catch((err) => {
+    const run = await boundRun(streamId).catch((err) => {
       log.warn(`[run-stream] callback lookup failed for sessionId=${sessionId}:`, errMsg(err));
       return null;
     });
@@ -2697,10 +2708,10 @@ async function deliverRunStreamCallback(sessionId: string, streamId: string, met
     // above, so a viewer's /messages refetch gets the final content) and tear
     // down the delta coalescer. A late partial write is already a status-guarded
     // no-op (persistRunStreamResult flipped status off "running").
+    if (sessionId) endDeltaCoalescer(sessionId);
     if (CONFIG.liveToolCallsEnabled && meta?.conversationId && meta.userId) {
       publishLiveEvent(meta.conversationId, { type: "done", conversationId: meta.conversationId, agentSlug: meta.agentSlug, userId: meta.userId, status, ...(followUpsPending ? { followUpsPending: true } : {}), ts: Date.now() });
     }
-    if (sessionId) endDeltaCoalescer(sessionId);
 
     // Resolve the SSE stream — locally if this pod owns it, otherwise fan
     // out via the cross-pod bus. The owning pod writes `event: done` and
@@ -2773,7 +2784,7 @@ internalRouter.post(
     const sid = resultRun(res).sid;
     const bound = streamMeta.get(req.params.streamId)?.sessionId === sid
       ? sid
-      : (await boundRun(req.params.streamId, sid).catch(() => null))?.sid;
+      : (await boundRun(req.params.streamId).catch(() => null))?.sid;
     if (bound !== sid) {
       res.status(404).json({ success: false, error: "Not found" });
       return;

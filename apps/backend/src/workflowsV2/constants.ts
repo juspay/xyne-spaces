@@ -11,6 +11,8 @@ export const CREDENTIAL_SUMMARY_SELECT = {
   credType: true,
   authType: true,
   status: true,
+  isPublic: true,
+  workflowAccess: { select: { workflowId: true }, orderBy: { workflowId: 'asc' } },
   createdAt: true,
   updatedAt: true,
 } as const;

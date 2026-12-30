@@ -8,6 +8,6 @@ import { controller } from '@/framework/api';
 /** POST /calls/schedule: schedule a call for a future time. */
 export const scheduleCall = controller(
   api.calls.schedule.create,
-  { invalidRequest: invalidScheduleRequest },
-  ({ body, user }) => scheduleCallController.schedule(user!, body),
+  { rateLimit: 'callInvite', invalidRequest: invalidScheduleRequest },
+  ({ body, derived, user }) => scheduleCallController.schedule(user!, body, derived?.fields.title),
 );

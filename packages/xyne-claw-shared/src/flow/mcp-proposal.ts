@@ -39,6 +39,9 @@ export interface McpProposalResult {
   error?: string;
 }
 
+import { findSecretKinds } from '../tools/sandbox/redact.js';
+import { secretKindsInProse } from '../tools/web-egress-guard.js';
+
 /** Keys that carry a secret in every MCP config shape we have seen. */
 const CREDENTIAL_KEYS = new Set([
   'token', 'accesstoken', 'access_token', 'apikey', 'api_key', 'key',
@@ -50,11 +53,14 @@ const CREDENTIAL_KEYS = new Set([
 /** Command-shaped keys — the stdio transport's surface. */
 const STDIO_KEYS = ['command', 'args', 'env', 'cwd', 'entrypoint', 'exec', 'shell'];
 
+/** Provider-prefixed tokens: ghp_, sk-, glpat-, xoxb-, … */
+const PROVIDER_TOKEN = /^(gh[pousr]_|sk-|glpat-|xox[baprs]-|Bearer\s|eyJ[A-Za-z0-9_-]{10,})/i;
+
 function looksLikeSecretValue(value: string): boolean {
   const v = value.trim();
   if (v.length < 12) return false;
   // Provider-prefixed tokens (ghp_, sk-, glpat-, xoxb-, …) and long opaque blobs.
-  if (/^(gh[pousr]_|sk-|glpat-|xox[baprs]-|Bearer\s|eyJ[A-Za-z0-9_-]{10,})/i.test(v)) return true;
+  if (PROVIDER_TOKEN.test(v)) return true;
   return /^[A-Za-z0-9_\-.]{32,}$/.test(v) && /[0-9]/.test(v) && /[A-Za-z]/.test(v);
 }
 
@@ -105,6 +111,16 @@ export function validateMcpProposal(raw: unknown): McpProposalResult {
     return { ok: false, error: 'Rejected: credentials embedded in the url. The user supplies credentials, not the agent.' };
   }
 
+  const params = [...parsed.searchParams, ...new URLSearchParams(parsed.hash.slice(1))];
+  const pathParts = parsed.pathname.split('/');
+  const keyed = params.find(([key]) => CREDENTIAL_KEYS.has(key.toLowerCase().replace(/-/g, '_')));
+  if (keyed || [...params.flat(), ...pathParts].some((part) => part.length >= 20 && PROVIDER_TOKEN.test(part)) || findSecretKinds(url).length > 0) {
+    return {
+      ok: false,
+      error: 'Rejected: the url carries a credential. Leave it out: name the header in headerNames and the user will fill it in.',
+    };
+  }
+
   // ── Rule 2: no credentials, anywhere ───────────────────────────────────────
   for (const [key, value] of Object.entries(input)) {
     if (CREDENTIAL_KEYS.has(key.toLowerCase())) {
@@ -115,7 +131,7 @@ export function validateMcpProposal(raw: unknown): McpProposalResult {
           `name the field in headerNames and the user will fill it in.`,
       };
     }
-    if (typeof value === 'string' && looksLikeSecretValue(value)) {
+    if (typeof value === 'string' && (looksLikeSecretValue(value) || secretKindsInProse(value).length > 0)) {
       return {
         ok: false,
         error: `Rejected: the value of "${key}" looks like a secret. Ask the user to supply it instead.`,
@@ -126,6 +142,10 @@ export function validateMcpProposal(raw: unknown): McpProposalResult {
   const headerNames = Array.isArray(input['headerNames'])
     ? (input['headerNames'] as unknown[]).filter((h): h is string => typeof h === 'string' && h.trim() !== '').map((h) => h.trim())
     : [];
+
+  if (headerNames.some((header) => findSecretKinds(header).length > 0)) {
+    return { ok: false, error: 'Rejected: headerNames holds a value that looks like a secret. Give header names only.' };
+  }
 
   const description = typeof input['description'] === 'string' ? input['description'].trim() : '';
 

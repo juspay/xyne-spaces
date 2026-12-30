@@ -98,7 +98,7 @@ export async function ownedBy(o: Owner, id: string): Promise<boolean> {
   return held(await rowOf(id), o);
 }
 
-/** Whether agent `agentSlug`'s own runs (owner "agent": automations, WhatsApp, agent to agent) hold it. */
+/** Whether agent `agentSlug`'s own runs (owner "agent": automations, agent to agent) hold it. */
 export function agentOwned(orgId: string, agentSlug: string, id: string): Promise<boolean> {
   return ownedBy({ userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, agentSlug }, id);
 }
@@ -202,7 +202,7 @@ export async function read(p: Principal, rawId: string): Promise<boolean> {
 
 /**
  * May `p` open this conversation's history in their browser (routes/agent-chat.ts /open)? Whoever
- * may read it, or for a conversation the agent in the route owns (automations, WhatsApp, agent to
+ * may read it, or for a conversation the agent in the route owns (automations, agent to
  * agent: owner "agent") an editor of that agent. The data plane then checks the editor and their device.
  * Also the person whose own run with this agent it was (a Slack thread's), for the texts of that
  * run's approval card (`card`), which is posted in Spaces: they are sealed for that person alone.

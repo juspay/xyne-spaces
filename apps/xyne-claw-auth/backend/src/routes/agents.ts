@@ -85,7 +85,7 @@ import { createLogger } from "../logger.js";
 import { requestWorkspaceHint } from "../lib/spaces-db.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 import { serviceAuthHeaders } from "../lib/service-assertion.js";
-import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, SpacesAgentError } from "../lib/spaces-agent-client.js";
+import { findAgentInstall, findAgentInstalls, getSpacesAuthForAgent, recordAgentInstall, shareGrantsWithBot, SpacesAgentError } from "../lib/spaces-agent-client.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { hiddenToolSources } from "./tools.js";
 const log = createLogger("agents");
@@ -140,8 +140,18 @@ function sanitizeAgent<T extends Record<string, unknown>>(agent: T): T {
   } as unknown as T;
 }
 
+/**
+ * An agent row as the person asking gets it. Someone who can't edit it sees that a list of who may
+ * run it is set, with only their own ids on it; every other setting is shown read-only in the clients.
+ */
 async function agentForViewer<T extends Record<string, unknown> & { skills: { skill: AttachedSkill }[] }>(req: Request, agent: T) {
-  return { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills) };
+  const row = { ...sanitizeAgent(agent), skills: await skillsForViewer(req, agent.skills) };
+  const config = agent["config"] as Record<string, unknown> | null | undefined;
+  const privacy = parseAgentPrivacy(config);
+  if (privacy.mode === "everyone") return row;
+  const p = principalOf(req)!;
+  if (isSelf(p, agent["ownerUserId"] as string | null) || (await edit(p, agent["slug"] as string))) return row;
+  return { ...row, config: { ...config, privacy: { mode: privacy.mode, whitelist: privacy.whitelist.filter((id) => isSelf(p, id)) } } };
 }
 
 function lightAgentProjection(agent: Record<string, unknown>, orgNames?: Map<string, string>): Record<string, unknown> {
@@ -1023,6 +1033,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (kb) await agentRepository.replaceCollections(existing.id, kb.accepted);
     const agent = await agentRepository.findByIdWithSkills(existing.id);
     if (!agent) throw configChanged();
+    if (nextKbScope !== null || knowledgeBase !== undefined) await shareGrantsWithBot(clawSessionToken(req), existing.id);
 
     // Refresh the routing index so discovery reflects this edit. Best-effort:
     // a failure here must not fail the config write.
@@ -2815,6 +2826,7 @@ router.post("/:slug/register-in-spaces", guard({ who: ["user"], params: { slug: 
       res.status(502).json({ success: false, error: "Spaces installed the app but not as a Claw agent" });
       return;
     }
+    await shareGrantsWithBot(clawSessionToken(req), agent.id);
     log.info(
       `[agents] ${req.params.slug} added to Spaces workspace ${workspaceId} app=${appId} granted=${granted.length} skipped=${skipped.join(",") || "none"}`,
     );

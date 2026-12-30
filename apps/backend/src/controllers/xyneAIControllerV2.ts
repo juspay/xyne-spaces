@@ -4,7 +4,6 @@ import { DEFAULT_CLAW_AGENT_SLUG, SDLC_MEMBERSHIP_RELATION } from '@xyne/shared'
 import { api } from '@xyne/spec';
 import { ContractError, controller, file, stream } from '@/framework/api';
 import { config } from '@/config/env';
-import { chatProjectsLimiter, designSharesLimiter } from '@/middleware/rateLimiters';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { getOtelTraceId } from '@/agents/llmClient';
@@ -61,6 +60,7 @@ import {
   buildSdlcAskAiContext,
   resolveSdlcAskAiSelectedArtifact,
 } from '@/sdlc/sdlcAskAiContext';
+import { setSafeDownloadHeaders } from '@/utils/safeAttachmentDownload';
 
 const emptyToUndefined = (val: unknown) => (val === '' ? undefined : val);
 
@@ -347,7 +347,7 @@ export class XyneAIControllerV2 {
    * POST /api/xyne-ai
    * Main query endpoint - proxies to xyne-claw via clawAgentService.
    */
-  query = controller(api.xyneAi.query, async (input) => {
+  query = controller(api.xyneAi.query, { rateLimit: 'ai' }, async (input) => {
     const parseResult = askAiRequestSchema(input.body).safeParse(input.body);
     if (!parseResult.success) {
       throw new ContractError(400, {
@@ -1426,7 +1426,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  publishDesignShare = controller(api.xyneAi.designSharePublish, { rateLimit: designSharesLimiter }, async (input) => {
+  publishDesignShare = controller(api.xyneAi.designSharePublish, { rateLimit: 'designShares' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1442,7 +1442,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  getDesignShare = controller(api.xyneAi.designShare, { rateLimit: designSharesLimiter }, async (input) => {
+  getDesignShare = controller(api.xyneAi.designShare, { rateLimit: 'designShares' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1458,7 +1458,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  revokeDesignShare = controller(api.xyneAi.designShareRevoke, { rateLimit: designSharesLimiter }, async (input) => {
+  revokeDesignShare = controller(api.xyneAi.designShareRevoke, { rateLimit: 'designShares' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1485,7 +1485,7 @@ export class XyneAIControllerV2 {
     return new ContractError(clawStatusFor(error), { success: false, error: message });
   }
 
-  listChatProjects = controller(api.xyneAi.chatProjects, { rateLimit: chatProjectsLimiter }, async (input) => {
+  listChatProjects = controller(api.xyneAi.chatProjects, { rateLimit: 'chatProjects' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1497,7 +1497,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  createChatProject = controller(api.xyneAi.chatProjectCreate, { rateLimit: chatProjectsLimiter }, async (input, reply) => {
+  createChatProject = controller(api.xyneAi.chatProjectCreate, { rateLimit: 'chatProjects' }, async (input, reply) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1514,7 +1514,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  getChatProject = controller(api.xyneAi.chatProject, { rateLimit: chatProjectsLimiter }, async (input) => {
+  getChatProject = controller(api.xyneAi.chatProject, { rateLimit: 'chatProjects' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1530,7 +1530,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  updateChatProject = controller(api.xyneAi.chatProjectUpdate, { rateLimit: chatProjectsLimiter }, async (input) => {
+  updateChatProject = controller(api.xyneAi.chatProjectUpdate, { rateLimit: 'chatProjects' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1550,7 +1550,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  deleteChatProject = controller(api.xyneAi.chatProjectDelete, { rateLimit: chatProjectsLimiter }, async (input) => {
+  deleteChatProject = controller(api.xyneAi.chatProjectDelete, { rateLimit: 'chatProjects' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1566,7 +1566,7 @@ export class XyneAIControllerV2 {
     }
   });
 
-  reorderChatProjects = controller(api.xyneAi.chatProjectsReorder, { rateLimit: chatProjectsLimiter }, async (input) => {
+  reorderChatProjects = controller(api.xyneAi.chatProjectsReorder, { rateLimit: 'chatProjects' }, async (input) => {
     const userId = input.user?.id;
     if (!userId) {
       throw new ContractError(401, { success: false, error: 'Authentication required' });
@@ -1644,10 +1644,11 @@ export class XyneAIControllerV2 {
 
     try {
       const result = await downloadClawAttachment({ headers: input.headers, userId }, attachmentId);
-      reply.header('Content-Type', result.contentType);
-      if (result.contentDisposition) {
-        reply.header('Content-Disposition', result.contentDisposition);
-      }
+      const encodedName = /filename="([^"]*)"/.exec(result.contentDisposition ?? '')?.[1];
+      setSafeDownloadHeaders(reply, {
+        mimetype: result.contentType,
+        filename: encodedName ? decodeURIComponent(encodedName) : 'download',
+      });
       if (result.contentLength) {
         reply.header('Content-Length', result.contentLength);
       }

@@ -98,6 +98,12 @@ export function getStorageService(bucketName?: string | null): StorageService {
   return cache.get(key)!;
 }
 
+/** The default bucket's encrypted file, for the egress gateway (SafeStorageService.forEgressGateway); `null` for any other. */
+export async function fileForEgressGateway(path: string): ReturnType<SafeStorageService['forEgressGateway']> {
+  const service = getStorageService();
+  return service instanceof SafeStorageService ? service.forEgressGateway(path) : null;
+}
+
 /** Convenience: default singleton based on config */
 export const storageService: StorageService = getStorageService();
 

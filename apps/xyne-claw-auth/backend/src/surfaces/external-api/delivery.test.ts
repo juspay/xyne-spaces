@@ -6,6 +6,8 @@ vi.mock("../../config.js", () => ({
     selfUrl: "https://auth.example.com",
     internalUrl: "http://auth.internal:3003",
     xyneClawUrl: "http://claw.internal:3002",
+    spacesInternalUrl: "http://xyne-backend.xyne-apps.svc.cluster.local",
+    spacesBackendUrl: "https://spaces.example.com/",
     encryptionKey: Buffer.alloc(32, 9),
   },
 }));
@@ -34,51 +36,40 @@ vi.mock("../../lib/safe-fetch.js", async (importOriginal) => {
 });
 
 describe("isInternalCallbackOrigin", () => {
-  const config = {
-    selfUrl: "https://auth.example.com/base",
-    internalUrl: "http://auth.internal:3003",
-    xyneClawUrl: "http://claw.internal:3002",
-    nodeEnv: "production",
-  };
+  afterEach(() => vi.unstubAllEnvs());
 
-  it("matches configured auth and claw origins regardless of path", () => {
-    expect(isInternalCallbackOrigin("https://auth.example.com/claw/result", config)).toBe(true);
-    expect(isInternalCallbackOrigin("http://auth.internal:3003/callback", config)).toBe(true);
-    expect(isInternalCallbackOrigin("http://claw.internal:3002/result", config)).toBe(true);
+  it("matches the configured claw-auth, claw and Spaces origins, whatever the path", () => {
+    for (const url of [
+      "https://auth.example.com/claw/result",
+      "http://auth.internal:3003/callback",
+      "http://claw.internal:3002/result",
+      "http://xyne-backend.xyne-apps.svc.cluster.local/api/internal/automations/claw-callback/x/y",
+      "https://spaces.example.com/api/agent/result",
+    ]) expect(isInternalCallbackOrigin(url), url).toBe(true);
   });
 
-  it("does not trust lookalike or external origins", () => {
-    expect(isInternalCallbackOrigin("https://auth.example.com.evil.test/result", config)).toBe(false);
-    expect(isInternalCallbackOrigin("https://integrator.example/result", config)).toBe(false);
-    expect(isInternalCallbackOrigin("not a URL", config)).toBe(false);
+  it("matches no other host, in the cluster or outside", () => {
+    for (const url of [
+      "http://xyne-backend-02.xyne-apps.svc.cluster.local/callback",
+      "http://xyne-backend.xyne-apps.svc.cluster.local:9000/callback",
+      "http://redis.xyne-claw.svc/callback",
+      "http://10.4.2.9:3001/callback",
+      "https://auth.example.com.other.test/result",
+      "https://integrator.example/result",
+      "not a URL",
+    ]) expect(isInternalCallbackOrigin(url), url).toBe(false);
   });
 
-  it("trusts localhost only in development", () => {
-    expect(isInternalCallbackOrigin("http://localhost:9999/result", config)).toBe(false);
-    expect(isInternalCallbackOrigin("http://127.0.0.1:9999/result", { ...config, nodeEnv: "development" })).toBe(true);
-    expect(isInternalCallbackOrigin("http://[::1]:9999/result", { ...config, nodeEnv: "development" })).toBe(true);
+  it("matches a further origin named in CLUSTER_CALLBACK_ORIGINS", () => {
+    vi.stubEnv("CLUSTER_CALLBACK_ORIGINS", "http://other.svc, http://xyne-backend-02.xyne-apps.svc.cluster.local");
+    expect(isInternalCallbackOrigin("http://xyne-backend-02.xyne-apps.svc.cluster.local/callback")).toBe(true);
   });
 
-  it("trusts any in-cluster host, covering Spaces backend service-name drift", () => {
-    // The prod regression: the automation callback origin was
-    // xyne-backend.svc.cluster.local while SPACES_INTERNAL_URL pointed at
-    // xyne-backend-02 — a configured origin alone would miss it. Cluster
-    // hosts are never external integrators, so both resolve internal.
-    expect(isInternalCallbackOrigin("http://xyne-backend.xyne-apps.svc.cluster.local:3001/api/internal/automations/claw-callback/x/y", config)).toBe(true);
-    expect(isInternalCallbackOrigin("http://xyne-backend-02.xyne-apps.svc.cluster.local:3001/api/internal/automations/claw-callback/x/y", config)).toBe(true);
-    expect(isInternalCallbackOrigin("http://10.4.2.9:3001/callback", config)).toBe(true);
-  });
-
-  it("still refuses a public integrator host even in production", () => {
-    // The .svc.cluster.local suffix is required — a lookalike public host
-    // that merely CONTAINS the substring must not slip through.
-    expect(isInternalCallbackOrigin("https://svc.cluster.local.evil.test/result", config)).toBe(false);
-    expect(isInternalCallbackOrigin("https://integrator.example/result", config)).toBe(false);
-  });
-
-  it("matches the configured Spaces backend origins", () => {
-    const withSpaces = { ...config, spacesInternalUrl: "http://xyne-backend-02.xyne-apps.svc.cluster.local:3001", spacesBackendUrl: "https://example.org" };
-    expect(isInternalCallbackOrigin("https://example.org/api/agent/result", withSpaces)).toBe(true);
+  it("matches localhost only in development", () => {
+    expect(isInternalCallbackOrigin("http://localhost:9999/result")).toBe(false);
+    vi.stubEnv("NODE_ENV", "development");
+    expect(isInternalCallbackOrigin("http://127.0.0.1:9999/result")).toBe(true);
+    expect(isInternalCallbackOrigin("http://[::1]:9999/result")).toBe(true);
   });
 });
 
@@ -157,6 +148,8 @@ describe("external result delivery", () => {
     expect(isAllowedExternalCallbackUrl("https://metadata.google.internal/computeMetadata/v1")).toBe(false);
     expect(isAllowedExternalCallbackUrl("http://169.254.169.254/latest/meta-data")).toBe(false);
     expect(isAllowedExternalCallbackUrl("file:///tmp/result")).toBe(false);
+    expect(isAllowedExternalCallbackUrl("http://integrator.example/result")).toBe(false);
+    expect(isAllowedExternalCallbackUrl("https://integrator.example/result")).toBe(true);
     await expect(sendExternalResultCallback(
       { url: "http://169.254.169.254/latest/meta-data" },
       { sessionId: "session-3", status: "failed", result: "", error: "failed" },

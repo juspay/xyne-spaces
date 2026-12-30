@@ -146,16 +146,17 @@ export const getSummaryTemplate = controller(api.apps.calls.summaryTemplate, { c
  */
 export const scheduleAppCall = controller(
   api.apps.calls.schedule,
-  { checks: { permission: appPermission('calls:write') }, invalidRequest: invalidScheduleRequest },
-  async ({ body, user, app }) => {
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidScheduleRequest },
+  async ({ body, derived, user, app }) => {
     const caller = requireUser(user);
     try {
       const startsAt = typeof body.startsAt === 'number' ? body.startsAt : Date.now() + DEFAULT_START_LEAD_MS;
       const endsAt = typeof body.endsAt === 'number' ? body.endsAt : startsAt + DEFAULT_DURATION_MS;
-      const parsed = api.calls.schedule.create.body.safeParse({ ...body, startsAt, endsAt });
+      // The title is already an UnreadableString: the native check gets a placeholder and the title goes on as it came.
+      const parsed = api.calls.schedule.create.body.safeParse({ ...body, title: '', startsAt, endsAt });
       if (!parsed.success) throw invalidScheduleRequest(parsed.error.issues);
 
-      const created = await scheduleCallController.schedule(caller, parsed.data);
+      const created = await scheduleCallController.schedule(caller, { ...parsed.data, title: body.title! }, derived?.fields.title);
       if (app?.installedAppId) await stampOwningApp(created.callId, created.externalId, app.installedAppId);
       return created;
     } catch (error) {
@@ -264,10 +265,10 @@ export const getCallSummary = controller(
  */
 export const updateAppCall = controller(
   api.apps.calls.update,
-  { checks: { permission: appPermission('calls:write') }, invalidRequest: invalidEditRequest },
-  async ({ params, body, user }) => {
+  { checks: { permission: appPermission('calls:write') }, rateLimit: 'appCallInvite', invalidRequest: invalidEditRequest },
+  async ({ params, body, derived, user }) => {
     try {
-      return await scheduleCallController.updateCall(requireUser(user), params.callId, body);
+      return await scheduleCallController.updateCall(requireUser(user), params.callId, body, derived?.fields.title);
     } catch (error) {
       if (!(error instanceof ContractError)) logger.error(`[AppCallController] [${params.callId}] Failed to update scheduled call:`, error);
       throw error;

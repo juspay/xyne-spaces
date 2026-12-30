@@ -11,13 +11,11 @@ import {
   AuthProvider,
   ChannelRole,
   CanvasRole,
-  OrgRole, UserStatus,
+  UserStatus,
   isDeskChannelType } from '@xyne/shared';
 import { DatabaseClient } from '@/database/client';
 import { resolveCanvasConnectId } from '@/database/connectGroup';
 import {
-  findActiveOrgMemberByEmail,
-  findOrgMemberByEmail,
   generateOrgMemberTempPassword,
 } from '@/bypassAcl/workspace/orgServices';
 import { logger } from '@/utils/logger';
@@ -32,7 +30,6 @@ import { ensureUserInGeneralChannel } from '@/utils/workspaceGeneralChannel';
 import { acceptInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx2 } from '@/bypassAcl/transactions/invitationService';
 import { acceptInvitationTx3 } from '@/bypassAcl/transactions/invitationService';
-import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import type { Db, DbUser } from '@/database/db';
 
 type TxClient = Parameters<Parameters<Db['$transaction']>[0]>[0];
@@ -68,12 +65,6 @@ export class InvitationService {
     this.channelUserStatusRepository = new ChannelUserStatusRepository();
   }
 
-  toEnterpriseOrgRole(role: WorkspaceRole): OrgRole {
-    if (role === WorkspaceRole.OWNER) return OrgRole.OWNER;
-    if (role === WorkspaceRole.ADMIN) return OrgRole.ADMIN;
-    if (role === WorkspaceRole.GUEST) return OrgRole.GUEST;
-    return OrgRole.MEMBER;
-  }
 
   async markInvitationAccepted(tx: TxClient, invitationId: string): Promise<void> {
     const result = await tx.invitation.updateMany({
@@ -100,9 +91,6 @@ export class InvitationService {
     }
 
     let orgId: string;
-    // null = flow skips the in-org check (read as approved), false = pending admin approval
-    let isOrgApproved: boolean | null = null;
-    let createOrgMemberDirectly = false;
 
     if (explicitOrgId) {
       // orgId supplied directly — skip inviter-org derivation and invitee-in-org check
@@ -116,7 +104,7 @@ export class InvitationService {
       });
       const inviterOrgMember = await this.prisma.orgMember.findFirst({
         where: { email: inviter?.email ?? '', leftAt: null },
-        select: { orgId: true, role: true },
+        select: { orgId: true },
       });
       const derivedOrgId = inviterOrgMember?.orgId;
 
@@ -124,34 +112,10 @@ export class InvitationService {
         throw new Error('You must be a member of an organization to invite others');
       }
       orgId = derivedOrgId;
-
-      // Non-org invitees are no longer rejected — the invite waits for admin approval. Guests too.
-      // Looks the invitee up across any org, not just the caller's, so it runs above the caller's own scope.
-      const inviteeInOrg = await findActiveOrgMemberByEmail(this.prisma, email);
-
-      // orgMember.email is globally unique, so the lookup can hit a member of a
-      // DIFFERENT org — only a same-org member skips the approval queue.
-      isOrgApproved = inviteeInOrg?.orgId === orgId;
-
-      // Org admins/owners bypass the approval queue — the org member is created
-      // directly and the invite email goes out immediately.
-      if (
-        !isOrgApproved &&
-        (inviterOrgMember.role === OrgRole.ADMIN || inviterOrgMember.role === OrgRole.OWNER)
-      ) {
-        isOrgApproved = true;
-        createOrgMemberDirectly = true;
-      }
     }
 
-    if (role === 'GUEST') {
-      const inviteeOrgMember = await findOrgMemberByEmail(this.prisma, email);
-      if (inviteeOrgMember && inviteeOrgMember.leftAt) {
-        throw new Error(
-          `${email} is no longer part of an organization and cannot be invited as a guest`
-        );
-      }
-    }
+    // Membership comes first: an invitation only gives a workspace to someone already added.
+    await organizationDomainService.assertActiveOrgMember(email, orgId);
 
     // Validate role — provision flow (explicit orgId) allows OWNER; normal flow allows ADMIN/MEMBER
     const validRoles: WorkspaceRole[] = explicitOrgId
@@ -216,10 +180,17 @@ export class InvitationService {
     }
 
     // Guest invites are entity-scoped so the same guest can receive multiple channel/project/canvas invites.
+    // An invitation sent before the person was removed can no longer be used, so it does not block a new one.
+    const removedUser = await this.prisma.user.findFirst({
+      where: { workspaceId, email, leftAt: { not: null } },
+      select: { leftAt: true },
+    });
+
     const activeInvitation = await this.prisma.invitation.findFirst({
       where: {
         email,
         workspaceId,
+        ...(removedUser?.leftAt ? { invitedAt: { gt: removedUser.leftAt } } : {}),
         ...(invitationRole === 'GUEST'
           ? {
               role: WorkspaceRole.GUEST,
@@ -259,7 +230,6 @@ export class InvitationService {
         entityId: params.entityId,
         entityType: params.entityType,
         channelId: params.channelId,
-        isOrgApproved,
       },
       include: {
         workspace: {
@@ -271,19 +241,7 @@ export class InvitationService {
       },
     });
 
-    logger.info(`[InvitationService] Created invitation with id=${invitation.id}, invitationId=${invitationLinkId} for ${email}`);
-
-    // Direct admin invite: create the org member now (idempotent) so the invite
-    // email + temp password can go out immediately instead of queueing for approval.
-    if (createOrgMemberDirectly) {
-      try {
-        await approveInvitationTx(this, invitation.id, invitation);
-      } catch (error) {
-        await this.deleteInvitation(invitation.id);
-        throw error;
-      }
-      return { ...invitation, isOrgApproved: true };
-    }
+    logger.info(`[InvitationService] Created invitation with id=${invitation.id}`);
 
     return invitation;
   }
@@ -375,9 +333,9 @@ export class InvitationService {
     });
 
     if (result.success) {
-      logger.info(`[InvitationService] Invitation email sent to ${to}, messageId: ${result.messageId}`);
+      logger.info(`[InvitationService] Invitation email sent, messageId: ${result.messageId}`);
     } else {
-      logger.error(`[InvitationService] Failed to send invitation email to ${to}: ${result.error}`);
+      logger.error(`[InvitationService] Failed to send invitation email: ${result.error}`);
     }
 
     return result;
@@ -610,16 +568,8 @@ export class InvitationService {
       throw new Error(`Cannot accept invitation — ${userData.email} is no longer part of the organization`);
     }
 
-    const activeOrgMember = orgMember ?? await tx.orgMember.create({
-      data: {
-        orgId: invitation.orgId!,
-        email: userData.email.toLowerCase(),
-        role: OrgRole.GUEST,
-      },
-    });
-
     if (!orgMember) {
-      logger.info(`[DEBUG] [handleGuestAcceptance] Created new orgMember with GUEST role id=${activeOrgMember.memberId}`);
+      throw new Error(`${userData.email} has to be added to the organization before accepting`);
     }
 
     const newWorkspaceUser = await tx.user.create({
@@ -631,7 +581,7 @@ export class InvitationService {
         workspaceId: invitation.workspaceId!,
         role: invitation.role,
         status: UserStatus.ACTIVE,
-        orgMemberId: activeOrgMember.memberId,
+        orgMemberId: orgMember.memberId,
       },
     });
     logger.info(`[DEBUG] [handleGuestAcceptance] Created new workspace GUEST user id=${newWorkspaceUser.id}`);
@@ -660,7 +610,7 @@ export class InvitationService {
       where: { invitationId: invitationId },
     });
 
-    logger.info(`[DEBUG] [acceptInvitation] Looking up invitationId=${invitationId} → found=${!!invitation}`);
+    logger.info(`[DEBUG] [acceptInvitation] Looking up invitation → found=${!!invitation} id=${invitation?.id ?? 'none'}`);
 
     if (!invitation) {
       throw new Error('Invitation not found');
@@ -668,18 +618,18 @@ export class InvitationService {
 
     // Check if invitation is expired
     if (invitation.expiredAt && invitation.expiredAt < new Date()) {
-      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitationId} expired at ${invitation.expiredAt.toISOString()}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitation.id} expired at ${invitation.expiredAt.toISOString()}`);
       throw new Error('Invitation has expired');
     }
 
     // Verify the email matches
     if (invitation.email.toLowerCase() !== userData.email.toLowerCase()) {
-      logger.warn(`[DEBUG] [acceptInvitation] Email mismatch: invitation.email=${invitation.email} vs userData.email=${userData.email}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Email mismatch for invitation ${invitation.id} (userId=${userData.id})`);
       throw new Error('Email does not match the invitation');
     }
 
     if (invitation.acceptedAt) {
-      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitationId} was already accepted at ${invitation.acceptedAt.toISOString()}`);
+      logger.warn(`[DEBUG] [acceptInvitation] Invitation ${invitation.id} was already accepted at ${invitation.acceptedAt.toISOString()}`);
       throw new Error('Invitation has already been accepted');
     }
 
@@ -689,8 +639,6 @@ export class InvitationService {
 
     logger.info(`[DEBUG] [acceptInvitation] Invitation valid. workspaceId=${invitation.workspaceId} orgId=${invitation.orgId ?? 'null'} role=${invitation.role}`);
 
-    // Resolve orgId before user creation so a COMMUNITY_MEMBER org row can be
-    // moved/upgraded into the enterprise org when the invite is accepted.
     const resolvedOrgId = invitation.orgId ?? (
       await this.prisma.workspace.findUnique({
         where: { id: invitation.workspaceId! },
@@ -699,6 +647,10 @@ export class InvitationService {
     )?.orgId ?? null;
 
     logger.info(`[DEBUG] [acceptInvitation] resolvedOrgId=${resolvedOrgId ?? 'null'} (from invitation.orgId=${invitation.orgId ?? 'null'})`);
+
+    if (resolvedOrgId) {
+      await organizationDomainService.assertActiveOrgMember(userData.email, resolvedOrgId);
+    }
 
     // Check if user already exists in this workspace (duplicate accept guard)
     const existingWorkspaceUser = await this.prisma.user.findFirst({
@@ -713,9 +665,12 @@ export class InvitationService {
     });
     logger.info(`[DEBUG] [acceptInvitation] User providerUserId=${userData.providerUserId} already in workspace ${invitation.workspaceId}: ${!!existingWorkspaceUser}`);
 
+    if (existingWorkspaceUser?.leftAt && invitation.invitedAt <= existingWorkspaceUser.leftAt) {
+      throw new Error('You were removed from this workspace after this invitation was sent. Ask for a new invitation.');
+    }
+
     let newWorkspaceUser: DbUser;
     let redirectPath: string | null = null;
-    let upgradeCommunityMemberId: string | null = null;
 
     if (!existingWorkspaceUser && invitation.role === 'GUEST') {
       const guestResult = await acceptInvitationTx(this, invitationId, invitation, userData);
@@ -740,17 +695,17 @@ export class InvitationService {
         redirectPath = guestResult.redirectPath;
         logger.info(`[DEBUG] [acceptInvitation] Granted existing guest user id=${newWorkspaceUser.id} access to invitation entity`);
       } else {
-        // User exists - reactivate + orgMember upsert + invitation accept in one transaction
-        newWorkspaceUser = await acceptInvitationTx3(this, invitationId, existingWorkspaceUser, invitation, resolvedOrgId, userData);
-        logger.info(`[DEBUG] [acceptInvitation] Reactivated existing user id=${newWorkspaceUser.id}`);
+        // User exists: rejoin if they had left; an active account is left as it is
+        newWorkspaceUser = await acceptInvitationTx3(this, invitationId, existingWorkspaceUser, invitation);
+        logger.info(`[DEBUG] [acceptInvitation] Accepted for existing user id=${newWorkspaceUser.id}`);
       }
     } else {
-      // New user — orgMember create/update + user create + invitation accept in one transaction
+      // New workspace user for an existing org member
       if (resolvedOrgId) {
         await organizationDomainService.assertOrgMemberLimit(resolvedOrgId, userData.email);
       }
 
-      ({ result: newWorkspaceUser, upgradeCommunityMemberId } = await acceptInvitationTx4(invitationId, userData, resolvedOrgId, invitation, upgradeCommunityMemberId, this));
+      newWorkspaceUser = await acceptInvitationTx4(invitationId, userData, invitation, this);
     }
 
     // ── Post-commit side effects (best-effort, must not roll back the
@@ -760,9 +715,9 @@ export class InvitationService {
     void mtlsCertificateService.reactivateUser(userData.email);
 
     // Reconcile role-based resource permissions via the centralized permission matrix.
-    // Not add-only: a re-accepted invitation can demote an existing user (workspace or org role).
+    // Not add-only: a re-accepted invitation can demote an existing user's workspace role.
     await reconcileUserPermissions(newWorkspaceUser.id, newWorkspaceUser.id);
-    logger.info(`[InvitationService] Permission grants completed for ${invitation.role} user ${userData.email}`);
+    logger.info(`[InvitationService] Permission grants completed for ${invitation.role} user ${newWorkspaceUser.id}`);
 
     if (
       invitation.role === 'GUEST' &&
@@ -779,7 +734,7 @@ export class InvitationService {
       }
     }
 
-    logger.info(`[InvitationService] User ${userData.email} accepted invitation to workspace ${invitation.workspaceId}`);
+    logger.info(`[InvitationService] User ${newWorkspaceUser.id} accepted invitation ${invitation.id} to workspace ${invitation.workspaceId}`);
 
     if (invitation.role !== 'GUEST' && invitation.workspaceId) {
       await ensureUserInGeneralChannel(

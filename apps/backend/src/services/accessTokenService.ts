@@ -232,7 +232,16 @@ export function clawSessionHeaderFor(headers: Record<string, string | string[] |
   const asked = headers?.['x-workspace-id'];
   const workspaceId = (typeof asked === 'string' && asked) || cookieValue(cookie, LAST_WORKSPACE_COOKIE);
   const jwt = workspaceId ? cookieValue(cookie, workspaceTokenCookieName(workspaceId)) : undefined;
-  if (!jwt) return {};
+  return jwt && workspaceId ? clawSessionHeaderForToken(jwt, workspaceId) : {};
+}
+
+/**
+ * `{ 'x-xyne-claw-session': <token> }` for the session JWT `jwt`, which must be a live session of
+ * `workspaceId` with an auth session (`sid`) and a workspace login (`wsa`): a Claw session token
+ * for it, lasting as long as the JWT has left. `{}` otherwise (an expired JWT, another workspace's,
+ * or one approved without a refresh session, which has neither `sid` nor `wsa`).
+ */
+export function clawSessionHeaderForToken(jwt: string, workspaceId: string): Record<string, string> {
   try {
     const { sub, workspaceId: ws, memberId, sid, wsa, exp } = jwtService.verifyToken(jwt);
     const left = exp ? exp - Math.floor(Date.now() / 1000) : 0;

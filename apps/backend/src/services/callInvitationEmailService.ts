@@ -28,8 +28,6 @@ export interface CallInvitationParams {
   invitation: {
     bodyHtml: string;
     title?: string;
-    organizerName?: string;
-    organizerEmail?: string;
     orgName?: string;
     timezone?: string;
   };
@@ -55,9 +53,8 @@ async function buildInvitationPayload(params: CallInvitationParams) {
   }
 
   const title: MailText = params.invitation.title || params.callTitle;
-  const organizerName =
-    params.invitation.organizerName || organizer?.name || organizer?.email || 'A colleague';
-  const organizerEmail = params.invitation.organizerEmail || organizer?.email || '';
+  const organizerName = organizer?.name || organizer?.email || 'A colleague';
+  const organizerEmail = organizer?.email || '';
   const timezone = params.invitation.timezone || 'UTC';
   const joinUrl = call.roomLink;
   const userBodyHtml = sanitizeEmailBodyHtml(params.invitation.bodyHtml);
@@ -140,16 +137,16 @@ export async function sendCallInvitationReply(
     `[sendCallInvitationReply] Starting call invitation reply | callExternalId=${params.externalId} conversationId=${params.conversationId} organizerUserId=${params.organizerUserId} invitees=${params.externalInvitees.length}`,
   );
 
-  const { organizerName, organizerEmail, timezone, joinUrl, renderedBody, storedBody, ics } =
+  const { renderedBody, storedBody, ics } =
     await buildInvitationPayload(params);
 
   // The title is not logged: it may be sealed.
   logger.info(
-    `[sendCallInvitationReply] Rendering invitation | organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
+    `[sendCallInvitationReply] Rendering invitation | callExternalId=${params.externalId} invitees=${params.externalInvitees.length}`,
   );
 
   logger.info(
-    `[sendCallInvitationReply] Sending reply on conversation | conversationId=${params.conversationId} recipients=[${params.externalInvitees.join(', ')}]`,
+    `[sendCallInvitationReply] Sending reply on conversation | conversationId=${params.conversationId} recipients=${params.externalInvitees.length}`,
   );
 
   try {
@@ -187,19 +184,19 @@ export async function sendCallInvitationEmail(params: CallInvitationParams): Pro
     `[sendCallInvitationEmail] Starting standalone call invitation | callExternalId=${params.externalId} organizerUserId=${params.organizerUserId} invitees=${params.externalInvitees.length}`,
   );
 
-  const { title, organizerName, organizerEmail, timezone, joinUrl, renderedBody, ics, workspaceId } =
+  const { title, renderedBody, ics, workspaceId } =
     await buildInvitationPayload(params);
 
   // The title is not logged: it may be sealed.
   logger.info(
-    `[sendCallInvitationEmail] Rendering invitation | organizer="${organizerName}" organizerEmail="${organizerEmail}" timezone=${timezone} joinUrl=${joinUrl}`,
+    `[sendCallInvitationEmail] Rendering invitation | callExternalId=${params.externalId} invitees=${params.externalInvitees.length}`,
   );
 
   // Import the generic email service factory for sending standalone emails
   const { emailService: genericEmailService } = await import('@/services/email/factory');
 
   logger.info(
-    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${sanitizeForLog(params.externalId)} recipients=[${sanitizeForLog(params.externalInvitees.join(', '))}]`,
+    `[sendCallInvitationEmail] Sending standalone invitation email | callExternalId=${sanitizeForLog(params.externalId)} recipients=${params.externalInvitees.length}`,
   );
 
   try {

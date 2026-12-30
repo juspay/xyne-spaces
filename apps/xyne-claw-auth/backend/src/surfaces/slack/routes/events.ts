@@ -4,10 +4,8 @@
  * the shared Slack run pipeline. Acks inside Slack's 3-second deadline; all
  * heavy work happens after the response is committed.
  */
-import type { Prisma } from "@prisma/client";
 import { errMsg } from "../../../lib/errors.js";
 import { Router, type Request, type Response } from "express";
-import { ipKeyGenerator } from "express-rate-limit";
 import { prisma } from "../../../db.js";
 import { guard } from "../../../acl/guard.js";
 import { runAs } from "../../../acl/principal.js";
@@ -21,24 +19,17 @@ import {
   resolveSurfaceTenant,
   SurfaceResolverError,
 } from "../../../lib/surface-resolver.js";
-import { createRequesterLimiter } from "../../../middleware/rate-limiters.js";
 import { slackSignatureHeaders } from "../adapter.js";
 import { agentBotToken, postSlackMessage } from "../delivery.js";
 import { dispatchSlackRun, slackConversationId, type BoundSlackSurfaceAgent } from "../dispatch.js";
 import { resolveSlackUserByEmail } from "../identity.js";
 import { objectPayload } from "./shared.js";
 import { findSurfaceAgentByAppId, getInstall } from "../store.js";
-import { EVENT_DEDUP_TTL_MS, MAX_EVENT_DEDUP_ENTRIES, URL_VERIFICATION_SCANS_PER_MINUTE } from "../const.js";
+import { EVENT_DEDUP_TTL_MS, MAX_EVENT_DEDUP_ENTRIES } from "../const.js";
 
 const log = createLogger("slack-events");
 export const eventsRouter = Router();
 const router = eventsRouter;
-
-const scanLimiter = createRequesterLimiter({
-  windowMs: 60 * 1000,
-  max: URL_VERIFICATION_SCANS_PER_MINUTE,
-  keyGenerator: (req) => ipKeyGenerator(req.ip ?? "unknown"),
-});
 
 const seenEvents = new Map<string, number>();
 
@@ -182,31 +173,22 @@ async function handleEvent(req: Request, res: Response): Promise<void> {
         return;
       }
       const apiAppId = typeof payload["api_app_id"] === "string" ? payload["api_app_id"].trim() : "";
-      const verifyCandidates = async (where: Prisma.SurfaceAgentWhereInput): Promise<boolean> => {
-        const candidates = await prisma.surfaceAgent.findMany({
-          where,
-          select: { signingSecret: true },
-        });
-        for (const candidate of candidates) {
-          if (!candidate.signingSecret) continue;
-          try {
-            const secret = decryptSurfaceSecret(candidate.signingSecret, "Slack signing secret");
-            if (adapter.verifySignature(rawBody, req.headers, secret)) return true;
-          } catch {
-            // A malformed row must not prevent another per-agent secret from matching.
-          }
+      // The one app it is for: named in the body, or by its agent in the URL the manifest gives Slack.
+      const agentId = typeof req.query["agent"] === "string" ? req.query["agent"].trim() : "";
+      const app = apiAppId ? { externalAppId: apiAppId } : agentId ? { agentId } : null;
+      const candidate = app
+        ? await prisma.surfaceAgent.findFirst({
+            where: { ...app, surface: { key: "slack" }, signingSecret: { not: null } },
+            select: { signingSecret: true },
+          })
+        : null;
+      let verified = false;
+      if (candidate?.signingSecret) {
+        try {
+          verified = adapter.verifySignature(rawBody, req.headers, decryptSurfaceSecret(candidate.signingSecret, "Slack signing secret"));
+        } catch {
+          verified = false;
         }
-        return false;
-      };
-      let verified = apiAppId
-        ? await verifyCandidates({ signingSecret: { not: null }, externalAppId: apiAppId })
-        : false;
-      if (!verified) {
-        // Slack usually names no app in a challenge, so every app's secret is tried.
-        let allowed = false;
-        await scanLimiter(req, res, () => { allowed = true; });
-        if (!allowed) return; // the limiter answered
-        verified = await verifyCandidates({ signingSecret: { not: null } });
       }
       if (!verified) {
         res.status(401).json({ success: false, error: "Unauthorized" });

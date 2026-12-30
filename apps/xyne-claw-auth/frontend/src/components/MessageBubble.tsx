@@ -753,14 +753,17 @@ function PendingActionItem({
   const [error, setError] = useState<string | null>(null);
 
   const { params, allShown, show } = useShownParams(action.params, openParams);
+  // This browser couldn't open what the action would do, so there is nothing to approve.
+  const unread = !action.params || typeof action.params !== "object";
   // Whole: what is approved is what is run.
   const argsText = useMemo(() => {
+    if (unread) return "This browser can't show what the action would do, so it can't be approved here.";
     try {
       return visibleText(JSON.stringify(params ?? {}, null, 2));
     } catch {
       return String(params);
     }
-  }, [params]);
+  }, [params, unread]);
 
   const handleApprove = async () => {
     if (!onApprove) return;
@@ -825,7 +828,7 @@ function PendingActionItem({
       <div className="flex items-center gap-2">
         <button
           onClick={handleApprove}
-          disabled={state === "running"}
+          disabled={unread || state === "running"}
           className="inline-flex items-center gap-1 rounded-md bg-green-700 px-3 py-1 text-xs font-medium text-white transition hover:bg-green-600 disabled:opacity-50"
         >
           {state === "running" ? (

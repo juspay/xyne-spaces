@@ -5,6 +5,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeHighlight from 'rehype-highlight';
 import { cn } from '../../../utils/classNames';
+import { AnswerImage, answerImageSchema } from '../../Markdown/AnswerImage';
 import { PreviewControls, PreviewSegmented, PreviewSkeletonView, usePreviewFind } from '../chrome';
 import { createDomFinder } from '../find';
 import { useFileText } from '../content';
@@ -146,9 +147,7 @@ const MARKDOWN: Components = {
   span: ({ node: _node, className, ...props }) => (
     <span className={cn(className, className?.includes('hljs-') && 'font-code')} {...props} />
   ),
-  img: ({ node: _node, ...props }) => (
-    <img className='max-w-full rounded-md bg-background' alt='' {...props} />
-  ),
+  img: props => <AnswerImage {...props} className='max-w-full rounded-md bg-background' />,
 };
 
 /** A Markdown file as the page it describes, or as its source. */
@@ -186,7 +185,11 @@ function RenderedMarkdown(props: { text: string }): ReactElement {
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           // Sanitised before it is coloured, so the colours' classes survive.
-          rehypePlugins={[rehypeRaw, rehypeSanitize, [rehypeHighlight, { detect: false }]]}
+          rehypePlugins={[
+            rehypeRaw,
+            [rehypeSanitize, answerImageSchema],
+            [rehypeHighlight, { detect: false }],
+          ]}
           components={MARKDOWN}
         >
           {props.text}

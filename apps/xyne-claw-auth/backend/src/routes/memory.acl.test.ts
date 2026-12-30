@@ -87,11 +87,14 @@ vi.mock("../repositories/index.js", async () => ({
     update: vi.fn(async () => undefined),
   },
 }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../queue/agent-backfill-queue.js", () => ({
+  AGENT_BACKFILL_QUEUE_NAME: "agent-memory-backfill-sealed",
   getAgentBackfillQueue: () => ({
     getJob: async (id: string) => {
       const job = state.jobs.get(id);
-      return job ? { ...job, getState: async () => "completed", returnvalue: { batchesCreated: 1 } } : null;
+      const { sealJob } = await import("../queue/sealed-job.js");
+      return job ? { id, data: sealJob("agent-memory-backfill-sealed", id, job.data), getState: async () => "completed", returnvalue: { batchesCreated: 1 } } : null;
     },
   }),
   enqueueAgentBackfill: vi.fn(async (data: Record<string, string>) => {

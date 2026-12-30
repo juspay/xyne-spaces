@@ -6,7 +6,7 @@ import { type AccessCheck, ContractError } from '@/framework/api';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import type { WebhookContext } from './controllers/incomingWebhookController';
-import { ChannelValidationSchema, checkChannelAccess, resolveBotDmChannelId } from './middelware/channelValidation';
+import { ChannelValidationSchema, checkChannelAccess, isConversationInChannel, resolveBotDmChannelId } from './middelware/channelValidation';
 
 /**
  * Access checks for typed Xyne Apps routes (a controller's `checks`). They run after the body is
@@ -66,7 +66,12 @@ export function botChannel(options: { allowDm: boolean; source?: 'body' | 'query
         logger.error('[CHANNEL-VALIDATION] Failed to resolve DM target:', error);
         throw failedToValidate();
       }
-      if (dmChannelId) return { channelId: dmChannelId, dm: true };
+      if (dmChannelId) {
+        if (conversationId && !(await isConversationInChannel(conversationId, dmChannelId))) {
+          throw new ContractError(404, { error: 'Not Found', message: 'Conversation not found' });
+        }
+        return { channelId: dmChannelId, dm: true };
+      }
     }
 
     const validated = ChannelValidationSchema.safeParse({ channelId, channelName, conversationId, userId: user?.id });

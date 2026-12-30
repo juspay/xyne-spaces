@@ -300,7 +300,7 @@ interface ThreadTxResult {
   insertedEmailIds: string[];
 }
 
-export const SUBJECT_PREFIX_REGEX = /^(\s*(re|fwd|fw)\s*:\s*)+/i;
+export const SUBJECT_PREFIX_REGEX = /^\s*(?:(?:re|fwd|fw)\s*:\s*)+/i;
 
 export function derivePriorityFromSubject(subject: string): TicketPriority {
   const normalizedSubject = (subject || '').replace(SUBJECT_PREFIX_REGEX, '').toLowerCase();
@@ -942,9 +942,11 @@ export class EmailService {
       const preference = await this.emailChannelPreferenceRepository.findByChannelId(channelId);
       // The same agent and persona triggerAutoDraft dispatched the run as.
       const agentSlug = preference?.autoDraftAgentSlug?.trim() || 'draft-agent';
+      const channel = await this.prisma.channel.findUnique({ where: { id: channelId }, select: { workspaceId: true } });
+      if (!channel) return;
       // Only the drafting agent's run: another agent may be working on this
       // thread for a person, and its run and pill are not ours to touch.
-      const drafting = (await listConversationAgentProgress(conversationId)).filter(
+      const drafting = (await listConversationAgentProgress(channel.workspaceId, conversationId)).filter(
         run => run.agentSlug === agentSlug,
       );
       for (const run of drafting) {
@@ -964,6 +966,7 @@ export class EmailService {
         }
       }
       await clearConversationAgentProgress(
+        channel.workspaceId,
         conversationId,
         channelId,
         drafting.map(run => run.agentUserId),

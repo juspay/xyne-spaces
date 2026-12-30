@@ -8,7 +8,7 @@ import { editAgentConfig, sameSettings } from "./agent-config.js";
 import { withRevision } from "./agent-config-validation.js";
 import { errMsg } from "./errors.js";
 import { copyConfigTexts, withoutTexts, withText } from "./agent-config-texts.js";
-import { copyStoredText } from "./data-plane.js";
+import { TEXT_AGENT, copyStoredText, isPersonsText, storeText, type PutTextResult } from "./data-plane.js";
 import { agentRepository } from "../repositories/index.js";
 
 const log = createLogger("provision-org-agents");
@@ -134,7 +134,8 @@ async function provisionAgent(slug: string, defaultOrgId: string, orgId: string)
 /**
  * The brain-builder ("Brain") agent, from its definition in code (xyne-claw-shared/brain-builder):
  * created in `orgId` when missing, and its prompt, tools and wording kept in step with the code. The
- * model settings an admin chose for it stay.
+ * model settings an admin chose for it stay. Its prompt is stored at the data plane, as every agent's:
+ * the row holds only the marker. `prisma/seed.ts --brain-only` runs it for every org.
  * Like the other built-in agents it posts in a workspace only once a workspace admin adds it to
  * Spaces there (agents.ts register-in-spaces).
  */
@@ -142,48 +143,73 @@ export async function ensureBrainBuilderAgent(orgId: string): Promise<void> {
   const def = brainBuilderAgentDefinition();
   const existing = await prisma.agent.findUnique({
     where: { orgId_slug: { orgId, slug: BRAIN_BUILDER_AGENT_SLUG } },
-    select: { id: true, name: true, description: true, systemPrompt: true, config: true, scope: true, ownerUserId: true, _count: { select: { skills: true, tools: true, shares: true, collections: true, mcpConnections: true } } },
+    select: { id: true, name: true, description: true, config: true, scope: true, ownerUserId: true, _count: { select: { skills: true, tools: true, shares: true, collections: true, mcpConnections: true } } },
   });
   const settings = withChosenModel(def.config, existing?.config);
   const config = withRevision(settings) as Prisma.InputJsonValue;
   if (!existing) {
-    await prisma.agent.create({
+    const created = await prisma.agent.create({
       data: {
         slug: BRAIN_BUILDER_AGENT_SLUG,
         orgId,
         name: def.name,
         description: def.description,
-        systemPrompt: def.systemPrompt,
+        systemPrompt: "",
         scope: def.scope,
         color: def.color,
         config,
       },
+      select: { id: true },
     });
+    try {
+      await putBrainPrompt(orgId, created.id, def.systemPrompt);
+    } catch (err) {
+      // An agent without its prompt is never left behind: the next call makes it again.
+      await prisma.agent.delete({ where: { id: created.id } }).catch(() => {});
+      throw err;
+    }
     log.info(`[provision-org-agents] provisioned slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
     return;
+  }
+  try {
+    await putBrainPrompt(orgId, existing.id, def.systemPrompt);
+  } catch (err) {
+    // Someone's own agent under this name, with a prompt they signed: it may not build people's Brains.
+    if (isPersonsText(err)) await prisma.agent.update({ where: { id: existing.id }, data: { enabled: false } });
+    throw err;
   }
   const same =
     existing.name === def.name &&
     existing.description === def.description &&
-    existing.systemPrompt === def.systemPrompt &&
     existing.scope === def.scope &&
     existing.ownerUserId === null &&
     Object.values(existing._count).every((count) => count === 0) &&
     sameSettings(settings, (existing.config ?? {}) as Record<string, unknown>);
   if (same) return;
   // Everything that decides what it does and who may change it: an agent someone made under this name before is taken over whole.
-  await prisma.$transaction([
-    prisma.agentSkill.deleteMany({ where: { agentId: existing.id } }),
-    prisma.agentTool.deleteMany({ where: { agentId: existing.id } }),
-    prisma.agentShare.deleteMany({ where: { agentId: existing.id } }),
-    prisma.agentCollection.deleteMany({ where: { agentId: existing.id } }),
-    prisma.agentMcpConnection.deleteMany({ where: { agentId: existing.id } }),
-    prisma.agent.update({
-      where: { id: existing.id },
-      data: { name: def.name, description: def.description, systemPrompt: def.systemPrompt, scope: def.scope, ownerUserId: null, config },
-    }),
-  ]);
+  // Attached rows go through the agent's own update: the Spaces service may write agents, not each of those tables.
+  await prisma.agent.update({
+    where: { id: existing.id },
+    data: {
+      name: def.name,
+      description: def.description,
+      scope: def.scope,
+      ownerUserId: null,
+      config,
+      skills: { deleteMany: {} },
+      tools: { deleteMany: {} },
+      shares: { deleteMany: {} },
+      collections: { deleteMany: {} },
+      mcpConnections: { deleteMany: {} },
+    },
+  });
   log.info(`[provision-org-agents] updated slug=${BRAIN_BUILDER_AGENT_SLUG} orgId=${orgId}`);
+}
+
+/** Store the code's prompt as the agent's active one; no new version when it already says this. */
+async function putBrainPrompt(orgId: string, agentId: string, prompt: string): Promise<void> {
+  const put: PutTextResult = await storeText({ orgId, userId: TEXT_AGENT }, "agent-prompt", { orgId, agentId }, { plain: prompt, reason: "provision" }, { ifChanged: true });
+  if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId, put });
 }
 
 /** The Brain agent's config with the model settings of `sent`: all an agent admin may change of it. */

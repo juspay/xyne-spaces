@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactElement } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CalendarClock, Loader2, Workflow } from 'lucide-react';
+import { CalendarClock, Loader2 } from 'lucide-react';
 import { PlusDefault, Refresh, SearchDefault } from '@xyne/icons';
 import { useAuth } from '@/hooks/useAuth';
 import { useClawAgentRuns, type AgentRunStatusFilter } from '@/hooks/useClawAgentRuns';
@@ -35,7 +35,6 @@ import { EditScheduleDialog } from './EditScheduleDialog';
 import { ScheduleActions } from './ScheduleActions';
 import { describeSchedule, type EditableScheduledJob } from './scheduledJobEdit';
 import type { ScheduledJobPatch } from '@/services/claw/clawScheduledJobsService';
-import { useAgentChainWorkflows } from './chainWorkflowsService';
 import { createScheduledJob, type NewScheduledJob } from './createScheduledJob';
 import { CreateScheduleDialog } from './CreateScheduleDialog';
 import { RunDetailDialog } from './RunDetailDialog';
@@ -279,7 +278,6 @@ export function AgentActivityTabV2({
 
   const jobs = useClawScheduledJobs(agent.slug);
   const jobMutations = useClawScheduledJobMutations(agent.slug);
-  const workflows = useAgentChainWorkflows(agent.slug);
   // The backend serves everyone's runs only to admins, the owner and contributors.
   const seeAllRuns = canEdit || canManageRuns;
   const runs = useClawAgentRuns(agent.slug, {
@@ -362,23 +360,6 @@ export function AgentActivityTabV2({
         : {}),
     };
   });
-
-  const workflowItems = useMemo<DetailListItem[]>(
-    () =>
-      (workflows.data ?? []).map(workflow => ({
-        key: workflow.id,
-        name: workflow.name,
-        description: `${(workflow.definition?.nodes ?? []).length} step${
-          (workflow.definition?.nodes ?? []).length === 1 ? '' : 's'
-        }`,
-        badge: (
-          <Pill tone={workflow.isPublished ? 'success' : 'neutral'}>
-            {workflow.isPublished ? 'Published' : 'Draft'}
-          </Pill>
-        ),
-      })),
-    [workflows.data],
-  );
 
   const runItems = useMemo(() => {
     const q = runQuery.trim().toLowerCase();
@@ -538,27 +519,6 @@ export function AgentActivityTabV2({
                   </button>
                 ) : undefined
               }
-            />
-          </DetailCard>
-        )}
-      </DetailSection>
-
-      <DetailSection label='Workflows' info='Multi-agent chains that include this agent'>
-        {workflows.isLoading || workflowItems.length > 0 ? (
-          <DetailListCard
-            items={workflowItems}
-            loading={workflows.isLoading}
-            emptyLabel='No workflows use this agent.'
-            canEdit={false}
-            removeLabel={item => `Remove ${item.name}`}
-            onRemove={() => undefined}
-          />
-        ) : (
-          <DetailCard>
-            <DetailEmptyState
-              icon={<Workflow className='size-6' aria-hidden />}
-              title='No workflow yet'
-              description='Start by creating workflow to show them here'
             />
           </DetailCard>
         )}

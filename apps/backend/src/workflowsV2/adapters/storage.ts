@@ -16,6 +16,14 @@ import type { Attachment } from '@xyne/workflow-sdk/common';
 import { sanitizeFilename } from '@xyne/storage';
 import { getStorageService } from '@/services/storage';
 import { logger } from '@/utils/logger';
+import { recordAttachments, runMayRead } from '../attachmentRecords';
+
+/**
+ * The run a step's storage call is for (the package's `StorageRun`; absent for uploads and
+ * downloads, which happen outside any run). Declared here so this builds against an SDK release
+ * that does not export it yet.
+ */
+export type StorageRun = { executionId: string; workflowId: string };
 
 /**
  * Every key this adapter writes starts here. `read`/`delete` refuse anything outside it,
@@ -57,6 +65,18 @@ const parseOwnedKey = (raw: string, op: string): { key: string; workspaceId: str
   return { key, workspaceId };
 };
 
+/** The workspace a handle was stored for, or undefined when it is not one of this adapter's keys. */
+export const workspaceOfHandle = (handle: string): string | undefined => {
+  try {
+    return parseOwnedKey(handle, 'read').workspaceId;
+  } catch {
+    return undefined;
+  }
+};
+
+/** A run asking for a file it may not read: answered as a file that is not there. */
+const notFound = (): Error => Object.assign(new Error('Attachment not found'), { statusCode: 404 });
+
 const workspaceOf = (scope: StorageScope | undefined): string | undefined =>
   (scope as { workspaceId?: string } | undefined)?.workspaceId;
 
@@ -85,7 +105,7 @@ export class WorkflowStorageAdapter implements StorageAdapter {
    * lifecycle-manageable per tenant, and a random segment so keys are
    * unguessable.
    */
-  async put(scope: StorageScope, file: StorageFile): Promise<Attachment> {
+  async put(scope: StorageScope, file: StorageFile, run?: StorageRun): Promise<Attachment> {
     const workspaceId = workspaceOf(scope);
     if (!workspaceId) {
       throw new Error(
@@ -111,7 +131,28 @@ export class WorkflowStorageAdapter implements StorageAdapter {
       `[WORKFLOWS-STORAGE] streamed ${String(result.size)} bytes for workspace ${workspaceId}`,
     );
 
-    return { name: file.name, mimeType: file.mimeType, handle: path, size: result.size };
+    const attachment = { name: file.name, mimeType: file.mimeType, handle: path, size: result.size };
+    // A file a run's step writes belongs to that run and its workflow (attachmentRecords.ts). Not
+    // left unrecorded if that fails: an unrecorded file keeps only the workspace check.
+    if (run) {
+      try {
+        await recordAttachments([
+          {
+            handle: path,
+            workspaceId,
+            uploadedByUserId: null,
+            uses: [{ workflowId: run.workflowId, executionId: run.executionId }],
+            fileName: file.name,
+            mimeType: file.mimeType,
+            sizeBytes: result.size ?? 0,
+          },
+        ]);
+      } catch (err) {
+        await getStorageService().deleteFile(path).catch(() => undefined);
+        throw err;
+      }
+    }
+    return attachment;
   }
 
   /**
@@ -119,15 +160,17 @@ export class WorkflowStorageAdapter implements StorageAdapter {
    * another workspace is refused outright rather than relying on an unguessable
    * key — which is all the `read` this replaces had.
    */
-  async stream(ref: Attachment, scope: StorageScope): Promise<Readable> {
+  async stream(ref: Attachment, scope: StorageScope, run?: StorageRun): Promise<Readable> {
     const key = assertAccessible(ref, scope, 'stream');
+    if (run && !(await runMayRead(key, run))) throw notFound();
     const body = await getStorageService().createReadStream(key);
     return body as Readable;
   }
 
   /** Size and type from object metadata — null when it is gone. */
-  async info(ref: Attachment, scope: StorageScope): Promise<StorageInfo | null> {
+  async info(ref: Attachment, scope: StorageScope, run?: StorageRun): Promise<StorageInfo | null> {
     const key = assertAccessible(ref, scope, 'info');
+    if (run && !(await runMayRead(key, run))) return null;
     const head = await getStorageService().headObject(key);
     if (!head) return null;
     return {

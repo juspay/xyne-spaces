@@ -3,6 +3,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { SDLC_AGENT_SLUG, getAllCustomTools } from "xyne-claw-shared";
+import { BRAIN_BUILDER_AGENT_SLUG } from "xyne-claw-shared/brain-builder";
+import { CONFIG } from "../src/config.js";
 import { sdlcAgentDesiredState } from "../src/lib/sdlc-agent-sync.js";
 import { TEXT_AGENT, isPersonsText, storeText, type PutTextResult } from "../src/lib/data-plane.js";
 import { withRevision } from "../src/lib/agent-config-validation.js";
@@ -11,6 +13,7 @@ import { agentRepository } from "../src/repositories/index.js";
 import { runAs } from "../src/acl/principal.js";
 import { agentPrincipal } from "../src/acl/identity.js";
 import { linkDefaultWorkspace } from "../src/lib/default-workspace-link.js";
+import { ensureBrainBuilderAgent } from "../src/lib/provision-org-agents.js";
 
 const prisma = new PrismaClient();
 
@@ -52,6 +55,13 @@ async function seedSkill(skill: { id: string; orgId: string; slug: string }, con
   const put = await keepingPersons(`skill ${skill.slug}`, runAs(agentPrincipal(skill.orgId, "seed", "seed"), () => storeText({ orgId: skill.orgId, userId: TEXT_AGENT }, "skill-body", { orgId: skill.orgId, skillId: skill.id }, { plain: content, reason: "seed" }, { ifChanged: true })));
   if (put) await prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
 }
+
+/** The built-in Brain agent of an org: created when missing, else brought in step with the code. Safe to repeat. */
+async function seedBrainAgent(org: { id: string; name: string }): Promise<void> {
+  await runAs(agentPrincipal(org.id, BRAIN_BUILDER_AGENT_SLUG, "seed"), () => ensureBrainBuilderAgent(org.id));
+  console.log(`[seed] Brain agent ready in ${org.name}`);
+}
+
 const SKILLS_DIR = join(SEED_DIR, "..", "..", "..", "xyne-claw", "skills");
 
 function readSkillFile(name: string): string | null {
@@ -221,6 +231,13 @@ const SERVERS = [
 ] as const;
 
 async function main() {
+  // `prisma/seed.ts --brain-only`: only the Brain agent, in every org, and nothing else of the seed.
+  if (process.argv.includes("--brain-only")) {
+    const orgs = await prisma.organization.findMany({ select: { id: true, name: true }, orderBy: { createdAt: "asc" } });
+    for (const org of orgs) await seedBrainAgent(org);
+    return;
+  }
+
   const defaultOrg = await prisma.organization.upsert({
     where: { name: "Juspay" },
     create: { name: "Juspay", createdBy: "seed" },
@@ -447,6 +464,8 @@ You ARE the user. Not "the user's assistant" or "an AI representing the user". T
     },
   }).then((agent) => seedPrompt(agent, DIGITAL_TWIN_PROMPT));
   console.log("[seed] Upserted digital-twin agent");
+
+  if (CONFIG.brainIngestEnabled) await seedBrainAgent(defaultOrg);
 
   // Seed ask-ai agent (Ask AI — the in-house org companion that lives inside Xyne Spaces)
   //

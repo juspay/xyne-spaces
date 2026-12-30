@@ -6,8 +6,8 @@ import {
 } from "./agent-privacy.js";
 
 describe("parseAgentPrivacy", () => {
-  it("defaults to everyone for absent/empty/legacy config", () => {
-    for (const c of [undefined, null, {}, { privacy: null }, { privacy: "public" }, { privacy: {} }]) {
+  it("defaults to everyone for absent/empty config", () => {
+    for (const c of [undefined, null, {}, { privacy: null }, { privacy: {} }]) {
       expect(parseAgentPrivacy(c as Record<string, unknown>)).toEqual({ mode: "everyone", whitelist: [] });
     }
   });
@@ -56,9 +56,10 @@ describe("isAgentInvocableBy", () => {
     expect(isAgentInvocableBy(cfg, null)).toBe(false);
   });
 
-  it("fails OPEN (everyone) on a malformed privacy block rather than locking the agent", () => {
-    expect(isAgentInvocableBy({ privacy: "whitelist" }, "anyone")).toBe(true);
-    expect(isAgentInvocableBy({ privacy: { mode: "wat" } as unknown }, "anyone")).toBe(true);
+  it("allows nobody when the privacy block says neither mode", () => {
+    for (const privacy of ["whitelist", ["alice"], { mode: "wat" }, { whitelist: ["alice"] }]) {
+      expect(isAgentInvocableBy({ privacy }, "alice")).toBe(false);
+    }
   });
 });
 

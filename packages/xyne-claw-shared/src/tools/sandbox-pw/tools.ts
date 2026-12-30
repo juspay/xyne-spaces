@@ -19,6 +19,7 @@
  */
 
 import type { ToolDefinition, ToolExecutionContext } from "../types.js";
+import { redactSecrets } from "../sandbox/redact.js";
 import { refusedAddress } from "../browser-address.js";
 import { getSandboxPwClient, evictSandboxPwClient } from "./client.js";
 import { buildSandboxStoreKey, SANDBOX_CONFIG_SCHEMA, sandboxConversationIdFromMeta } from "../sandbox/tools.js";
@@ -36,9 +37,9 @@ interface ContentBlock { type: string; text?: string; data?: string; mimeType?: 
  * then its text. A page's text can't carry a marker of its own.
  */
 function toolResult(content: ContentBlock[], upstreamName: string): string {
-  const text = content
+  const text = redactSecrets(content
     .flatMap((c) => (c.type === "text" && typeof c.text === "string" ? [c.text] : []))
-    .join("\n")
+    .join("\n"))
     .replace(/\[(ATTACHMENT|INSPECT):/g, "[$1 ");
   const image = content.find((c) => c.type === "image" && typeof c.data === "string");
   if (!image) return text || "(no result)";

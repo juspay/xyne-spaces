@@ -42,7 +42,12 @@ export function slackCommandsUri(): string {
  *  (legacy Connect-Slack OAuth path) whose manifest carries the slash
  *  commands. Returns the ACTIVE team row with an appId in config. */
 
-export function slackManifest(agent: { name: string; slug: string }): Record<string, unknown> {
+/** Slack's events URL. It names the agent, so a url_verification (which names no app) finds its secret. */
+function slackEventsUri(agentId?: string): string {
+  return `${CONFIG.selfUrl.replace(/\/+$/, "")}/claw/api/v1/surfaces/slack/events${agentId ? `?agent=${encodeURIComponent(agentId)}` : ""}`;
+}
+
+export function slackManifest(agent: { id?: string; name: string; slug: string }): Record<string, unknown> {
   return {
     display_information: { name: agent.name },
     features: {
@@ -55,7 +60,7 @@ export function slackManifest(agent: { name: string; slug: string }): Record<str
     },
     settings: {
       event_subscriptions: {
-        request_url: `${CONFIG.selfUrl.replace(/\/+$/, "")}/claw/api/v1/surfaces/slack/events`,
+        request_url: slackEventsUri(agent.id),
         bot_events: ["app_mention", "message.im"],
       },
       interactivity: { is_enabled: false },
@@ -64,14 +69,15 @@ export function slackManifest(agent: { name: string; slug: string }): Record<str
   };
 }
 
-/** Canonical JSON + sha256 of an agent's manifest — the staleness fingerprint
- *  compared against SurfaceAgent.config.manifestHash by /agents/status. */
-export function serializedSlackManifest(agent: { name: string; slug: string }): {
+/** Canonical JSON of an agent's manifest, and the sha256 of its template (without the agent id) — the
+ *  staleness fingerprint compared against SurfaceAgent.config.manifestHash by /agents/status. */
+export function serializedSlackManifest(agent: { id: string; name: string; slug: string }): {
   manifest: ReturnType<typeof slackManifest>;
   json: string;
   hash: string;
 } {
   const manifest = slackManifest(agent);
   const json = JSON.stringify(manifest);
-  return { manifest, json, hash: createHash("sha256").update(json).digest("hex") };
+  const template = JSON.stringify(slackManifest({ name: agent.name, slug: agent.slug }));
+  return { manifest, json, hash: createHash("sha256").update(template).digest("hex") };
 }

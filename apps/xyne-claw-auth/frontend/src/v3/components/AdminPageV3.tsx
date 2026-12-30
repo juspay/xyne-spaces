@@ -74,10 +74,6 @@ import {
   listSlackAgentStatuses,
   registerSlackCommand,
   removeSlackAgentRegistration,
-  listWorkflowGlobalRequests,
-  approveWorkflowGlobalRequest,
-  rejectWorkflowGlobalRequest,
-  type WorkflowGlobalRequest,
   type AdminRole,
   type AdminOrgScope,
   type AuditLogEntry,
@@ -95,7 +91,6 @@ import { runTaskText, type Agent, type AgentLight, type McpServer, type Credenti
 type TabKey =
   | "requests"
   | "connectors"
-  | "workflowreqs"
   | "agents"
   | "admins"
   | "audit"
@@ -142,10 +137,6 @@ export function AdminPageV3({ userId }: Props) {
   /* MCP publish requests */
   const [mcpRequests, setMcpRequests] = useState<McpServer[]>([]);
   const [mcpRequestsLoading, setMcpRequestsLoading] = useState(false);
-  const [workflowRequests, setWorkflowRequests] = useState<WorkflowGlobalRequest[]>([]);
-  const [workflowRequestsLoading, setWorkflowRequestsLoading] = useState(false);
-  const [workflowRejectingId, setWorkflowRejectingId] = useState<string | null>(null);
-  const [workflowRejectNote, setWorkflowRejectNote] = useState("");
   const [mcpRejectingId, setMcpRejectingId] = useState<string | null>(null);
   const [mcpRejectNote, setMcpRejectNote] = useState("");
 
@@ -363,39 +354,6 @@ export function AdminPageV3({ userId }: Props) {
       loadMcpRequests();
     }
   }, [tab, loadMcpRequests]);
-
-  const loadWorkflowRequests = useCallback(async () => {
-    setWorkflowRequestsLoading(true);
-    try {
-      setWorkflowRequests(await listWorkflowGlobalRequests(userId, adminOrgScope));
-    } catch (err) {
-      console.error("[admin] workflow global-requests load error:", err);
-    } finally {
-      setWorkflowRequestsLoading(false);
-    }
-  }, [userId, adminOrgScope]);
-  useEffect(() => { if (tab === "workflowreqs") loadWorkflowRequests(); }, [tab, loadWorkflowRequests]);
-
-  const handleApproveWorkflow = async (id: string) => {
-    try {
-      await approveWorkflowGlobalRequest(id, userId);
-      showSnackbar({ variant: "success", title: "Workflow promoted to global" });
-      loadWorkflowRequests();
-    } catch (err) {
-      showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to approve" });
-    }
-  };
-
-  const handleRejectWorkflow = async (id: string) => {
-    try {
-      await rejectWorkflowGlobalRequest(id, userId, workflowRejectNote.trim() || undefined);
-      setWorkflowRejectingId(null);
-      setWorkflowRejectNote("");
-      loadWorkflowRequests();
-    } catch (err) {
-      showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to reject" });
-    }
-  };
 
   const loadScheduledJobs = useCallback(async () => {
     setScheduledLoading(true);
@@ -1038,7 +996,6 @@ export function AdminPageV3({ userId }: Props) {
     () => [
       { id: "requests", label: requests.length > 0 ? `Requests (${requests.length})` : "Requests" },
       ...(orgAdmin ? [{ id: "connectors" as const, label: mcpRequests.length > 0 ? `MCP Publish (${mcpRequests.length})` : "MCP Publish" }] : []),
-      { id: "workflowreqs", label: workflowRequests.length > 0 ? `Workflow Requests (${workflowRequests.length})` : "Workflow Requests" },
       { id: "agents", label: `Agents (${agents.length})` },
       ...(orgAdmin ? [{ id: "admins" as const, label: `Admins (${admins.length})` }] : []),
       { id: "audit", label: auditTotal > 0 ? `Audit (${auditTotal})` : "Audit" },
@@ -1047,7 +1004,7 @@ export function AdminPageV3({ userId }: Props) {
       ...(orgAdmin ? [{ id: "globalmcp" as const, label: "Global MCP" }] : []),
       ...extensionAdminTabs.map((extensionTab): TabItem<TabKey> => ({ id: `ext:${extensionTab.id}`, label: extensionTab.label })),
     ],
-    [orgAdmin, requests.length, mcpRequests.length, workflowRequests.length, agents.length, admins.length, auditTotal, scheduledTotal],
+    [orgAdmin, requests.length, mcpRequests.length, agents.length, admins.length, auditTotal, scheduledTotal],
   );
 
   /* ── Render ───────────────────────────────────────────────────── */
@@ -1155,21 +1112,6 @@ export function AdminPageV3({ userId }: Props) {
                     }}
                     onApprove={handleApproveMcp}
                     onConfirmReject={handleRejectMcp}
-                  />
-                )}
-
-                {tab === "workflowreqs" && (
-                  <WorkflowRequestsTab
-                    loading={workflowRequestsLoading}
-                    requests={workflowRequests}
-                    rejectingId={workflowRejectingId}
-                    rejectNote={workflowRejectNote}
-                    onRejectNoteChange={setWorkflowRejectNote}
-                    onStartReject={(id) => { setWorkflowRejectingId(id); setWorkflowRejectNote(""); }}
-                    onCancelReject={() => { setWorkflowRejectingId(null); setWorkflowRejectNote(""); }}
-                    onApprove={handleApproveWorkflow}
-                    onConfirmReject={handleRejectWorkflow}
-                    showOrgLabels={allOrgs}
                   />
                 )}
 
@@ -1805,93 +1747,6 @@ function StepButton({
         label
       )}
     </button>
-  );
-}
-
-/* ── Workflow "Push to Global" requests tab ─────────────────────── */
-
-function WorkflowRequestsTab({
-  loading,
-  requests,
-  rejectingId,
-  rejectNote,
-  onRejectNoteChange,
-  onStartReject,
-  onCancelReject,
-  onApprove,
-  onConfirmReject,
-  showOrgLabels,
-}: {
-  loading: boolean;
-  requests: WorkflowGlobalRequest[];
-  rejectingId: string | null;
-  rejectNote: string;
-  onRejectNoteChange: (v: string) => void;
-  onStartReject: (id: string) => void;
-  onCancelReject: () => void;
-  onApprove: (id: string) => void | Promise<void>;
-  onConfirmReject: (id: string) => void | Promise<void>;
-  showOrgLabels: boolean;
-}) {
-  if (loading) return <Loading text="Loading…" />;
-  if (requests.length === 0)
-    return <EmptyHint>No pending workflow promotion requests.</EmptyHint>;
-
-  return (
-    <div className="space-y-3 pt-4">
-      {requests.map((req) => {
-        const channels = Array.from(new Set((req.workflow.bindings ?? []).map((b) => b.channelId)));
-        const who = req.requestedByUser?.name || req.requestedByUser?.email || req.requestedByUserId;
-        return (
-          <div key={req.id} className="rounded-xl border border-xyne-border bg-xyne-surface px-4 py-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-medium text-xyne-fg-primary">{req.workflow.name}</span>
-                  <Badge as="span" size="sm" variant="success" label="push to global" />
-                  {showOrgLabels && <OrgBadge orgName={req.orgName} orgId={req.orgId} />}
-                </div>
-                <p className="mt-1 text-[11px] text-xyne-fg-tertiary">
-                  Requested by <span className="text-xyne-fg-secondary">{who}</span>
-                  {" · "}{new Date(req.createdAt).toLocaleString()}
-                </p>
-                <p className="mt-1 text-[12px] text-xyne-fg-muted">
-                  {channels.length > 0 ? (
-                    <>Wires to all users on {channels.map((c) => (
-                      <code key={c} className="mr-1 rounded bg-xyne-surface-subtle px-1 text-xyne-fg-secondary">
-                        {c === "*" ? "all channels" : c}
-                      </code>
-                    ))}</>
-                  ) : (
-                    <span className="text-xyne-warning-fg">No bound channels — nothing will be wired.</span>
-                  )}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Button size="sm" variant="primary" onClick={() => onApprove(req.id)}>Allow</Button>
-                <Button size="sm" variant="destructive" onClick={() => onStartReject(req.id)}>Reject</Button>
-              </div>
-            </div>
-
-            {rejectingId === req.id && (
-              <div className="mt-3 rounded-lg border border-xyne-border bg-xyne-surface-subtle p-3">
-                <TextField
-                  multiline
-                  rows={3}
-                  placeholder="Reason for rejection (optional)…"
-                  value={rejectNote}
-                  onChange={(e) => onRejectNoteChange(e.target.value)}
-                />
-                <div className="mt-2 flex items-center justify-end gap-2">
-                  <Button size="sm" variant="ghost" onClick={onCancelReject}>Cancel</Button>
-                  <Button size="sm" variant="destructive" onClick={() => onConfirmReject(req.id)}>Confirm Reject</Button>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
   );
 }
 

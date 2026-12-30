@@ -1,6 +1,5 @@
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { ttsLimiter } from '@/middleware/rateLimiters';
 import { isElevenLabsTtsConfigured, synthesizeWithElevenLabs } from '@/services/elevenLabsTts';
 import { getElevenLabsVoices, isElevenLabsVoiceId } from '@/services/elevenLabsVoices';
 import { logger } from '@/utils/logger';
@@ -10,7 +9,7 @@ import { logger } from '@/utils/logger';
 const MAX_TEXT_LENGTH = 2000;
 
 /** GET /tts/voices */
-export const ttsVoices = controller(api.tts.voices, { rateLimit: ttsLimiter }, async () => {
+export const ttsVoices = controller(api.tts.voices, { rateLimit: 'tts' }, async () => {
   const data = isElevenLabsTtsConfigured()
     ? getElevenLabsVoices()
     : { voices: [], defaultVoiceId: '' };
@@ -18,7 +17,7 @@ export const ttsVoices = controller(api.tts.voices, { rateLimit: ttsLimiter }, a
 });
 
 /** POST /tts: `text` (required, at most 2000 characters), optional `voice`. 502 without a server voice: the browser then speaks. */
-export const ttsSynthesize = controller(api.tts.synthesize, { rateLimit: ttsLimiter }, async (input) => {
+export const ttsSynthesize = controller(api.tts.synthesize, { rateLimit: 'tts' }, async (input) => {
   const body = input.body as { text?: unknown; voice?: unknown };
   if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_TEXT_LENGTH) {
     throw new ContractError(400, {

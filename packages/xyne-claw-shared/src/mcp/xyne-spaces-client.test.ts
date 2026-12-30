@@ -223,6 +223,24 @@ describe("the call record", () => {
     expect(calls.map((c) => [c.url, c.headers["x-xyne-claw-envelope"]])).toEqual([["http://spaces/internal/claw/user/attachments/att-1/download", "door-d"]]);
   });
 
+  it("has the data plane open an encrypted download, and downloads it once", async () => {
+    const container = Buffer.concat([Buffer.from("XEF1"), Buffer.from([4, 0, 255])]);
+    const calls = stubFetch(200, {}, () => new Response(container, { headers: { "content-type": "application/pdf" } }));
+    const read = () => spacesFetchBuffer("/api/collections/claw/items/f1/download");
+    const asBot = needsOf(await run(env, spaces(), read));
+    const id = "download GET http://spaces/api/collections/claw/items/f1/download";
+    expect(asBot.files).toEqual([{ id, contentType: "application/pdf", container: container.toString("base64") }]);
+    expect(calls[0]!.headers).toMatchObject({ Authorization: "Bearer agent-tok", "x-claw-transit-lane": "3", "x-file-encryption": "XEF1" });
+    const files = { [id]: { contentType: "application/pdf", data: Buffer.from("%PDF").toString("base64") } };
+    expect(await run(env, spaces({ files }), read)).toEqual({ result: { buffer: Buffer.from("%PDF"), contentType: "application/pdf" } });
+    expect(calls).toHaveLength(1);
+
+    const seal = needsOf(await run(asUser, spaces(), read)).seal[0]!;
+    const asPerson = needsOf(await run(asUser, spaces({ sealed: { [seal.id]: { digest: seal.digest, door: "door-d" } } }), read));
+    expect(asPerson.files?.[0]?.id).toBe("download GET http://spaces/internal/claw/user/collections/items/f1/download");
+    expect(calls[1]!.headers).toMatchObject({ "x-xyne-claw-envelope": "door-d", "x-file-encryption": "XEF1" });
+  });
+
   it.each([["GET"], ["POST"]])("asks for fresh doors when Spaces refuses an expired one (%s), recording nothing", async (method) => {
     stubFetch(401, { error: "Unauthorized", message: "Authentication failed" });
     const tool = () => (method === "GET" ? spacesFetch("/api/tickets/claw/T-1") : spacesFetch("/api/tickets/claw/T-1/close", { method: "POST" }));

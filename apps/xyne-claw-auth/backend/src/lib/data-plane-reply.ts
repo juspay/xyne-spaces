@@ -9,7 +9,8 @@ import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
 import { internalFetch } from "./safe-fetch.js";
 import { postRunCallback } from "./internal-service-auth.js";
-import { dataPlaneRunFor, fromJson, type ProgressTarget } from "./data-plane.js";
+import { dataPlaneRunFor, kept, type ProgressTarget } from "./data-plane.js";
+import { signNote } from "./session-note.js";
 
 const log = createLogger("data-plane");
 
@@ -18,7 +19,7 @@ const UNFINISHED_TTL_SECONDS = 15 * 60;
 const UNFINISHED_WAIT_MS = 3_000;
 const MAX_UNFINISHED_CHARS = 1_000_000;
 const streamingKey = (runId: string) => `claw-dp:streaming:${runId}`;
-const unfinishedKey = (runId: string) => `claw-dp:unfinished:${runId}`;
+const unfinishedKey = (runId: string) => `sealed:claw-dp:unfinished:${runId}`;
 
 /** One piece of the reply as the data plane streams it: text or thinking, by pi's part id. */
 export const ReplyDelta = z.object({ kind: z.enum(["text", "reasoning"]), partId: z.string(), text: z.string() });
@@ -34,14 +35,14 @@ export async function markReplyStreaming(runId: string): Promise<void> {
 export async function endReplyStream(runId: string, unfinished: ReplyDelta[]): Promise<void> {
   const redis = redisService.getConnection();
   if (unfinished.length > 0) {
-    const kept = fromJson(ReplyDeltas, await redis.get(unfinishedKey(runId))) ?? [];
-    let room = MAX_UNFINISHED_CHARS - kept.reduce((n, p) => n + p.text.length, 0);
+    const parts = kept(ReplyDeltas, unfinishedKey(runId), await redis.get(unfinishedKey(runId))) ?? [];
+    let room = MAX_UNFINISHED_CHARS - parts.reduce((n, p) => n + p.text.length, 0);
     for (const p of unfinished) {
       if (room <= 0) break;
-      kept.push({ ...p, text: p.text.slice(0, room) });
+      parts.push({ ...p, text: p.text.slice(0, room) });
       room -= p.text.length;
     }
-    await redis.setex(unfinishedKey(runId), UNFINISHED_TTL_SECONDS, JSON.stringify(kept));
+    await redis.setex(unfinishedKey(runId), UNFINISHED_TTL_SECONDS, signNote(unfinishedKey(runId), parts));
   }
   await redis.del(streamingKey(runId));
 }
@@ -59,7 +60,7 @@ export async function takeUnfinished(sessionId: string): Promise<ReplyDelta[]> {
   for (let waited = 0; waited < UNFINISHED_WAIT_MS && (await redis.get(streamingKey(runId))); waited += 100) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  return fromJson(ReplyDeltas, await redis.get(unfinishedKey(runId))) ?? [];
+  return kept(ReplyDeltas, unfinishedKey(runId), await redis.get(unfinishedKey(runId))) ?? [];
 }
 
 const PROGRESS_TIMEOUT_MS = 15_000;

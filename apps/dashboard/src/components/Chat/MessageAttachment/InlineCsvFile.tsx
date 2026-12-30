@@ -83,7 +83,7 @@ export const InlineCsvFile: React.FC<{
           aria-expanded={isExpanded}
           data-track-category='MESSAGE'
           data-track-name='TOGGLE_CSV_PREVIEW'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId, isExpanded })}
+          data-track-metadata={JSON.stringify({ attachmentId, isExpanded })}
         >
           <Sheet className='h-4 w-4 shrink-0' />
           <span className='truncate max-w-md'>{displayName}</span>
@@ -99,7 +99,7 @@ export const InlineCsvFile: React.FC<{
           aria-label='Open full view'
           data-track-category='MESSAGE'
           data-track-name='OPEN_CSV_FILE'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+          data-track-metadata={JSON.stringify({ attachmentId })}
         >
           <Maximize2 className='h-4 w-4 text-muted-foreground' />
         </button>
@@ -114,7 +114,7 @@ export const InlineCsvFile: React.FC<{
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_CSV_FILE_INLINE'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId, fileSize })}
+          data-track-metadata={JSON.stringify({ attachmentId, fileSize })}
         >
           <Download className='h-4 w-4 text-muted-foreground' />
         </button>
@@ -177,7 +177,7 @@ export const InlineCsvFile: React.FC<{
                   onClick={onOpen}
                   data-track-category='MESSAGE'
                   data-track-name='OPEN_CSV_FILE_FROM_OVERFLOW'
-                  data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+                  data-track-metadata={JSON.stringify({ attachmentId })}
                   className='w-full px-2 py-1.5 text-xs text-muted-foreground bg-muted/50 hover:bg-accent hover:text-foreground border-t border-border text-left'
                 >
                   Showing first {preview.rows.length} rows

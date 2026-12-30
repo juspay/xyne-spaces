@@ -5,7 +5,9 @@
  * `xyne_ws_<workspaceId>_token` cookie the dashboard sets on login — which
  * `/api/sdk` then authenticates with the ordinary `authMiddleware`. The
  * session is returned in the poll body only; no cookie is set, so a poll made
- * from the Spaces origin never disturbs the dashboard's own cookies.
+ * from the Spaces origin never disturbs the dashboard's own cookies. It is
+ * minted when the poll collects it, for an auth session of its own, so it can
+ * be revoked; approval stores only who approved.
  *
  * A client that sends `refresh: true` to `/init` also gets a refresh token from
  * the poll, which `/refresh` trades for a new session (and a new refresh
@@ -25,8 +27,6 @@ import { z } from 'zod';
 import { UserStatus } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { sdkSsoService } from '@/services/sdkSsoService';
-import { jwtService } from '@/services/jwtService';
-import { sdkSsoInitLimiter, sdkSsoPollLimiter, sdkSsoRefreshLimiter } from '@/middleware/rateLimiters';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
@@ -82,7 +82,7 @@ export const consent = controller(api.sdk.authSso.consent, async (input) => {
  * Initiate the device authorization flow.
  * No authentication required - this is called by the SDK before user logs in.
  */
-export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoInitLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: 'sdkSsoInit', invalidRequest }, async ({ body, ip, userAgent }) => {
   try {
     // The consent URL is served by the backend, so it is built on backendUrl.
     // Where the request came from is shown on the consent page, so the person
@@ -115,7 +115,7 @@ export const sdkSsoInit = controller(api.sdk.authSso.init, { rateLimit: sdkSsoIn
  * Poll for the authorization result.
  * No authentication required - SDK polls with the device_code.
  */
-export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPollLimiter, invalidRequest }, async ({ body, ip, userAgent }) => {
+export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: 'sdkSsoPoll', invalidRequest }, async ({ body, ip, userAgent }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.pollForAuthorization>>;
   try {
     result = await sdkSsoService.pollForAuthorization(body.deviceCode);
@@ -136,37 +136,40 @@ export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPo
       });
 
     case 'approved': {
-      const session = result.session;
-      if (!session) {
-        logger.error('[SDK-SSO] Approved request has no session');
+      const approval = result.approval;
+      if (!approval) {
+        logger.error('[SDK-SSO] Approved request names no approver');
         throw new ContractError(500, {
           error: 'server_error',
           message: 'Failed to check authorization status',
         });
       }
 
-      let grant = null;
-      if (result.refresh) {
-        try {
-          grant = await sdkSsoService.startRefreshSession(session, {
-            ip: ip ?? null,
-            userAgent: userAgent ?? null,
-          });
-        } catch (error) {
-          logger.error('[SDK-SSO] Could not start a refresh session; issuing the session alone:', error);
-        }
+      // Never a session without an auth session behind it: one that names none
+      // (`sid`) could not be revoked, so a failure here refuses the sign-in.
+      let started: Awaited<ReturnType<typeof sdkSsoService.startSession>>;
+      try {
+        started = await sdkSsoService.startSession(
+          approval,
+          { ip: ip ?? null, userAgent: userAgent ?? null },
+          { refresh: result.refresh === true },
+        );
+      } catch (error) {
+        logger.error('[SDK-SSO] Could not start the session:', error);
+        throw new ContractError(500, {
+          error: 'server_error',
+          message: 'Could not start the session. Sign in again.',
+        });
       }
 
-      // With a refresh session, its own access token (carrying the session's `sid`)
-      // replaces the one minted at approval.
       return {
         status: 'approved' as const,
-        cookie: { name: sessionCookieName(session.workspaceId), value: grant?.token ?? session.token },
-        expires_at: grant?.expiresAt ?? session.expiresAt,
-        user_id: session.userId,
-        workspace_id: session.workspaceId,
-        ...(grant
-          ? { refresh_token: grant.refreshToken, refresh_expires_at: grant.refreshExpiresAt }
+        cookie: { name: sessionCookieName(approval.workspaceId), value: started.token },
+        expires_at: started.expiresAt,
+        user_id: approval.userId,
+        workspace_id: approval.workspaceId,
+        ...(started.refresh
+          ? { refresh_token: started.refresh.refreshToken, refresh_expires_at: started.refresh.refreshExpiresAt }
           : {}),
       };
     }
@@ -196,7 +199,7 @@ export const sdkSsoPoll = controller(api.sdk.authSso.poll, { rateLimit: sdkSsoPo
  * Trade a refresh token for a new session and a new refresh token.
  * No authentication required - the refresh token is the credential.
  */
-export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }) => {
+export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }) => {
   let result: Awaited<ReturnType<typeof sdkSsoService.refresh>>;
   try {
     result = await sdkSsoService.refresh(body.refreshToken);
@@ -240,7 +243,7 @@ export const sdkSsoRefresh = controller(api.sdk.authSso.refresh, { rateLimit: sd
  * End the session a refresh token renews. Idempotent: an unknown or already
  * revoked token also answers 204.
  */
-export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: sdkSsoRefreshLimiter, invalidRequest }, async ({ body }, reply) => {
+export const sdkSsoLogout = controller(api.sdk.authSso.logout, { rateLimit: 'sdkSsoRefresh', invalidRequest }, async ({ body }, reply) => {
   try {
     await sdkSsoService.revokeRefreshToken(body.refreshToken);
   } catch (error) {
@@ -337,7 +340,7 @@ export const approve = controller(api.sdk.authSso.approve, async (input) => {
       });
     }
 
-    let session = null;
+    let approval = null;
 
     if (approved) {
       // The approving user's own row, in the workspace they are signed in
@@ -345,14 +348,7 @@ export const approve = controller(api.sdk.authSso.approve, async (input) => {
       // here, rather than issued a session `authMiddleware` would reject.
       const targetUser = await db.user.findFirst({
         where: { id: user.id, leftAt: null, status: UserStatus.ACTIVE },
-        select: {
-          id: true,
-          email: true,
-          name: true,
-          picture: true,
-          workspaceId: true,
-          orgMemberId: true,
-        },
+        select: { id: true, workspaceId: true },
       });
 
       if (!targetUser?.workspaceId) {
@@ -362,26 +358,11 @@ export const approve = controller(api.sdk.authSso.approve, async (input) => {
         });
       }
 
-      // The same session JWT login issues, so `authMiddleware` accepts it
-      const token = jwtService.generateToken({
-        sub: targetUser.id,
-        email: targetUser.email,
-        name: targetUser.name,
-        picture: targetUser.picture || undefined,
-        workspaceId: targetUser.workspaceId,
-        memberId: targetUser.orgMemberId,
-      });
-      const exp = jwtService.decodeToken(token)?.exp;
-
-      session = {
-        userId: targetUser.id,
-        workspaceId: targetUser.workspaceId,
-        token,
-        expiresAt: exp ? exp * 1000 : Date.now() + config.jwt.expirationSeconds * 1000,
-      };
+      // Only who approved: the poll mints the session, so Redis never holds one.
+      approval = { userId: targetUser.id, workspaceId: targetUser.workspaceId };
     }
 
-    const success = await sdkSsoService.approveOrDeny(userCode, session);
+    const success = await sdkSsoService.approveOrDeny(userCode, approval);
 
     if (!success) {
       throw new ContractError(400, {

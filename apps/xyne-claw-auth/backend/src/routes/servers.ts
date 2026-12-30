@@ -41,6 +41,11 @@ const log = createLogger("servers");
 const EDITED = "The connector changed since you opened it; review it again";
 const router = Router();
 
+/** A definition is a few templates and a form; this leaves plenty of room. */
+const MAX_DEFINITION_BYTES = 64 * 1024;
+/** Connectors one person may have waiting for review. */
+const MAX_PENDING_PER_PERSON = 50;
+
 /** Before a custom connector's row changes: its approved address is taken back, or nothing changes. */
 async function takeBackAddress(orgId: string, type: string): Promise<void> {
   await forgetConnectorAddress(orgId, type).catch((err: unknown) => {
@@ -174,7 +179,11 @@ router.get("/credential-fields", guard({ who: ["user"], check: org.member }), as
 router.get("/", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const orgId = getOrgId(req) ?? null;
   const requesterId = getRequesterId(req);
-  const servers = await prisma.mcpServer.findMany({ include: { custom: true }, orderBy: { name: "asc" } });
+  const servers = await prisma.mcpServer.findMany({
+    where: { OR: [{ custom: null }, ...(orgId ? [{ custom: { orgId } }] : [])] },
+    include: { custom: true },
+    orderBy: { name: "asc" },
+  });
   // An approved custom connector is listed to its whole org; until then, to its author and the
   // org's admins only (they review it).
   const admin = !!requesterId && !!orgId && (await isOrgAdmin(requesterId, orgId));
@@ -235,8 +244,16 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     ...(writeToolPolicy !== undefined ? { writeToolPolicy } : {}),
   };
 
+  if (Buffer.byteLength(JSON.stringify({ ...registry, ...sent })) > MAX_DEFINITION_BYTES) {
+    throw badRequest(`A connector's definition can be at most ${MAX_DEFINITION_BYTES / 1024} KB`);
+  }
+
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
   if (!existing) {
+    const pending = await prisma.mcpServer.count({ where: { custom: { ownerUserId: requesterId, status: "pending" } } });
+    if (pending >= MAX_PENDING_PER_PERSON) {
+      throw conflict(`You already have ${pending} connectors waiting for review. Ask an org admin to review them first.`);
+    }
     const server = await prisma.mcpServer
       .create({
         data: { ...registry, type: serverType, custom: { create: { ...sent, ...review, org: { connect: { id: orgId } }, ownerUserId: requesterId } } },

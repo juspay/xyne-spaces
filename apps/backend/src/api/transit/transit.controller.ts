@@ -1,7 +1,6 @@
 import { api } from '@xyne/spec';
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { config } from '@/config/env';
-import { ContractError, controller, rateLimitRefusal } from '@/framework/api';
+import { ContractError, controller } from '@/framework/api';
 import { resolveDevicePlatform } from '@/services/authSessionService';
 import { getEncryptionProvider, type TransitCaller, type TransitKeyDevice } from '@/services/encryption';
 import { deliverSealedEmail } from '@/services/transitKeyEmailDelivery';
@@ -18,33 +17,6 @@ const unavailable = () => new ContractError(502, { error: 'Encryption service un
 
 // Base64 of a 65-byte uncompressed P-256 point (leading 0x04 encodes as 'B').
 const P256_POINT_BASE64 = /^B[A-Za-z0-9+/]{86}=$/;
-
-/**
- * Per workspace login (the key is bound per `wsa`). The SDK API serves /register too
- * (api/sdk/direct.ts, through `typedRateLimit`), with the same limiter and so the same count;
- * there the refusal is the SDK's own (`rateLimitRefusal`).
- */
-const workspaceLoginLimiter = (max: number) =>
-  rateLimit({
-    windowMs: 60 * 1000,
-    max,
-    keyGenerator: (req): string =>
-      req.user?.wsa ??
-      // Legacy (token without wsa): remove once every access token carries it.
-      req.user?.sid ??
-      req.user?.id ??
-      ipKeyGenerator(req.ip ?? 'unknown'),
-    message: { error: 'Too many requests' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    handler: rateLimitRefusal,
-  });
-
-/** 30 registrations a minute per workspace login. */
-const transitRegisterLimiter = workspaceLoginLimiter(30);
-// Outer bound on verify/resend per workspace login; the encryption service caps attempts per code
-// (5), the resend cooldown and codes per session and member on its own.
-const verificationLimiter = workspaceLoginLimiter(20);
 
 const badPublicKey = () => new ContractError(400, { error: 'Bad request', message: 'publicKey must be a base64 P-256 point' });
 const badPop = () => new ContractError(400, { error: 'Bad request', message: 'pop must be a string' });
@@ -132,7 +104,7 @@ export const transitServerKeys = controller(api.transit.serverKeys, async (input
 export const transitRegister = controller(
   api.transit.register,
   // The schema checks the types; a bad `pop` has its own answer, anything else is a bad public key.
-  { rateLimit: transitRegisterLimiter, invalidRequest: (issues) => (issues.some((i) => i.path[0] === 'pop') ? badPop() : badPublicKey()) },
+  { rateLimit: 'transitRegister', invalidRequest: (issues) => (issues.some((i) => i.path[0] === 'pop') ? badPop() : badPublicKey()) },
   async (input) => {
     const ctx = transitCaller(input);
     const { publicKey, pop } = input.body;
@@ -174,7 +146,7 @@ export const transitRegister = controller(
  */
 export const transitRegisterVerify = controller(
   api.transit.registerVerify,
-  { rateLimit: verificationLimiter, invalidRequest: badChallenge },
+  { rateLimit: 'transitVerify', invalidRequest: badChallenge },
   async (input) => {
     const { authToken } = transitCaller(input);
     const { challengeId, sealedCode } = input.body;
@@ -204,7 +176,7 @@ export const transitRegisterVerify = controller(
  */
 export const transitRegisterResend = controller(
   api.transit.registerResend,
-  { rateLimit: verificationLimiter, invalidRequest: badChallengeId },
+  { rateLimit: 'transitVerify', invalidRequest: badChallengeId },
   async (input) => {
     const ctx = transitCaller(input);
     const { challengeId } = input.body;

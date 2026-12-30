@@ -316,7 +316,7 @@ export function AgentPeopleTabV2({
           <DetailRow
             title='Who can use this agent'
             hint='Separate from roles. Owners and admins are not exempt: only the people listed can run it.'
-            last={!whitelist}
+            last={!whitelist || !canEdit}
           >
             <BehaviourSelect
               value={whitelist ? 'whitelist' : 'everyone'}
@@ -333,7 +333,7 @@ export function AgentPeopleTabV2({
             />
           </DetailRow>
 
-          {whitelist && (
+          {whitelist && canEdit && (
             <div className='border-t border-border'>
               {whitelist.length === 0 && (
                 <p className='p-4 text-sm leading-5 text-warning'>Nobody can run this agent.</p>
@@ -345,38 +345,34 @@ export function AgentPeopleTabV2({
                   name={whitelistName(id)}
                   detail='Can run this agent'
                   trailing={
-                    canEdit && (
-                      <button
-                        type='button'
-                        onClick={() => void removeInvoker(id)}
-                        disabled={savingPrivacy}
-                        aria-label={`Remove ${whitelistName(id)} from who can use this agent`}
-                        title='Remove'
-                        data-track-category='Claw Agents'
-                        data-track-name='Agent detail v2: remove invoker'
-                        className={ICON_BUTTON}
-                      >
-                        <MultipleCrossCancelDefault className='size-4' aria-hidden />
-                      </button>
-                    )
+                    <button
+                      type='button'
+                      onClick={() => void removeInvoker(id)}
+                      disabled={savingPrivacy}
+                      aria-label={`Remove ${whitelistName(id)} from who can use this agent`}
+                      title='Remove'
+                      data-track-category='Claw Agents'
+                      data-track-name='Agent detail v2: remove invoker'
+                      className={ICON_BUTTON}
+                    >
+                      <MultipleCrossCancelDefault className='size-4' aria-hidden />
+                    </button>
                   }
                 />
               ))}
-              {canEdit && (
-                <div className='p-3'>
-                  <button
-                    type='button'
-                    onClick={() => setInvokeAddOpen(true)}
-                    disabled={savingPrivacy}
-                    data-track-category='Claw Agents'
-                    data-track-name='Agent detail v2: open add invoker'
-                    className='flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40'
-                  >
-                    <PlusDefault className='size-4' aria-hidden />
-                    Add person
-                  </button>
-                </div>
-              )}
+              <div className='p-3'>
+                <button
+                  type='button'
+                  onClick={() => setInvokeAddOpen(true)}
+                  disabled={savingPrivacy}
+                  data-track-category='Claw Agents'
+                  data-track-name='Agent detail v2: open add invoker'
+                  className='flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40'
+                >
+                  <PlusDefault className='size-4' aria-hidden />
+                  Add person
+                </button>
+              </div>
             </div>
           )}
         </DetailCard>

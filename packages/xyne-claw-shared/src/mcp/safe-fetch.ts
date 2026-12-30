@@ -12,6 +12,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { Agent } from "undici";
+import { followChecked } from "./outbound.js";
 
 export type SafeFetchErrorCode =
   | "invalid-url" | "blocked-scheme" | "blocked-userinfo" | "blocked-address"
@@ -424,9 +425,9 @@ function hostListed(host: string, hosts: readonly string[]): boolean {
 /**
  * A `fetch` for streaming and long-lived connections. Bodies are not buffered and
  * there is no timeout (the caller owns both). Every connection the agent opens,
- * redirects included, resolves its host through a lookup that refuses blocked
+ * redirects included (followed here, at most five), resolves its host through a lookup that refuses blocked
  * addresses, so a name cannot pass the check and then connect somewhere private.
- * Literal-IP hosts never reach a lookup, so the URL itself is checked per request.
+ * Literal-IP hosts never reach a lookup, so the URL itself is checked for every hop.
  */
 export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof fetch {
   const hosts = (opts.allowHosts ?? []).map((h) => h.toLowerCase());
@@ -447,13 +448,18 @@ export function createStreamingFetch(opts: StreamingFetchOptions = {}): typeof f
   };
   const agent = new Agent({ connect: { lookup }, ...(opts.quietMs ? { headersTimeout: opts.quietMs, bodyTimeout: opts.quietMs } : {}) });
 
-  return (input, init) => {
-    const raw = input instanceof Request ? input.url : String(input);
-    const parsed = new URL(raw);
-    const trusted = hostListed(parsed.hostname, hosts) || isAllowlistedPrivateOrigin(raw);
-    if (!trusted) parseSafeUrl(raw, {});
-    const requestInit: Record<string, unknown> = { ...init, dispatcher: agent };
-    return fetch(input, requestInit as RequestInit);
+  const send = async (url: string, init: RequestInit): Promise<Response> => {
+    const trusted = hostListed(new URL(url).hostname, hosts) || isAllowlistedPrivateOrigin(url);
+    if (!trusted) parseSafeUrl(url, {});
+    const requestInit: Record<string, unknown> = { ...init, redirect: "manual", dispatcher: agent };
+    return fetch(url, requestInit as RequestInit);
+  };
+
+  return async (input, init) => {
+    if (!(input instanceof Request)) return followChecked(String(input), init ?? {}, send);
+    const { method, headers, signal } = input;
+    const body = input.body ? { body: await input.arrayBuffer() } : {};
+    return followChecked(input.url, { method, headers, signal, ...body, ...init }, send);
   };
 }
 

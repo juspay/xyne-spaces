@@ -97,6 +97,7 @@ vi.doMock("../lib/mcp-connection-relay.js", () => ({
   agentOrgIdForSpacesApp: async () => undefined,
   DeviceSignatureRequiredError: class extends Error {},
   NoConnectionError: class extends Error {},
+  ConnectionChangedError: class extends Error {},
   runApprovedMcpWrite: m.runWrite,
 }));
 vi.doMock("../queue/scheduled-jobs-queue.js", () => m.stub({ enqueueDelayedJob: m.enqueue, enqueueCronJob: m.enqueue, cancelJob: m.cancel, cancelCronJob: m.cancel }));
@@ -160,8 +161,15 @@ describe("write card signatures", () => {
     }
   });
 
-  it("requires exactly 64 hex digits before verification", async () => {
-    for (const value of [undefined, "", 1, signature.slice(1), signature + "0", signature + " ", signature + "\\n", "z" + signature.slice(1)]) {
+  it("verifies a card's signature whole, with the terms it carries", async () => {
+    const terms = Buffer.from(JSON.stringify({ id: "w-1", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
+    const result = await click("user-a", { ...card, signature: `${signature}.${terms}` }, "decline-write");
+    expect(result.status).not.toBe(400);
+    expect(m.verifyWrite.mock.lastCall?.[1]).toBe(`${signature}.${terms}`);
+  });
+
+  it("requires 64 hex digits, and nothing but terms after them, before verification", async () => {
+    for (const value of [undefined, "", 1, signature.slice(1), signature + "0", signature + " ", signature + ".", signature + ".a.b", signature + "\\n", "z" + signature.slice(1)]) {
       const result = await click("user-a", { ...card, signature: value }, "decline-write");
       expect(result.status).toBe(400);
     }

@@ -1,6 +1,6 @@
 import { detectStall, firstTokenLimitMs } from "./stall-check.js";
 import { hasMarker } from "./markers.js";
-import { checkReplyFormatAnywhere, currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
+import { currentDataPlaneRun, extractToolCall, learnRefFacts, matchCounts, PROGRESS_HEADER, REPLY_STEP_HEADER, putTexts, requireRun, sealCardlessEnd, sealToolResults, takeToolCard, watchModelProgress } from "./data-plane.js";
 import {
   createAgentSession,
   AuthStorage,
@@ -29,7 +29,7 @@ import { isFencedSession } from "./run-ownership.js";
 import { compactionExtension, fitTask, setCompactionSubmitTool } from "./compaction-extension.js";
 import { takeCitations, takeDebug } from "./citations.js";
 import { applyAutoCitations } from "./auto-citations.js";
-import { extractSessionClfTokens, replyFormatNudge, type ResultSectionLimits } from "xyne-claw-shared";
+import { extractSessionClfTokens } from "xyne-claw-shared";
 import type {
   ClawAttachmentPayload,
   ClawStreamMeta,
@@ -89,7 +89,6 @@ import {
 } from "./debug/index.js";
 import { isSafeId } from "./safe-id.js";
 import { remindersExtension, type Reminder } from "./reminders.js";
-import { createCommandGuard } from "./command-guard.js";
 import { writeSessionSkills, deleteSessionSkills, sessionSkillsDir } from "./session-skills.js";
 import { installLlmCallMetrics } from "./llm-call-metrics.js";
 import { withUsageScope } from "./llm-usage.js";
@@ -1414,34 +1413,6 @@ export function pushInvocation(progressUrl: ProgressDest, sessionId: string, inv
   });
 }
 
-const INTERIM_MESSAGE_MAX_CHARS = 1_500;
-
-/**
- * Whether an assistant turn ended by calling tools — i.e. the run continues.
- * pi reports this as "toolUse" (pi-ai StopReason); "tool_use" is the Anthropic
- * wire spelling this code was written against, which pi never emits, so a
- * check for that alone is silently never true. The interim-message check was
- * exactly that: no interim line ever left a run until this.
- */
-export function endedInToolCalls(stopReason: string | undefined): boolean {
-  return stopReason === "toolUse" || stopReason === "tool_use";
-}
-
-export function pushInterimMessage(progressUrl: ProgressDest, sessionId: string, text: string): void {
-  if (!progressUrl || typeof progressUrl !== "string") return;
-  callbackFetch(progressUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...clawAuthHeaders("POST", progressUrl),
-    },
-    body: JSON.stringify({ sessionId, kind: "interim", text: text.slice(0, INTERIM_MESSAGE_MAX_CHARS) }),
-    signal: AbortSignal.timeout(5_000),
-  }).catch((err) => {
-    log.warn(`[agent] Interim message push failed session=${sessionId} err=${err instanceof Error ? err.message : String(err)}`);
-  });
-}
-
 // Stream a single attachment (e.g. a PPTX produced by create-ppt) to the progress endpoint
 // the moment it's captured — so the UI can render it mid-session instead of waiting for finalize.
 export function pushAttachment(
@@ -1709,7 +1680,6 @@ export interface RunTaskOptions {
    *  yet the final prose cites none, runTask nudges the model once to rewrite
    *  the answer with inline citations. See the post-loop block. */
   citationReflection?: boolean | undefined;
-  replyFormat?: ResultSectionLimits | undefined;
   /** Opt-in generic auto-citations (agentConfig.autoToolCitations). When true,
    *  EVERY tool result that doesn't already self-cite is chunked and prefixed
    *  with inline [clf-<toolCallId>#n] tokens (plus one generic citation per
@@ -1894,7 +1864,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
     planContinuation,
     agentHandoff,
     citationReflection,
-    replyFormat,
     autoToolCitations,
     isRegenerate,
     backgroundRegistry,
@@ -2329,10 +2298,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   if (twinDeliverRef || questionPosted) {
     installStopAfterDelivery(session.agent, () => twinDeliverRef?.value !== undefined || questionPosted?.() === true);
   }
-  // Pi v0.75 dropped the `setBeforeToolCall(fn)` method in favour of a
-  // directly-assignable property of the same name on the Agent. Semantics
-  // unchanged — the hook still runs before each tool call.
-  session.agent.beforeToolCall = createCommandGuard();
   const toolBudget = installToolBudget(session.agent, {
     sessionId: sessionId ?? conversationId ?? "unknown",
   });
@@ -3147,10 +3112,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
         if (stopReason !== "tool_use" && stopReason !== "aborted" && stopReason !== "error") {
           recordHandoffBoundary(latency.llmTurns);
         }
-        if (endedInToolCalls(stopReason) && optEnabled("interim_messages")) {
-          const interim = piAssistantText(msg as PiMsg);
-          if (interim && sessionId) pushInterimMessage(progressUrl, sessionId, interim);
-        }
         // Emit the turn's thinking as its OWN timeline event, before
         // assistant_turn_end, so the debugger shows the reasoning block exactly
         // where it happened — before this turn's tool calls, and between LLM
@@ -3685,23 +3646,6 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       if (nq._agentEventQueue) {
         await withAbort(nq._agentEventQueue);
       }
-    }
-  }
-
-  if (replyFormat && !structuredOutputRef && !verifyResponsesRef && !abortSignal?.aborted) {
-    const before = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-    if (!before.ok) {
-      log.info(`[agent] replyFormat: answer does not fit (${before.problems.join("; ")}) — nudging rewrite`);
-      pushDebugEvent("reply_format", { phase: "nudge", problems: before.problems });
-      turnParts.supersedeTrailingText();
-      await promptWithAbort(() => session.prompt(`<system>${replyFormatNudge(before.problems, replyFormat)}</system>`));
-      const nq = session as unknown as { _agentEventQueue?: Promise<void> };
-      if (nq._agentEventQueue) {
-        await withAbort(nq._agentEventQueue);
-      }
-      const after = await checkReplyFormatAnywhere(extractFinalAnswerText(session, opts.finalAnswerMaxTurns) ?? "", replyFormat);
-      log.info(`[agent] replyFormat: rewrite ${after.ok ? "fits" : `still over (${after.problems.join("; ")}) — delivery will split it`}`);
-      pushDebugEvent("reply_format", { phase: "result", ok: after.ok, problems: after.problems });
     }
   }
 

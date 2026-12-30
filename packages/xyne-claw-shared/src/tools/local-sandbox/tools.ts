@@ -31,24 +31,4 @@ export const deliverFiles: ToolDefinition = {
   },
 };
 
-export const pageOpenFile: ToolDefinition = {
-  slug: "page-open-file",
-  name: "Page Open File",
-  description:
-    "Open an HTML file from your working directory in the workspace panel beside the chat so you can inspect it with " +
-    "page-read/page-snapshot. Pass a workspace-relative path.",
-  source: SOURCE,
-  harness: "local",
-  inputSchema: {
-    type: "object",
-    properties: {
-      path: { type: "string", description: "Workspace-relative path of the HTML file to open." },
-    },
-    required: ["path"],
-  },
-  async execute() {
-    return "Use sandbox-pw-navigate on server runs.";
-  },
-};
-
-export const LOCAL_SANDBOX_TOOLS: ToolDefinition[] = [deliverFiles, pageOpenFile];
+export const LOCAL_SANDBOX_TOOLS: ToolDefinition[] = [deliverFiles];

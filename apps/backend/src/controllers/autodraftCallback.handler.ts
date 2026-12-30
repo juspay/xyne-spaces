@@ -76,7 +76,7 @@ export async function handleAutoDraftCallback(
         channelId,
         sessionId,
         status,
-        error,
+        errorLen: typeof error === 'string' ? error.length : 0,
       });
       await clearAutoDraftGeneratingFromCallback(channel.workspaceId, conversationId);
       return { success: true, persisted: false };

@@ -1,3 +1,4 @@
+import { escapeLike } from '@/utils/sameEmail';
 import { Prisma } from '@prisma/client';
 import { EmailType } from '@xyne/shared';
 import { UnreadableString, api } from '@xyne/spec';
@@ -308,11 +309,11 @@ export const searchTickets = controller(api.apps.ticket.search, { checks: { perm
 
     if (senderEmail) {
       const normalizedSenderEmail = extractEmailAddress(senderEmail) ?? senderEmail.trim().toLowerCase();
-      emailWhere.from = { contains: normalizedSenderEmail, mode: 'insensitive' };
+      emailWhere.from = { contains: escapeLike(normalizedSenderEmail), mode: 'insensitive' };
     }
 
     if (senderName) {
-      emailWhere.AND = [{ from: { contains: senderName.trim(), mode: 'insensitive' } }];
+      emailWhere.AND = [{ from: { contains: escapeLike(senderName.trim()), mode: 'insensitive' } }];
     }
 
     if (senderEmail || senderName) {

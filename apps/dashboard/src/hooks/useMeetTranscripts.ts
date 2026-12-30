@@ -27,8 +27,6 @@ function saveErrorMessage(error: unknown): string {
 export const useMeetTranscripts = (): {
   /** The feature is switched on for this deployment. */
   available: boolean;
-  /** Where transcripts come from: Meet's own transcription, or Xyne Automatic joining. */
-  source: MeetTranscriptsSetting['source'];
   meetTranscripts: boolean;
   setMeetTranscripts: (value: boolean) => void;
   /** Why the last attempt to change it did not go through, if it did not. */
@@ -70,7 +68,6 @@ export const useMeetTranscripts = (): {
 
   return {
     available: data?.available ?? false,
-    source: data?.source ?? 'meet_api',
     meetTranscripts: data?.enabled ?? false,
     setMeetTranscripts,
     error,

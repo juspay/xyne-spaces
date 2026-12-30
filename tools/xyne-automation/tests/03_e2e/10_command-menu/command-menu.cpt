@@ -1,0 +1,22 @@
+# Opening command menu
+* navigating via sidebar to "calls"
+* verifying user is redirected to "/calls"
+* waiting for "[data-testid='new-call-button']" to appear
+* pressing "ControlOrMeta+k"
+* waiting for "[role='dialog'] [cmdk-root] [contenteditable='true']" to appear
+
+# Typing <text> in command menu
+* typing <text> key by key in "[role='dialog'] [cmdk-root] [contenteditable='true']"
+
+# Picking <text> in command menu
+* hovering over "[role='dialog'] [cmdk-list]"
+* clicking on "[role='dialog'] [cmdk-item][data-item-label='{}']" filled with <text>
+
+# Sending command menu message
+* waiting for "[role='dialog'] [data-testid='send-message-button']" to be enabled
+* clicking on "[role='dialog'] [data-testid='send-message-button']"
+* waiting for "[role='dialog'] [cmdk-root]" to disappear
+
+# Picking the first group DM in command menu
+* hovering over "[role='dialog'] [cmdk-list]"
+* clicking on "[role='dialog'] [cmdk-item][data-value^='command-group-dm-']"

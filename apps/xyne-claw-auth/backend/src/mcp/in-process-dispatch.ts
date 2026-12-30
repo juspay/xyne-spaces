@@ -8,11 +8,21 @@ import { kbScopeEnv, type KbScope } from "xyne-claw-shared/mcp/spaces-tools/know
 import { KNOWLEDGE_BASE_SERVER_TYPE } from "xyne-claw-shared/mcp/spaces-tools/knowledge-base/launch";
 import { WEBFETCH_SERVER_TYPE } from "xyne-claw-shared/mcp/webfetch-tools";
 import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { limitKnowledgeScope, type RunToolLimit } from "xyne-claw-shared";
 import { prisma } from "../db.js";
+import { runClawUserToken } from "../lib/spaces-request-auth.js";
+import { spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { resolveAgentSpacesAuth } from "../surfaces/spaces/user-auth.js";
 
-/** The run's agent's KB call, or why it can't run (the tool's error text). */
-export async function knowledgeBaseDispatch(userId: string, agentSlug: string, tool: string): Promise<DispatchRequest | { error: string }> {
+/** The KB call of run `runId`'s agent, or why it can't run (the tool's error text). */
+export async function knowledgeBaseDispatch(
+  userId: string,
+  agentSlug: string,
+  tool: string,
+  runId: string,
+  /** The run's tool limit (lib/run-tool-limit-note.ts): only the knowledge it lists. */
+  limit?: RunToolLimit,
+): Promise<DispatchRequest | { error: string }> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { orgId: true } });
   if (!user?.orgId) return { error: `User has no orgId: ${userId}` };
   const agent = await prisma.agent.findUnique({
@@ -21,12 +31,23 @@ export async function knowledgeBaseDispatch(userId: string, agentSlug: string, t
   });
   if (!agent) return { error: `Agent not found: ${agentSlug}` };
   // USER mode keeps the stored grants (flipping back restores the picker's selection); the
-  // handlers don't use them there: what the agent's bot can read in Spaces is the only gate.
-  const scope: KbScope = { kbScope: agent.kbScope === "USER" ? "USER" : "COLLECTIONS", grants: agent.collections };
+  // handlers don't use them there: what the caller can read in Spaces is the only gate.
+  const scope: KbScope = limitKnowledgeScope(
+    { kbScope: agent.kbScope === "USER" ? "USER" : "COLLECTIONS", grants: agent.collections },
+    limit,
+  ) as KbScope;
+  if (limit && scope.kbScope === "COLLECTIONS" && scope.grants.length === 0) {
+    return { error: "This run may not search the knowledge base." };
+  }
   // The agent as its bot in Spaces, as claw-auth's own KB tools read before (surfaces/spaces/user-auth.ts).
   const auth = await resolveAgentSpacesAuth({ clawAgentId: agent.id, userId, caller: "agent-chat" });
   if (!auth) return { error: "Spaces session unavailable — cannot verify Knowledge Base access." };
-  const inline = { workspaceId: auth.workspaceId, agentToken: auth.agentToken, kbScope: kbScopeEnv(scope) };
+  // USER mode reads as the run's person, as the other Spaces tools do. Granted collections are the
+  // agent's, whoever asks, so they are read as its bot; so is a run with no person behind it.
+  const clawUserToken = scope.kbScope === "USER"
+    ? await runClawUserToken(runId, await spacesUserIdForClawUser(userId, auth.workspaceId).catch(() => userId), auth.workspaceId)
+    : undefined;
+  const inline = { workspaceId: auth.workspaceId, agentToken: auth.agentToken, kbScope: kbScopeEnv(scope), ...(clawUserToken ? { clawUserToken } : {}) };
   return inProcessDispatch(KNOWLEDGE_BASE_SERVER_TYPE, `${userId}:${KNOWLEDGE_BASE_SERVER_TYPE}:${agent.id}`, { inline }, tool);
 }
 

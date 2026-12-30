@@ -1034,7 +1034,7 @@ describe("digital twin router", () => {
         await r.done;
         return r;
       };
-      const approve = (userId: string) => approveWith({}, userId);
+      const approve = (userId: string) => approveWith({ candidateIds: ["c1", "c2", "c3"] }, userId);
 
       it("answers 0/0 when nothing is pending, without taking the lock", async () => {
         m.candidate.findMany.mockResolvedValue([]);
@@ -1044,15 +1044,18 @@ describe("digital twin router", () => {
         expect(ensureTwinBank).not.toHaveBeenCalled();
       });
 
-      it("filters by candidateIds when given", async () => {
+      it("takes only the proposals named, and needs them named", async () => {
         m.candidate.findMany.mockResolvedValue([]);
         await approveWith({ candidateIds: ["a", "b"] }, "ca-ids");
         expect(m.candidate.findMany).toHaveBeenCalledWith({
           where: { userId: "ca-ids", subsystem: "work", status: "pending", id: { in: ["a", "b"] } },
         });
         m.candidate.findMany.mockClear();
-        await approveWith({ candidateIds: [] }, "ca-ids");
-        expect(m.candidate.findMany).toHaveBeenCalledWith({ where: { userId: "ca-ids", subsystem: "work", status: "pending" } });
+        for (const body of [{}, { candidateIds: [] }]) {
+          const r = await approveWith(body, "ca-ids");
+          expect(r.status).toHaveBeenCalledWith(400);
+        }
+        expect(m.candidate.findMany).not.toHaveBeenCalled();
       });
 
       it("retains each candidate in the background, dedupes and releases the lock", async () => {

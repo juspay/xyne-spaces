@@ -130,6 +130,11 @@ const twinTrace: Rule = (v) =>
       : k === "running" || k === "respond" ? typeof x === "boolean"
       : (k === "attempt" || k === "maxAttempts" || k === "confidence") && typeof x === "number"));
 
+/** A search-eval hit holds its ids, rank and score (repositories/searchEvalRepository.ts toTopResults). */
+const SEARCH_HIT_IDS = ["id", "xyneId", "messageId", "conversationId"];
+const searchHit: Rule = (v) =>
+  isObject(v) && Object.entries(v).every(([k, x]) => x === null || (SEARCH_HIT_IDS.includes(k) ? typeof x === "string" : (k === "rank" || k === "relevanceScore") && typeof x === "number"));
+
 export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, Rule>>>> = {
   AgentRun: { task: refs, result: answer, reasoning: refs, ratingComment: refs, toolInvocations: each(invocation) },
   ChatMessage: {
@@ -149,6 +154,7 @@ export const RUN_TEXT_COLUMNS: Readonly<Record<string, Readonly<Record<string, R
   DigitalTwinPipelineEvent: { records: sealedJson(), trace: twinTrace, error: (v) => nothing(v) || isTwinEventError(v) },
   TwinBehaviorSignal: { triggerPreview: refs, gateReason: refs },
   TwinResponseFeedback: { incomingTask: refs, draftMessage: refs, finalMessage: refs },
+  SearchEvalResult: { topResults: each(searchHit) },
   ArtifactComment: { body: refs, anchor: (v) => nothing(v) || (isObject(v) && refs(v["quote"])) },
 };
 

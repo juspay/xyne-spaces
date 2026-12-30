@@ -46,3 +46,11 @@ it("passes an element's ref as the server's target", async () => {
   await run("sandbox-pw-click", { element: "Go", ref: "e2" });
   expect(callTool).toHaveBeenCalledWith({ name: "browser_click", arguments: { element: "Go", target: "e2" } });
 });
+
+it("masks a key in a page's text", async () => {
+  const key = `ghp_${"a1B2".repeat(9)}`;
+  answer({ type: "text", text: `token ${key} end` });
+  const result = await run("sandbox-pw-snapshot");
+  expect(result).not.toContain(key);
+  expect(result).toMatch(/^token \[REDACTED_\w+\] end$/);
+});

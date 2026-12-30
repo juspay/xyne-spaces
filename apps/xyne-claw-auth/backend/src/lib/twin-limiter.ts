@@ -21,6 +21,7 @@
 
 import { randomUUID } from "crypto";
 import { errMsg } from "./errors.js";
+import { LocalSlots } from "./local-slots.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 
@@ -32,7 +33,19 @@ const SLOT_TTL_MS = Math.max(60_000, Number(process.env["TWIN_SLOT_TTL_MS"] ?? 1
 const MAX_WAIT_MS = Math.max(0, Number(process.env["TWIN_QUEUE_MAX_WAIT_MS"] ?? 8 * 60_000));
 const POLL_BASE_MS = 5_000;
 
+const localSlots = new LocalSlots();
+
+/** A slot in Redis or, while Redis can't answer, one counted in this process. */
 async function tryAcquire(token: string): Promise<boolean> {
+  try {
+    return await tryAcquireShared(token);
+  } catch (err) {
+    log.warn("[twin-limiter] Redis error — counting slots in this process:", errMsg(err));
+    return localSlots.take(KEY, token, MAX_CONCURRENT, SLOT_TTL_MS);
+  }
+}
+
+async function tryAcquireShared(token: string): Promise<boolean> {
   const redis = redisService.getConnection();
   const now = Date.now();
   // Prune expired slots first so leaked entries never wedge the semaphore.
@@ -54,29 +67,25 @@ async function tryAcquire(token: string): Promise<boolean> {
  * Acquire a twin slot, waiting (jittered poll) up to MAX_WAIT_MS.
  * Returns a token to pass to renameTwinSlot/releaseTwinSlot, or null if the
  * queue never drained (caller should drop the dispatch with a log).
- * Fail-open on Redis errors — a broken limiter must not take the twin down.
+ * While Redis is down each pod counts its own slots, so the twin keeps running.
  */
 export async function acquireTwinSlot(): Promise<string | null> {
   const token = `pending:${randomUUID()}`;
   const deadline = Date.now() + MAX_WAIT_MS;
-  try {
-    for (;;) {
-      if (await tryAcquire(token)) return token;
-      if (Date.now() >= deadline) {
-        log.warn(`[twin-limiter] queue wait exhausted (${MAX_WAIT_MS}ms at cap ${MAX_CONCURRENT}) — dropping twin dispatch`);
-        return null;
-      }
-      const jitter = POLL_BASE_MS + Math.floor(Math.random() * POLL_BASE_MS);
-      await new Promise((r) => setTimeout(r, jitter));
+  for (;;) {
+    if (await tryAcquire(token)) return token;
+    if (Date.now() >= deadline) {
+      log.warn(`[twin-limiter] queue wait exhausted (${MAX_WAIT_MS}ms at cap ${MAX_CONCURRENT}) — dropping twin dispatch`);
+      return null;
     }
-  } catch (err) {
-    log.warn("[twin-limiter] Redis error — failing OPEN (dispatching without a slot):", errMsg(err));
-    return token; // fail-open: release becomes a no-op ZREM later
+    const jitter = POLL_BASE_MS + Math.floor(Math.random() * POLL_BASE_MS);
+    await new Promise((r) => setTimeout(r, jitter));
   }
 }
 
 /** Re-key a pending slot to the real run sessionId once the dispatch returns it. */
 export async function renameTwinSlot(token: string, sessionId: string): Promise<void> {
+  localSlots.rename(KEY, token, sessionId);
   try {
     const redis = redisService.getConnection();
     await redis.zrem(KEY, token);
@@ -88,6 +97,7 @@ export async function renameTwinSlot(token: string, sessionId: string): Promise<
 
 /** Free a slot (by pending token or sessionId). Safe no-op for non-members. */
 export async function releaseTwinSlot(id: string): Promise<void> {
+  localSlots.free(KEY, id);
   try {
     await redisService.getConnection().zrem(KEY, id);
   } catch {

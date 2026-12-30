@@ -17,8 +17,8 @@
 import crypto from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { replyFormatNudge, type PendingResponse, type ResultSectionLimits } from "xyne-claw-shared";
-import { checkReplyFormatAnywhere, isBlankArg, sealArgsFor } from "./data-plane.js";
+import type { PendingResponse } from "xyne-claw-shared";
+import { isBlankArg, sealArgsFor } from "./data-plane.js";
 import { verifyResponse, renderRejection, sealVerdictText } from "./verify-response.js";
 import { metric } from "./metrics.js";
 
@@ -51,7 +51,6 @@ export interface VerifiedResponseToolOpts {
   /** Per-agent delivery criteria (agentConfig.verifyResponseCriteria) — passed
    *  to the verifier on top of its default factual check. */
   criteria?: string | undefined;
-  replyFormat?: ResultSectionLimits | undefined;
 }
 
 const DESCRIPTION = [
@@ -90,7 +89,6 @@ you have the final result ready to deliver.
 export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolDefinition {
   const pendingResponses = opts.getPendingResponses();
   let rejections = 0;
-  let formatRejected = false;
 
   const deliver = (message: string): void => {
     // Dedup mirrors respond-to-user: only the first accepted delivery wins.
@@ -110,7 +108,7 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
     }),
   });
   // The answer reaches claw as a reference, like the model's text: the
-  // data plane seals `message` (sealArgs), the verifier and the format check run there.
+  // data plane seals `message` (sealArgs), the verifier runs there.
   // As the reply, claw-auth may reveal it to post it, as it does the model's text.
   sealArgsFor(SUBMIT_RESPONSE_TOOL_NAME, parameters, { reply: true });
   sealVerdictText();
@@ -131,29 +129,6 @@ export function buildVerifiedResponseTool(opts: VerifiedResponseToolOpts): ToolD
         metric.count("response_verify_exhausted", { agentSlug: opts.agentSlug ?? "" });
         deliver(message);
         return { content: [{ type: "text" as const, text: STOP_TEXT }], details: {} };
-      }
-
-      if (opts.replyFormat && !formatRejected) {
-        // The message is a reference: the data plane counts it.
-        const format = await checkReplyFormatAnywhere(message, opts.replyFormat);
-        if (!format.ok) {
-          formatRejected = true;
-          metric.count("response_format_reject", { agentSlug: opts.agentSlug ?? "" });
-          log.info(`[verify-response] draft does not fit the chat format: problems=${format.problems.length}`);
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: JSON.stringify({
-                  delivered: false,
-                  errors: format.problems,
-                  action: `${replyFormatNudge(format.problems, opts.replyFormat)} Resubmit the COMPLETE rewritten message via submit-response.`,
-                }),
-              },
-            ],
-            details: {},
-          };
-        }
       }
 
       const evidenceDigest = (() => {

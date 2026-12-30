@@ -4,7 +4,6 @@ import {
   UsersThreeIcon,
   BrainIcon,
   CalendarIcon,
-  FlowArrowIcon,
   PlugsConnectedIcon,
   LockIcon,
   CaretLeftIcon,
@@ -19,9 +18,8 @@ import {
 } from "@phosphor-icons/react";
 import type { Agent } from "../../../lib/types";
 import type { ScheduledJob } from "../../../lib/types";
-import type { ChainWorkflow, DashboardAgentRow, CloneRequestItem, AgentDelegationRequest } from "../../../lib/api";
+import type { DashboardAgentRow, CloneRequestItem, AgentDelegationRequest } from "../../../lib/api";
 import {
-  requestWorkflowGlobal,
   listIncomingCloneRequests,
   approveCloneRequest,
   rejectCloneRequest,
@@ -29,7 +27,6 @@ import {
   decideDelegationRequest,
   revokeDelegationRequest,
 } from "../../../lib/api";
-import { withAdminRequestAlert } from "../../../lib/admin-request-notice";
 import { ProactivityTab, readProactivity, summarizeProactivity } from "./tabs/ProactivityTab";
 import type { AgentPermissions } from "../../lib/agentPermissions";
 import { useSnackbar } from "../ui/Snackbar";
@@ -39,15 +36,14 @@ import { ContributorsTab } from "./tabs/ContributorsTab";
 import { MemoryTab } from "./tabs/MemoryTab";
 import { PrivacyTab } from "./tabs/PrivacyTab";
 import { ScheduledJobsTab } from "./tabs/ScheduledJobsTab";
-import { WorkflowsTab } from "./tabs/WorkflowsTab";
 import { AgentMcpTabV3 } from "./tabs/AgentMcpTabV3";
 import { ProviderTabV3 } from "./tabs/ProviderTabV3";
 import { CloneRequestsTab } from "./tabs/CloneRequestsTab";
 
 // The right column is the "observe & manage" surface. Its resting state is a
 // calm status dashboard ("Running well") — a health line plus a grid of cards
-// that summarize the agent's activity, memory, people, connections, schedules
-// and workflows. Selecting a card drops into that panel full-bleed with a back
+// that summarize the agent's activity, memory, people, connections
+// and schedules. Selecting a card drops into that panel full-bleed with a back
 // affordance. (The old floating bubble-rail navigation was replaced by this
 // dashboard. "Model & provider" — the runtime engine — also lives here as a
 // card; owners get the full provider/model editor, others a read-only note.)
@@ -60,7 +56,6 @@ export type TabId =
   | "privacy"
   | "memory"
   | "scheduled-jobs"
-  | "workflows"
   | "mcp"
   | "model"
   | "proactivity"
@@ -87,11 +82,6 @@ interface Props {
   agentStats: DashboardAgentRow | null;
   /** People with explicit access (excludes the implicit owner). */
   shareCount: number;
-  workflows: ChainWorkflow[];
-  workflowsLoading: boolean;
-  onCreateWorkflow: () => void;
-  onEditWorkflow: (w: ChainWorkflow) => void;
-  onDeleteWorkflow: (w: ChainWorkflow) => void;
 }
 
 interface CardDef {
@@ -118,11 +108,6 @@ export function AgentDetailRightColumn({
   onJobsChange,
   agentStats,
   shareCount,
-  workflows,
-  workflowsLoading,
-  onCreateWorkflow,
-  onEditWorkflow,
-  onDeleteWorkflow,
 }: Props) {
   const runs = agentStats?.totalRuns ?? 0;
   const completed = agentStats?.completedRuns ?? 0;
@@ -277,9 +262,9 @@ export function AgentDetailRightColumn({
   // Invocation privacy (config.privacy) — mirrors isAgentInvocableBy.
   const privacyRaw = (agent.config?.["privacy"] as { mode?: unknown; whitelist?: unknown } | undefined);
   const privacyWhitelisted = privacyRaw?.mode === "whitelist";
-  const privacyCount = privacyWhitelisted && Array.isArray(privacyRaw?.whitelist) ? privacyRaw.whitelist.length : 0;
+  const privacyCount = permissions.canEdit && privacyWhitelisted && Array.isArray(privacyRaw?.whitelist) ? privacyRaw.whitelist.length : 0;
   const privacyStatus = privacyWhitelisted
-    ? `Whitelist · ${privacyCount} ${privacyCount === 1 ? "person" : "people"}`
+    ? permissions.canEdit ? `Whitelist · ${privacyCount} ${privacyCount === 1 ? "person" : "people"}` : "Only chosen people can call it"
     : "Everyone can call it";
   const proactivityStatus = summarizeProactivity(readProactivity(agent.config));
   const pendingRequestCount = cloneRequests.length + delegationRequests.length;
@@ -361,15 +346,6 @@ export function AgentDetailRightColumn({
       icon: CalendarIcon,
       badge: scheduledJobs.length || undefined,
       show: true,
-    },
-    {
-      id: "workflows",
-      label: "Workflows",
-      status: workflows.length > 0 ? `${workflows.length} ${workflows.length === 1 ? "workflow" : "workflows"}` : "Appears when used",
-      icon: FlowArrowIcon,
-      badge: workflows.length || undefined,
-      // Mirrors the inspo: workflows surface only once the agent is in one.
-      show: workflows.length > 0,
     },
     {
       id: "requests",
@@ -455,18 +431,6 @@ export function AgentDetailRightColumn({
           {activeTab === "scheduled-jobs" && (
             <ScheduledJobsTab jobs={scheduledJobs} onJobsChange={onJobsChange} agentId={agent.id} userId={userId} />
           )}
-          {activeTab === "workflows" && (
-            <WorkflowsTab
-              workflows={workflows}
-              loading={workflowsLoading}
-              onCreate={onCreateWorkflow}
-              onEdit={onEditWorkflow}
-              onDelete={onDeleteWorkflow}
-              onRequestGlobal={(w) => {
-                void withAdminRequestAlert(() => requestWorkflowGlobal(w.id, userId));
-              }}
-            />
-          )}
           {activeTab === "mcp" && (
             <AgentMcpTabV3 agent={agent} userId={userId} canEdit={permissions.canEdit} onSubagentForked={onSubagentForked} />
           )}
@@ -547,24 +511,6 @@ export function AgentDetailRightColumn({
               );
             })}
         </div>
-
-        {/* Workflows hint when none yet — mirrors the inspo's "appears when
-            used" affordance so the surface stays calm until it's relevant. */}
-        {workflows.length === 0 && (
-          <div className="flex items-center gap-2 rounded-xl border border-dashed border-xyne-border-subtle px-4 py-3 text-[12px] text-xyne-fg-tertiary">
-            <FlowArrowIcon size={15} />
-            <span>Workflows · appears when this agent joins one</span>
-            {permissions.canEdit && (
-              <button
-                type="button"
-                onClick={() => onTabChange("workflows")}
-                className="ml-auto text-[12px] font-medium text-xyne-fg-secondary hover:text-xyne-fg-primary"
-              >
-                Create
-              </button>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

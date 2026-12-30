@@ -1,6 +1,11 @@
 import crypto from 'crypto';
 import { logger } from '../utils/logger';
 
+/** Short non-reversible label for a state value, safe to log. */
+function stateHash(state: string): string {
+  return crypto.createHash('sha256').update(state).digest('hex').slice(0, 12);
+}
+
 class PKCEService {
   private readonly VERIFIER_PREFIX = 'pkce:verifier:';
   private readonly VERIFIER_TTL = 600;
@@ -39,7 +44,7 @@ class PKCEService {
       codeVerifier
     );
 
-    logger.info(`PKCE verifier stored for state: ${state}`);
+    logger.info(`PKCE verifier stored for state: ${stateHash(state)}`);
   }
 
   async getAndDeleteVerifier(state: string): Promise<string | null> {
@@ -51,7 +56,7 @@ class PKCEService {
 
     if (verifier) {
       await client.del(key);
-      logger.info(`PKCE verifier retrieved and deleted for state: ${state}`);
+      logger.info(`PKCE verifier retrieved and deleted for state: ${stateHash(state)}`);
     }
 
     return verifier;
@@ -61,7 +66,7 @@ class PKCEService {
     const storedVerifier = await this.getAndDeleteVerifier(state);
 
     if (!storedVerifier) {
-      logger.warn(`PKCE verifier not found for state: ${state}`);
+      logger.warn(`PKCE verifier not found for state: ${stateHash(state)}`);
       return false;
     }
 
@@ -71,9 +76,9 @@ class PKCEService {
     const isValid = expectedChallenge === providedChallenge;
 
     if (isValid) {
-      logger.info(`PKCE challenge verified for state: ${state}`);
+      logger.info(`PKCE challenge verified for state: ${stateHash(state)}`);
     } else {
-      logger.warn(`PKCE challenge verification failed for state: ${state}`);
+      logger.warn(`PKCE challenge verification failed for state: ${stateHash(state)}`);
     }
 
     return isValid;

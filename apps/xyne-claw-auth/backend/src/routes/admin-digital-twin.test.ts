@@ -138,6 +138,20 @@ describe("admin Digital Twin router security", () => {
     expect(mocks.enable).toHaveBeenCalledWith({ userId: "user-2", backfill: null });
   });
 
+  it("answers 409 to a backfill while memory curation is paused, and still enables without one", () => {
+    const paused = (path: string) => layers.find((l) => l.route?.path === path)!.route!.stack.at(-2)!.handle;
+    for (const path of ["/users/:userId/enable", "/users/:userId/backfill"]) {
+      const { response, status } = responseProbe();
+      const next = vi.fn();
+      paused(path)({ body: { backfill: { from: "2026-05-15", to: "2026-08-15" } } } as Request, response, next);
+      expect(status).toHaveBeenCalledWith(409);
+      expect(next).not.toHaveBeenCalled();
+    }
+    const next = vi.fn();
+    paused("/users/:userId/enable")({ body: { backfill: null } } as Request, responseProbe().response, next);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
   it("returns a paginated, read-only projection instead of full user records", async () => {
     mocks.userFindMany.mockResolvedValue([{
       id: "user-1",

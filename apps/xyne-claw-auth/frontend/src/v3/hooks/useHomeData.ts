@@ -13,7 +13,6 @@ import {
   type AgentRunLight,
   type UserDashboardData,
   type UserDashboardAgentRow,
-  type ChainWorkflow,
   type CloneRequestItem,
   type AgentDelegationPendingRequest,
   type DigitalTwinStatus,
@@ -25,7 +24,6 @@ import {
   listRuns,
   listRunsLight,
   getUserDashboard,
-  listChainWorkflows,
   listIncomingCloneRequests,
   listPendingDelegationRequestsForMe,
   getDigitalTwinStatus,
@@ -71,7 +69,6 @@ export interface HomeData {
   recentRuns: AgentRun[];
   dashboard1d: UserDashboardData | null;
   dashboard30d: UserDashboardData | null;
-  workflows: ChainWorkflow[];
   cloneApprovals: CloneRequestItem[];
   delegationApprovals: AgentDelegationPendingRequest[];
   /** Full Digital Twin status (pendingCandidates, approvedCandidates, etc). */
@@ -86,14 +83,13 @@ export interface HomeData {
   enabledMcps: number;
   /** MCPs the user has actually connected (UserConnection rows). */
   connectedMcps: number;
-  activeWorkflows: number;
   /** Count of runs that started today by calendar day (server-local). */
   todayCalendarRuns: number;
   /** Unique conversation sessions that ran today. */
   uniqueSessionsToday: number;
   /** Runs triggered by a scheduled job that started today. */
   scheduledRunsToday: number;
-  /** Failed runs from scheduled jobs today (workflow step failures). */
+  /** Failed runs from scheduled jobs today. */
   failedScheduledRunsToday: number;
   /** Scheduled jobs currently paused. */
   pausedScheduledJobs: number;
@@ -139,7 +135,6 @@ export function useHomeData(): HomeData {
   const [recentRuns, setRecentRuns] = useState<AgentRun[]>([]);
   const [dashboard1d, setDashboard1d] = useState<UserDashboardData | null>(null);
   const [dashboard30d, setDashboard30d] = useState<UserDashboardData | null>(null);
-  const [workflows, setWorkflows] = useState<ChainWorkflow[]>([]);
   const [cloneApprovals, setCloneApprovals] = useState<CloneRequestItem[]>([]);
   const [delegationApprovals, setDelegationApprovals] = useState<AgentDelegationPendingRequest[]>([]);
   const [digitalTwin, setDigitalTwin] = useState<DigitalTwinStatus | null>(null);
@@ -171,7 +166,6 @@ export function useHomeData(): HomeData {
       listRuns(userId, { limit: 10 }),
       getUserDashboard(userId, 1),
       getUserDashboard(userId, 30),
-      listChainWorkflows(),
       listIncomingCloneRequests(userId),
       listPendingDelegationRequestsForMe(userId),
       getDigitalTwinStatus(userId),
@@ -187,7 +181,6 @@ export function useHomeData(): HomeData {
       recentRunsRes,
       dashboard1dRes,
       dashboard30dRes,
-      workflowsRes,
       cloneApprovalsRes,
       delegationApprovalsRes,
       digitalTwinRes,
@@ -243,13 +236,6 @@ export function useHomeData(): HomeData {
       setDashboard30d(dashboard30dRes.value);
     } else if (!isPermissionDenied(dashboard30dRes.reason)) {
       console.error("useHomeData: failed to load dashboard30d", dashboard30dRes.reason);
-      hasError = true;
-    }
-
-    if (workflowsRes.status === "fulfilled") {
-      setWorkflows(workflowsRes.value as ChainWorkflow[]);
-    } else if (!isPermissionDenied(workflowsRes.reason)) {
-      console.error("useHomeData: failed to load workflows", workflowsRes.reason);
       hasError = true;
     }
 
@@ -329,7 +315,6 @@ export function useHomeData(): HomeData {
 
   const enabledMcps = servers.filter((s) => s.enabled === true).length;
   const connectedMcps = userConnections.length;
-  const activeWorkflows = workflows.filter((w) => w.isPublished).length;
 
   // Calendar-day runs (since local midnight) — distinct from rolling-24h dashboard count.
   const todayRuns2 = runs.filter((r) => new Date(r.startedAt).getTime() >= startOfDayMs);
@@ -340,7 +325,7 @@ export function useHomeData(): HomeData {
   todayRuns2.forEach((r) => { if (r.sessionId) sessionSet.add(r.sessionId); });
   const uniqueSessionsToday = sessionSet.size;
 
-  // Scheduled/workflow runs today.
+  // Scheduled runs today.
   const scheduledToday = todayRuns2.filter((r) => r.triggerSource === "scheduled");
   const scheduledRunsToday = scheduledToday.length;
   const failedScheduledRunsToday = scheduledToday.filter((r) => r.status === "failed").length;
@@ -508,7 +493,6 @@ export function useHomeData(): HomeData {
       recentRuns: [],
       dashboard1d: null,
       dashboard30d: null,
-      workflows: [],
       cloneApprovals: [],
       delegationApprovals: [],
       digitalTwin: null,
@@ -519,7 +503,6 @@ export function useHomeData(): HomeData {
       unusedSkills: 0,
       enabledMcps: 0,
       connectedMcps: 0,
-      activeWorkflows: 0,
       todayCalendarRuns: 0,
       uniqueSessionsToday: 0,
       scheduledRunsToday: 0,
@@ -555,7 +538,6 @@ export function useHomeData(): HomeData {
     recentRuns,
     dashboard1d,
     dashboard30d,
-    workflows,
     cloneApprovals,
     delegationApprovals,
     digitalTwin,
@@ -566,7 +548,6 @@ export function useHomeData(): HomeData {
     unusedSkills,
     enabledMcps,
     connectedMcps,
-    activeWorkflows,
     todayCalendarRuns,
     uniqueSessionsToday,
     scheduledRunsToday,

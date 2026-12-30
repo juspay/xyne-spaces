@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { logger } from '@/utils/logger';
 import { CacConfigService } from '@/services/cacConfigService';
 import { UserRepository } from '@/database/repositories/users';
-import { sanitizeForLog } from '@/git-providers/github/apis';
+import { sanitizeForLog } from '@/utils/sanitizeForLog';
 import { processSlackIncoming } from '@/bypassAcl/appServices';
 import type { WebhookContext } from '@/apps/controllers/incomingWebhookController';
 import {

@@ -23,7 +23,7 @@
  */
 import { readHeader, writeHeader } from "./header.js";
 import { isName, NAME_MAX, normalizeName, SOURCE_ID_RE } from "./ids.js";
-import { isRealDay, SLUG_RE } from "./pages.js";
+import { isRealDay, outsideContent, SLUG_RE } from "./pages.js";
 
 export const TASK_STATES = ["requested", "committed", "done", "dropped", "moved-to-ticket"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
@@ -156,6 +156,8 @@ export function applyTaskChange(taskId: string, current: Task | null, change: Ta
   if (!SOURCE_ID_RE.test(change.sourceId)) throw new Error("sourceId must look like s_0123456789ab");
   if (!change.note?.trim()) throw new Error("note is required: one line saying what happened");
   if (change.op === "create" && !change.task?.trim()) throw new Error("task is required when creating");
+  const [outside] = [change.task ?? "", change.note].flatMap(outsideContent);
+  if (outside) throw new Error(`task and note: ${outside}`);
   if (change.op === "update" && !current) throw new Error("this task doesn't exist: find it with spaces-brain-find-task, or create it");
 
   // 2. Start from the current task, or a new one.

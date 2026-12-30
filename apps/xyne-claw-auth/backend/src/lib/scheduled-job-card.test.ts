@@ -32,7 +32,7 @@ const uploads: Array<Record<string, unknown>> = [];
 
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
 vi.mock("../db.js", () => ({ prisma: { scheduledJobRun: { findMany } } }));
-vi.mock("../config.js", () => ({ CONFIG: { spacesAppUrl: "https://spaces.example.com/" } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32), spacesAppUrl: "https://spaces.example.com/" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../surfaces/spaces/client.js", () => ({
   SpacesApiError: FakeSpacesApiError,

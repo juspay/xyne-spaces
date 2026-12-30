@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({ store: new Map<string, string>(), run: null as Record<string, unknown> | null }));
 vi.mock("../db.js", () => ({ prisma: { agentRun: { findUnique: async () => m.run }, agent: { findUnique: async () => ({ id: "a", spacesAppId: "app", spacesAppUserId: "bot" }) } } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../redis.js", () => ({
   redisService: { getConnection: () => ({ get: async (k: string) => m.store.get(k) ?? null, set: async (k: string, v: string, ...how: unknown[]) => (how.includes("NX") && m.store.has(k) ? null : (m.store.set(k, v), "OK")), del: async (k: string) => void m.store.delete(k) }) },
 }));
@@ -102,4 +103,9 @@ it("a twin that answered in the conversation does so in the run that goes on for
   await answersAsBefore("other", { agentSlug: "helper", responseMode: "conversation" });
   expect(await getSession("drafts")).toBeNull();
   expect(await getSession("other")).toBeNull();
+  await answersAsBefore("plans", { agentSlug: "helper", responseMode: "conversation", mode: "plan" });
+  expect(await getSession("plans")).toMatchObject({ mode: "plan", senderId: "b" });
+  await setSession("run-b", ctxOf("b", { planMessageId: "card", runApproval: "signed" }));
+  await answersAsBefore("plans-again", { agentSlug: "helper", responseMode: "conversation", mode: "plan" });
+  expect(await getSession("plans-again")).toMatchObject({ mode: "plan", planMessageId: "card", runApproval: "signed" });
 });

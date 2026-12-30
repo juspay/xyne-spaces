@@ -7,7 +7,7 @@ import { zql } from '../../queries';
 export class CanvasUserStatusACL extends BaseACL<'canvas_user_status'> {
   private async verifyCanvasAccess(canvasId: string, tx: Transaction<Schema>): Promise<void> {
     const canvas = await tx.run(zql.canvases.where('id', canvasId).one());
-    if (!canvas) {
+    if (!canvas || canvas.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError(
         'Canvas user status failed: canvas does not exist',
         'canvas_user_status',

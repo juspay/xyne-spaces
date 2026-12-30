@@ -9,7 +9,6 @@
  * cloneSessionSchema         -> POST /clone-session
  * runSessionParamsSchema     -> the :sessionId in POST /run/:sessionId/cancel
  *                               and POST /run/:sessionId/interrupt-with-reply
- * chainJudgeSchema           -> POST /chain-judge
  * providerProbeSchema        -> POST /internal/provider-probe
  * generateRoutingCardSchema  -> POST /generate-routing-card
  *
@@ -156,8 +155,9 @@ export const internalRunPayloadSchema = z.looseObject({
   fastMode: z.boolean().optional(),
   resumedFromHandoff: z.boolean().optional(),
   optimizations: z.unknown().optional(),
+  // Still sent by claw-auth, not read: the bank is named by the agent and its org (runMemoryBankId).
   memoryBankId: z.string().optional(),
-  // The org the run acts in; names the agent's memory bank when memoryBankId is absent.
+  // The org the run acts in.
   orgId: z.string().optional(),
   senderName: z.string().optional(),
   channelName: z.string().optional(),
@@ -227,32 +227,6 @@ export const runSessionParamsSchema = z.object({
 });
 
 export type RunSessionParams = z.infer<typeof runSessionParamsSchema>;
-
-/**
- * Permissive on purpose: the caller treats ANY non-2xx as "stop the chain"
- * (webhook.ts FAIL-CLOSED), so an over-tightening here silently halts a
- * workflow rather than surfacing an error.
- */
-const chainJudgeToolInvocation = z.looseObject({
-  // Per-field, not whole-array: catching on the array would drop a malformed
-  // entry's VALID siblings, which summarizeInvocations keeps.
-  toolName: z.string().optional().catch(undefined),
-  command: z.string().optional().catch(undefined),
-  isError: z.boolean().optional().catch(undefined),
-});
-
-export const chainJudgeSchema = z.looseObject({
-  agentResult: z.string().min(1),
-  sourceAgent: z.string().min(1),
-  targetAgent: z.string().min(1),
-  taskTemplate: z.string().optional(),
-  judgeContext: z.string().optional(),
-  // `.catch(undefined)` reproduces the handler's
-  // `Array.isArray(x) ? x : undefined`: a non-array must not 400.
-  toolInvocations: z.array(chainJudgeToolInvocation).optional().catch(undefined),
-});
-
-export type ChainJudgeBody = z.infer<typeof chainJudgeSchema>;
 
 /**
  * `providerConfig` must NOT get `.catch(undefined)`. Discarding a malformed

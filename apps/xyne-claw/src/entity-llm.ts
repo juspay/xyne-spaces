@@ -57,8 +57,8 @@ const ENTITY_TOTAL_BUDGET_MS =
 /**
  * Entity extraction is background work; a live agent turn is not. Even inside
  * the shared offline gate (llm-gate.ts, 2 slots) a discovery run could hold
- * BOTH slots for minutes at a time — each call is 20-75s — starving the eval
- * paths and eating upstream parallel budget that agent turns are competing for
+ * BOTH slots for minutes at a time — each call is 20-75s — starving other
+ * offline calls and eating upstream parallel budget that agent turns are competing for
  * on the same platform key (agent.ts falls back to LITELLM.apiKey when an agent
  * has no own credential).
  *
@@ -209,7 +209,7 @@ export async function completeEntityPrompt(
       `[entity-llm] LiteLLM ${res.status} purpose=${purpose ?? "-"}: ${body.slice(0, 300)}`,
     );
     throw new EntityLlmError(
-      `LiteLLM error: ${res.status} ${body.slice(0, 500)}`,
+      `LiteLLM error: ${res.status}`,
       502,
     );
   }

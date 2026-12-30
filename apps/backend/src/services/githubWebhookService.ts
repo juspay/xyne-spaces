@@ -9,7 +9,6 @@ import { logger } from '@/utils/logger';
 import { DatabaseClient } from '@/database/client';
 import { PRStatusEvent } from '@xyne/shared';
 import { prCheckApprovalService } from '@/services/prCheckApprovalService';
-import { VCSProviderType } from '@xyne/shared';
 import { runGitHubWebhook } from '@/bypassAcl/webhookIngestServices';
 import { forwardPrCardStatus, prCardDescription, type PrCardStatus } from '@/services/prCardStatusForwarder';
 // Disabled (LLM)
@@ -367,7 +366,6 @@ export class GitHubWebhookService {
     return await pullRequestValidationService.validatePullRequest({
       prTitle: context.pr.title,
       prId: context.prId,
-      commitHash: context.pr.head.sha,
       sourceBranch: context.sourceBranch,
       destinationBranch: context.destinationBranch,
       workspaceId: context.workspace,
@@ -375,8 +373,6 @@ export class GitHubWebhookService {
       repoUrl: context.repoUrl,
       prUrl: context.prUrl,
       numberOfComments: context.numberOfComments,
-      // Report the verdict as a GitHub commit status ("Ticket Validation" check on the PR).
-      target: { provider: VCSProviderType.GITHUB, owner: context.projectName, repo: context.repoName },
     });
   }
 

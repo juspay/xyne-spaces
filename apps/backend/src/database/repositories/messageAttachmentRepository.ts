@@ -236,6 +236,22 @@ export class MessageAttachmentRepository {
     });
   }
 
+  async deleteDrafts(ids: string[], userId: string): Promise<void> {
+    const where = { id: { in: ids }, entityType: AttachmentEntityType.DRAFT, createdBy: userId };
+    const deleted = await this.db.messageAttachment.findMany({ where, select: { entityId: true } });
+    await this.db.messageAttachment.deleteMany({ where });
+    const draftIds = deleted.map(({ entityId }) => entityId);
+    const remaining = await this.db.messageAttachment.findMany({
+      where: { entityId: { in: draftIds } },
+      select: { entityId: true },
+    });
+    const stillWithFiles = remaining.map(({ entityId }) => entityId);
+    await this.db.draftMessage.updateMany({
+      where: { id: { in: draftIds, notIn: stillWithFiles } },
+      data: { hasAttachment: false },
+    });
+  }
+
   /** Removes the attachments owned by note-taker recordings. */
   async deleteByRecordingIds(recordingIds: string[]): Promise<void> {
     if (recordingIds.length === 0) return;

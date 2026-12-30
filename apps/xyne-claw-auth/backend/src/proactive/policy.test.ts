@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildInterruptState, fallbackDecision, finalDecision, nudgeTask, type LoopFacts } from "./policy.js";
+import { buildInterruptState, fallbackDecision, finalDecision, type LoopFacts } from "./policy.js";
 import { buildTriageState, isHit, isUrgent, loopsForHit } from "./triage.js";
 import { parsePushEnvelope } from "./sources.js";
 import type { ParsedMessage } from "./gmail-message.js";
@@ -111,20 +111,6 @@ describe("interrupt policy", () => {
   it("tells the judge when an item is urgent", () => {
     const state = buildInterruptState({ loop: { ...loop, urgent: true }, thread: null, contact: null, textsLast24h: 0, maxPerDay: 3, timezone: "Asia/Kolkata", now });
     expect(state).toContain("Flagged urgent");
-  });
-
-  it("tells the agent the check-in is automated and not to act", () => {
-    const task = nudgeTask({ loop, thread: null, threadExternalId: "18c0", now });
-    expect(task.startsWith("[Automated proactive check-in.")).toBe(true);
-    expect(task).toContain("Do not send emails");
-    expect(task).toContain("Gmail thread id: 18c0");
-    expect(task).toContain("looks dropped");
-  });
-
-  it("frames a first nudge on a just-arrived email as a heads-up", () => {
-    const thread = { subject: "Sign-off", summary: null, importance: 0.9, lastInboundAt: new Date("2026-10-09T07:50:00Z") };
-    expect(nudgeTask({ loop, thread, threadExternalId: null, now })).toContain("an important email just arrived");
-    expect(nudgeTask({ loop: { ...loop, nudgeCount: 1 }, thread, threadExternalId: null, now })).toContain("looks dropped");
   });
 });
 

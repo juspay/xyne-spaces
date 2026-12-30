@@ -134,7 +134,7 @@ export const SPACES_USER_TOKEN_REQUIRED = {
 } as const;
 
 /** claw-auth's own refusal (mcp/runner.ts) or the data plane's 403 (DataPlaneError.reason). */
-export const isSpacesUserTokenRequired = (err: unknown): boolean =>
+const isSpacesUserTokenRequired = (err: unknown): boolean =>
   (err as { reason?: unknown } | null)?.reason === SPACES_USER_TOKEN_REQUIRED.reason;
 
 /** The data plane's 403 for someone else's connection no org admin granted the agent (plane/grants.rs). */

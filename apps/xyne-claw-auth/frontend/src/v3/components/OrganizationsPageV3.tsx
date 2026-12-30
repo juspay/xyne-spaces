@@ -21,8 +21,6 @@ import { useSnackbar } from "./ui/Snackbar";
 import { PushAllowedCard } from "./PushAllowedCard";
 import { SandboxRepoAccessCard } from "./SandboxRepoAccessCard";
 import { SurfacesCard } from "./SurfacesCard";
-// Disabled: WhatsApp is off.
-// import { MessagingChannelsCard } from "./MessagingChannelsCard";
 
 import {
   listOrganizations,
@@ -335,8 +333,6 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
                   <PushAllowedCard userId={userId} org={org} />
                   <SandboxRepoAccessCard userId={userId} org={org} />
                   <SurfacesCard userId={userId} org={org} />
-                  {/* Disabled: WhatsApp is off.
-                  <MessagingChannelsCard userId={userId} scope="org" orgId={org.id} /> */}
                 </>
               )}
             </>

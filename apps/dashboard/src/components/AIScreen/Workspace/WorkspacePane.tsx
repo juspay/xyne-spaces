@@ -250,19 +250,6 @@ function WorkspacePaneInner({
       setSelectedId(null);
       return;
     }
-    const pages = artifacts.filter(a => a.kind === 'PAGE' && isNew(a));
-    const page = pages[0];
-    if (!page) return;
-    // Every page the agent opened gets a tab of its own, kept alive for it to work
-    // in — two opened together are two tabs. The first shows, as one alone did.
-    setTabs(current =>
-      openTab(
-        pages.reduce((state, opened) => openTab(state, opened.id), current),
-        page.id,
-      ),
-    );
-    setTab(designDraftActive ? 'artifacts' : 'sources');
-    setTransientAppId(null);
   }, [artifacts, isLoading]);
 
   useEffect(() => {

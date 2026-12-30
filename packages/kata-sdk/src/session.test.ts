@@ -11,7 +11,7 @@ function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: num
   const deleted: string[] = [];
   const before = process.listeners("SIGTERM");
   const s = new Session({
-    sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: "http://router", ...options,
+    sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: "http://router", signCall: () => ({}), ...options,
     k8sClient: { deleteNamespacedCustomObject: async ({ name }: { name: string }) => {
       const wait = onDelete();
       if (wait) await wait;
@@ -22,8 +22,8 @@ function watched(options: { kept?: boolean; idleTimeoutMs?: number; endsAt?: num
   return { s, deleted, stop: () => added.forEach((listener) => listener("SIGTERM")) };
 }
 
-const session = (signCall?: SandboxCallSigner) =>
-  new Session({ sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: "http://router", k8sClient: { deleteNamespacedCustomObject: async () => ({}) } as unknown as CustomObjectsApi, ...(signCall && { signCall }) });
+const session = (signCall: SandboxCallSigner = () => ({})) =>
+  new Session({ sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: "http://router", k8sClient: { deleteNamespacedCustomObject: async () => ({}) } as unknown as CustomObjectsApi, signCall });
 
 /** A call whose answer is read. */
 const call = async (s: Session, path: string) => (await s.request(path, { method: "GET" })).text();
@@ -442,7 +442,7 @@ it("a call whose answer stalls ends with the reason of its limit", async () => {
   const stalls = createServer((_req, res) => void res.writeHead(200).write("{"));
   await new Promise<void>((resolve) => stalls.listen(0, "127.0.0.1", resolve));
   const s = new Session({
-    sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: `http://127.0.0.1:${(stalls.address() as AddressInfo).port}`, k8sClient: {} as CustomObjectsApi,
+    sandboxId: "box-1", claimName: "claim-1", namespace: "ns-1", routerUrl: `http://127.0.0.1:${(stalls.address() as AddressInfo).port}`, k8sClient: {} as CustomObjectsApi, signCall: () => ({}),
   });
   await expect(s.commands.run("true", 200)).rejects.toThrow(/aborted due to timeout/);
   stalls.closeAllConnections();

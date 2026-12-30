@@ -13,9 +13,10 @@ export { OPTIMIZATIONS, OPTIMIZATION_KEYS, OPTIMIZATION_GROUPS, OPTIMIZATION_TIE
 export { PRESENTATION_TOOL_SOURCES, PRESENTATION_CATALOG_SOURCE, isPresentationToolSource } from "./tools/presentation.js";
 export { classifyToolRisk, riskAtOrBelow, TOOL_RISK_LADDER, type ToolRiskLevel } from "./tools/tool-risk.js";
 export { openPaletteMode, openPaletteModeFromTools, openPaletteAdmits, type OpenPaletteMode } from "./tools/open-palette.js";
+export { RUN_TOOL_LIMIT_KEY, parseRunToolLimit, runToolLimitOf, limitToolsConfig, runToolLimitAllows, limitKnowledgeScope, type RunToolLimit } from "./tools/run-tool-limit.js";
 export { getSandboxSession, startIdleSandboxSweep, isLimitedSandbox, CUSTOM_PROFILE_NOTE, fetchOnlyNote, runPush, type RunPush, type SealForClaimRequest, probeSession, buildSandboxStoreKey, sandboxConversationIdFromMeta, sandboxContentType, DEFAULT_REPO_CONFIGS, SBX_GIT, type RepoSetupConfig, type SetupStep, buildEffectiveRepoConfigs, getCachedRepoConfigs, getRepoConfig, getRepoConfigs, getRepoConfigsFor, getsSandbox, isBuiltInProfile, repoConfigsForWorkspace, setRepoConfigLoader, type RepoConfigLoader, type RepoConfigMap, type RepoConfigOverride, isSameTemplateFamily, cleanRepoAddress, normalizeRepoUrl, repoAddressProblem, rotationVariantNames, pushBranchesNote } from "./tools/sandbox/index.js";
 export { readOnlyGuard, shSingleQuote } from "./tools/sandbox/tools.js";
-export { findSecretKinds } from "./tools/sandbox/redact.js";
+export { findSecretKinds, redactSecrets } from "./tools/sandbox/redact.js";
 export { checkWebEgress, judgeWebEgressOnly, findSensitiveText, findSensitiveUrl, siteOf, webEgressConfig, webEgressJevContext, webEgressJevFinding, webEgressJevItem, WEB_EGRESS_JEV_QUESTIONS, type WebEgressConfig, type WebEgressFinding, type WebEgressJudge, type WebEgressKind } from "./tools/web-egress-guard.js";
 export type { Citation, CitationIconKey } from "./types/citation.js";
 export { citationIconUrl, citationIconKey, iconUrlForKey, toolIconKey, CITATION_ICONS } from "./types/citation.js";
@@ -222,7 +223,6 @@ export {
 } from "./attachment-types.js";
 export type { AttachmentFamily, InboundAttachmentFamily } from "./attachment-types.js";
 
-export * from "./reply-format/index.js";
 export { LOOP_KINDS, LOOP_COMMANDS, parseLoopKind, withLoopKind, loopCommandFor, loopCommandForWord, loopModeLog, type LoopKind, type LoopKey, type LoopCloseCheck, type LoopCommandDef, type LoopJudge, type CustomLoopInfo, loopFromPayload, resolveLoop } from "./loop-commands.js";
 export { LOOP_SKILL_BUNDLES, LOOP_SKILL_BUNDLE_IDS, LOOP_TEMPLATES, LOOP_TEMPLATE_IDS, DEFAULT_MAX_RETRIES, MAX_SEQUENCE_STEPS, MIN_SEQUENCE_STEPS, fillStepArgs, getLoopTemplate, buildCustomLoopDef, type LoopSequenceStep, type LoopTemplate, type LoopTemplateId, type CustomLoopCommand } from "./loop-templates.js";
 export {

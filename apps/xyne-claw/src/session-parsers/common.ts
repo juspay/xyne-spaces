@@ -2,6 +2,7 @@
  * Shared helpers for all session parsers.
  */
 
+import { redactSecrets as redactKnownSecrets } from "xyne-claw-shared";
 import type { ParsedSession, SessionSource } from "./types.js";
 
 export function isRecord(v: unknown): v is Record<string, unknown> {
@@ -72,7 +73,8 @@ const SECRET_PATTERNS: RegExp[] = [
 ];
 
 export function redactSecrets(text: string): string {
-  let out = text;
+  // The sandbox output's rules first: they take a private key whole, before a rule below reads its first line.
+  let out = redactKnownSecrets(text);
   out = out.replace(SECRET_PATTERNS[0]!, "[REDACTED]");
   out = out.replace(SECRET_PATTERNS[1]!, "[REDACTED]");
   out = out.replace(SECRET_PATTERNS[2]!, "[REDACTED]");

@@ -688,7 +688,7 @@ const InlineTextFile: React.FC<{
             className='flex items-center gap-2 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
             data-track-category='MESSAGE'
             data-track-name='OPEN_TEXT_FILE'
-            data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+            data-track-metadata={JSON.stringify({ attachmentId })}
           >
             <FileText className='h-4 w-4' />
             <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
@@ -706,7 +706,7 @@ const InlineTextFile: React.FC<{
             aria-label='Download file'
             data-track-category='MESSAGE'
             data-track-name='DOWNLOAD_TEXT_FILE'
-            data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+            data-track-metadata={JSON.stringify({ attachmentId })}
           >
             <Download className='h-4 w-4 text-muted-foreground' />
           </button>
@@ -726,7 +726,7 @@ const InlineTextFile: React.FC<{
           className='flex items-center gap-1 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
           data-track-category='MESSAGE'
           data-track-name='TOGGLE_TEXT_PREVIEW'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId, isExpanded })}
+          data-track-metadata={JSON.stringify({ attachmentId, isExpanded })}
         >
           <FileText className='h-4 w-4' />
           <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
@@ -746,7 +746,7 @@ const InlineTextFile: React.FC<{
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_TEXT_FILE_INLINE'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+          data-track-metadata={JSON.stringify({ attachmentId })}
         >
           <Download className='h-4 w-4 text-muted-foreground' />
         </button>
@@ -854,7 +854,7 @@ const InlineCodeFile: React.FC<{
           className='flex items-center gap-2 p-2 rounded-md transition-colors duration-150 text-muted-foreground hover:bg-accent hover:text-foreground'
           data-track-category='MESSAGE'
           data-track-name='OPEN_CODE_FILE'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+          data-track-metadata={JSON.stringify({ attachmentId })}
         >
           <FileCode className='h-4 w-4' />
           <span className='truncate max-w-md'>{formatFileName(fileName)}</span>
@@ -872,7 +872,7 @@ const InlineCodeFile: React.FC<{
           aria-label='Download file'
           data-track-category='MESSAGE'
           data-track-name='DOWNLOAD_CODE_FILE'
-          data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+          data-track-metadata={JSON.stringify({ attachmentId })}
         >
           <Download className='h-4 w-4 text-muted-foreground' />
         </button>
@@ -1187,7 +1187,7 @@ const InlineVideoPlayer: React.FC<{
               aria-label={`Open ${fileName} preview`}
               data-track-category='MESSAGE'
               data-track-name='OPEN_ATTACHMENT_PREVIEW'
-              data-track-metadata={JSON.stringify({ fileName, attachmentId })}
+              data-track-metadata={JSON.stringify({ attachmentId })}
               onClick={handleThumbnailOpen}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1228,7 +1228,7 @@ const InlineVideoPlayer: React.FC<{
                   aria-label='Play video'
                   data-track-category='MESSAGE_ATTACHMENT'
                   data-track-name='PlayVideoAttachment'
-                  data-track-metadata={JSON.stringify({ attachmentId, fileName })}
+                  data-track-metadata={JSON.stringify({ attachmentId })}
                 >
                   <Play className='h-4 w-4 fill-white' />
                   <span className='font-semibold'>
@@ -1249,7 +1249,7 @@ const InlineVideoPlayer: React.FC<{
                     aria-label='Expand video'
                     data-track-category='MESSAGE_ATTACHMENT'
                     data-track-name='ExpandVideoAttachment'
-                    data-track-metadata={JSON.stringify({ attachmentId, fileName })}
+                    data-track-metadata={JSON.stringify({ attachmentId })}
                   >
                     <Maximize2 className='h-4 w-4' />
                   </button>

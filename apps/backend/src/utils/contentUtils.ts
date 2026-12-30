@@ -1,5 +1,7 @@
 import { convert } from 'html-to-text';
 import DOMPurify from 'isomorphic-dompurify';
+import { flowFallbackLabel } from '@xyne/shared';
+import type { FlowDefinition } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 // Desk email bodies: moved to @xyne/transform (utils/deskEmail.ts), where the Gmail reader cleans a sealed
 // message's body (compose gmailMessageText); re-exported so the plaintext callers (Outlook) keep this import.
@@ -60,6 +62,13 @@ export function encodeHtmlAttr(value: unknown): string {
     .replace(/'/g, '&#39;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+/** A card as message HTML; `appId` names the app its buttons go to. */
+export function flowMessageContent(flow: FlowDefinition, appId?: string): string {
+  const json = JSON.stringify(flow).replace(/&/g, '\\u0026').replace(/"/g, '&quot;');
+  const app = appId ? ` data-flow-appid="${encodeHtmlAttr(appId)}" data-flow-id="${encodeHtmlAttr(flow.screenId)}"` : '';
+  return `<div data-flow-json="${json}"${app}>${encodeHtmlAttr(flowFallbackLabel(flow))}</div>`;
 }
 
 // Sanitizes message content for storage (XSS through rehype-raw on the client). In @xyne/shared so

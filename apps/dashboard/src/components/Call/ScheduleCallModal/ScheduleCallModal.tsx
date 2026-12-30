@@ -76,6 +76,8 @@ import { logger, Event } from '../../../utils/logger';
 
 export type { EditCallData } from './types';
 
+/** The backend refuses more (callExternalInvitees in @xyne/spec). */
+const MAX_EXTERNAL_INVITEES = 50;
 // External invitees always get the default message: the invitation is no longer customizable.
 const DEFAULT_INVITATION_BODY_HTML = "<p>You've been invited to a call. Details below.</p>";
 
@@ -616,6 +618,14 @@ const ScheduleCallModalContent: React.FC<ScheduleCallModalProps> = ({
       if (data.participants.length === 0 && (data.externalEmails ?? []).length === 0) {
         toast.error('Add at least one person', {
           description: 'A scheduled call needs at least one teammate or guest.',
+          duration: 3000,
+        });
+        return;
+      }
+
+      if ((data.externalEmails ?? []).length > MAX_EXTERNAL_INVITEES) {
+        toast.error('Too many guests', {
+          description: `A call can have at most ${MAX_EXTERNAL_INVITEES} external guests.`,
           duration: 3000,
         });
         return;

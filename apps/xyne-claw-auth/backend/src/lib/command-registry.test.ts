@@ -64,7 +64,7 @@ describe("command registry", () => {
 });
 
 describe("every webhook command routes, is listed in /help, and has its own help", () => {
-  const EXAMPLE_ARGS: Record<string, string> = { goal: "ship the release", eval: "what is 2+2" };
+  const EXAMPLE_ARGS: Record<string, string> = { goal: "ship the release" };
   for (const def of commandsForSurface("webhook")) {
     const invocation = `/${def.name}${EXAMPLE_ARGS[def.name] ? ` ${EXAMPLE_ARGS[def.name]}` : ""}`;
     it(`/${def.name}`, () => {
@@ -74,8 +74,8 @@ describe("every webhook command routes, is listed in /help, and has its own help
         (def.kind === "task-prefix" && IMMEDIATE_TASK_COMMAND_RE.test(invocation));
       expect(routed).toBe(true);
       expect(messageCommand(invocation)).toBeDefined();
-      expect(buildHelpText({ chat: false })).toContain(`\`/${def.name}`);
-      expect(buildHelpText({ chat: false, command: def.name })).toContain(`/${def.name}`);
+      expect(buildHelpText({})).toContain(`\`/${def.name}`);
+      expect(buildHelpText({ command: def.name })).toContain(`/${def.name}`);
       expect(parseSlashCommand(`/help ${def.name}`)).toEqual({ kind: "help", command: def.name });
     });
   }
@@ -90,13 +90,8 @@ describe("every webhook command routes, is listed in /help, and has its own help
   });
 
   it("answers an unknown /help topic with the full list", () => {
-    const text = buildHelpText({ chat: false, command: "nope" });
+    const text = buildHelpText({ command: "nope" });
     expect(text).toContain("No command called `/nope`");
     expect(text).toContain("`/goal");
-  });
-
-  it("adds the chat-only commands in a messenger chat", () => {
-    expect(buildHelpText({ chat: true })).toContain("`/agents`");
-    expect(buildHelpText({ chat: false })).not.toContain("`/agents`");
   });
 });

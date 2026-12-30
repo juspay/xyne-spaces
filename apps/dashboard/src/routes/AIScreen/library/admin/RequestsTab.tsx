@@ -8,7 +8,6 @@ import {
   CheckTickCircle,
   Eye02On,
   FilterFunnel,
-  GitBranch,
   LayerTwo,
   MultipleCrossCancelCircle,
   PluginAddonDefault,
@@ -25,13 +24,10 @@ import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
 import {
   approveAgentRequest,
   approveServerPublish,
-  approveWorkflowGlobalRequest,
   listMcpPublishRequests,
   listPendingRequests,
-  listWorkflowGlobalRequests,
   rejectAgentRequest,
   rejectServerPublish,
-  rejectWorkflowGlobalRequest,
   resolveSkillUpdateRequest,
 } from '@/services/claw/clawAdminService';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
@@ -53,7 +49,6 @@ import {
   mcpPublishKey,
   pendingRequestsKey,
   pendingRequestsPrefix,
-  workflowRequestsKey,
 } from './hooks/adminQueryKeys';
 import { clawAgentDetailKey } from '@/hooks/useClawAgentDetail';
 import { orgLabel } from './orgLabel';
@@ -63,7 +58,7 @@ import { AdminSearchField } from './components/AdminSearchField';
 import { HighlightMatch } from './components/HighlightMatch';
 import type { AgentRegistration } from './hooks/useAgentRegistration';
 
-type RequestKindTag = 'agent' | 'skill' | 'mcp' | 'workflow';
+type RequestKindTag = 'agent' | 'skill' | 'mcp';
 
 const KIND_OPTIONS = [
   { value: '', label: 'All types', icon: <FilterFunnel className='size-4' aria-hidden /> },
@@ -74,7 +69,6 @@ const KIND_OPTIONS = [
     label: 'MCP connector',
     icon: <PluginAddonDefault className='size-4' aria-hidden />,
   },
-  { value: 'workflow', label: 'Workflow', icon: <GitBranch className='size-4' aria-hidden /> },
 ];
 
 interface UnifiedRequest {
@@ -335,14 +329,12 @@ const KIND_ICON: Record<RequestKindTag, ReactNode> = {
   agent: <Bot className='size-4' aria-hidden />,
   skill: <LayerTwo className='size-4' aria-hidden />,
   mcp: <PluginAddonDefault className='size-4' aria-hidden />,
-  workflow: <GitBranch className='size-4' aria-hidden />,
 };
 
 const KIND_TOOLTIP: Record<RequestKindTag, string> = {
   agent: 'Agent request',
   skill: 'Skill request',
   mcp: 'MCP connector request',
-  workflow: 'Workflow request',
 };
 
 const mcpRequestedAt = (server: McpPublishRequest): string | null => {
@@ -389,11 +381,6 @@ export function RequestsTab({
     queryFn: () => listMcpPublishRequests(userId),
     enabled: Boolean(userId) && isOrgAdmin,
   });
-  const workflowRequests = useQuery({
-    queryKey: workflowRequestsKey(scope),
-    queryFn: () => listWorkflowGlobalRequests(userId, scope),
-    enabled: Boolean(userId),
-  });
 
   const refreshAgents = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: pendingRequestsPrefix() });
@@ -402,9 +389,6 @@ export function RequestsTab({
   const refreshMcp = useCallback((): void => {
     void queryClient.invalidateQueries({ queryKey: mcpPublishKey() });
   }, [queryClient]);
-  const refreshWorkflows = useCallback((): void => {
-    void queryClient.invalidateQueries({ queryKey: workflowRequestsKey(scope) });
-  }, [queryClient, scope]);
 
   const closeReject = (): void => {
     setRejectingKey(null);
@@ -472,42 +456,18 @@ export function RequestsTab({
     onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
   });
 
-  const approveWorkflow = useMutation({
-    mutationFn: (requestId: string) => approveWorkflowGlobalRequest(userId, requestId),
-    onSuccess: () => {
-      toast.success('Workflow promoted to global');
-      refreshWorkflows();
-    },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
-  });
-
-  const rejectWorkflow = useMutation({
-    mutationFn: ({ requestId, note }: { requestId: string; note?: string }) =>
-      rejectWorkflowGlobalRequest(userId, requestId, note),
-    onSuccess: () => {
-      toast.success('Request rejected');
-      closeReject();
-      refreshWorkflows();
-    },
-    onError: error => toast.error(clawErrorText(error, 'Could not reject the request')),
-  });
-
   const busy =
     approveSkill.isPending ||
     approveAndSetup.isPending ||
     rejectAgent.isPending ||
     approveMcp.isPending ||
-    rejectMcp.isPending ||
-    approveWorkflow.isPending ||
-    rejectWorkflow.isPending;
+    rejectMcp.isPending;
 
   const { mutate: runApproveSkill } = approveSkill;
   const { mutate: runApproveAndSetup } = approveAndSetup;
   const { mutate: runRejectAgent } = rejectAgent;
   const { mutate: runApproveMcp } = approveMcp;
   const { mutate: runRejectMcp } = rejectMcp;
-  const { mutate: runApproveWorkflow } = approveWorkflow;
-  const { mutate: runRejectWorkflow } = rejectWorkflow;
 
   const rows = useMemo<UnifiedRequest[]>(() => {
     const all: UnifiedRequest[] = [];
@@ -584,34 +544,10 @@ export function RequestsTab({
       });
     }
 
-    for (const request of workflowRequests.data ?? []) {
-      if (orgId && request.orgId !== orgId) continue;
-      const who =
-        request.requestedByUser?.name ??
-        request.requestedByUser?.email ??
-        request.requestedByUserId;
-      all.push({
-        key: `workflow-${request.id}`,
-        kind: 'workflow',
-        title: request.workflow?.name ?? request.workflowId,
-        requesterId: request.requestedByUserId,
-        requesterName: who,
-        occurredAt: request.createdAt,
-        extra: request.workflow?.description ?? null,
-        orgName: orgLabel(request.orgId, request.orgName, orgNamesById),
-        approveLabel: 'Allow',
-        onApprove: () => runApproveWorkflow(request.id),
-        onReject: note => runRejectWorkflow({ requestId: request.id, ...(note ? { note } : {}) }),
-        rejectPlaceholder: 'Reason (optional)',
-        sortAt: timestamp(request.createdAt),
-      });
-    }
-
     return all.sort((a, b) => b.sortAt - a.sortAt);
   }, [
     agentRequests.data,
     mcpRequests.data,
-    workflowRequests.data,
     orgId,
     orgNamesById,
     libraryPath,
@@ -624,8 +560,6 @@ export function RequestsTab({
     runRejectAgent,
     runApproveMcp,
     runRejectMcp,
-    runApproveWorkflow,
-    runRejectWorkflow,
   ]);
 
   const byKind = kindFilter ? rows.filter(row => row.kind === kindFilter) : rows;
@@ -635,10 +569,9 @@ export function RequestsTab({
     : byKind;
 
   // `isLoading`: a disabled query (connector reviews for an agent admin) never loads.
-  const isPending = agentRequests.isPending || mcpRequests.isLoading || workflowRequests.isPending;
-  const isError = agentRequests.isError && mcpRequests.isError && workflowRequests.isError;
-  const partialError =
-    !isError && (agentRequests.isError || mcpRequests.isError || workflowRequests.isError);
+  const isPending = agentRequests.isPending || mcpRequests.isLoading;
+  const isError = agentRequests.isError && mcpRequests.isError;
+  const partialError = !isError && (agentRequests.isError || mcpRequests.isError);
 
   const filterBar = (
     <AdminToolbarPortal>

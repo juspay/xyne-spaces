@@ -1,4 +1,5 @@
 import { route } from '../../../../core/api-route.js';
+import { derive } from '../../../../core/extractors.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallVisibility, EntityUserAccess } from '../../../enums.js';
@@ -10,10 +11,10 @@ const callParams = z.object({ callId: z.string().min(1) });
 const recordingRow = z.object({ title: unreadableString().nullable().optional() }).catchall(z.unknown());
 const rows = z.array(recordingRow);
 
-/** A recording's editable fields; at least one is required. */
+/** A recording's editable fields; at least one is required. `title` is an UnreadableString: the handler checks its length on facts. */
 const recordingEdit = z
   .object({
-    title: z.string().trim().min(1).max(255).optional(),
+    title: unreadableString().optional(),
     labels: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
     markedItems: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
     summaryTemplateId: z.string().min(1).nullable().optional(),
@@ -145,6 +146,7 @@ export const recordings = route('/recordings', {
     path: '/:callId/update',
     params: callParams,
     body: recordingEdit,
+    sourceToDerived: { title: { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength } },
     response: z.object({ success: z.literal(true), message: z.string() }),
   },
   /** Delete one of the caller's recordings (409 while it is still recording). */

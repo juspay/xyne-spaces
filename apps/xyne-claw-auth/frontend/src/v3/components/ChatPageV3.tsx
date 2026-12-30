@@ -578,7 +578,7 @@ function stripMalformedCitations(text: string): string {
   return text.replace(CLAW_CITATION_MALFORMED_RE, "");
 }
 
-export interface CitationRef {
+interface CitationRef {
   toolCallId: string;
   chunkIndex: number;
   key: string;
@@ -594,14 +594,14 @@ export interface CitationChunk {
   title: string;
 }
 
-export interface CitationLookup {
+interface CitationLookup {
   invocation: ToolInvocation;
   messageId: string;
   chunk: CitationChunk;
   chunks: CitationChunk[];
 }
 
-export interface CitationSelection {
+interface CitationSelection {
   key: string;
   ref: CitationRef;
   citationNumber: number;
@@ -629,7 +629,7 @@ function citationNumberKey(toolCallId: string, chunkIndex: number): string {
   return `${normalizeCitationToolCallId(toolCallId)}#${chunkIndex}`;
 }
 
-export function buildCitationKeyAliases(toolCallId: string, chunkIndex: number): string[] {
+function buildCitationKeyAliases(toolCallId: string, chunkIndex: number): string[] {
   const raw = normalizeCitationToolCallId(toolCallId);
   const prefixed = toolCallId.startsWith("clf-") ? toolCallId : `clf-${toolCallId}`;
   return Array.from(new Set([
@@ -784,7 +784,7 @@ function extractInvocationResultText(result: string): string {
   return result;
 }
 
-export function parseInvocationCitationChunks(invocation: ToolInvocation): CitationChunk[] {
+function parseInvocationCitationChunks(invocation: ToolInvocation): CitationChunk[] {
   const lines = extractInvocationResultText(invocation.result ?? "").split(/\r?\n/);
   const chunks: CitationChunk[] = [];
   let current: CitationChunk | null = null;
@@ -826,26 +826,6 @@ export function parseInvocationCitationChunks(invocation: ToolInvocation): Citat
   return chunks;
 }
 
-/**
- * Flatten a message's CITED sources into a plain-text, numbered list — for the
- * evals CSV export. Numbering mirrors the inline chips exactly: only tokens
- * whose backing chunk is present are counted, in first-appearance order, so
- * `[n]` here matches the rendered `[n]` chip. Returns "" when nothing resolves.
- * Keeps every citation internal private — the CSV util never touches them.
- */
-export function citedChunksFor(answer: string, invocations: ToolInvocation[]): string {
-  const allChunks = invocations.flatMap((inv) => parseInvocationCitationChunks(inv));
-  if (allChunks.length === 0) return "";
-  const knownIds = new Set(allChunks.map((c) => normalizeCitationToolCallId(c.toolCallId)));
-  const numbers = buildCitationNumbers(answer, knownIds);
-  if (numbers.size === 0) return "";
-  const chunkByKey = new Map(allChunks.map((c) => [citationNumberKey(c.toolCallId, c.chunkIndex), c] as const));
-  return [...numbers.entries()]
-    .sort((a, b) => a[1] - b[1])
-    .map(([key, n]) => `[${n}] ${chunkByKey.get(key)?.text ?? ""}`.trim())
-    .join("\n");
-}
-
 function CitationChip({
   citation,
   citationNumber,
@@ -883,7 +863,7 @@ function CitationChip({
   );
 }
 
-export function CitationMarkdown({
+function CitationMarkdown({
   content,
   invocations,
   selectedCitationKey,
@@ -1412,14 +1392,17 @@ function PendingActionItem({
   const [error, setError] = useState<string | null>(null);
 
   const { params, allShown, show } = useShownParams(action.params, openParams);
+  // This browser couldn't open what the action would do, so there is nothing to approve.
+  const unread = !action.params || typeof action.params !== "object";
   // Whole: what is approved is what is run.
   const argsText = useMemo(() => {
+    if (unread) return "This browser can't show what the action would do, so it can't be approved here.";
     try {
       return visibleText(JSON.stringify(params ?? {}, null, 2));
     } catch {
       return String(params);
     }
-  }, [params]);
+  }, [params, unread]);
 
   const handleApprove = async () => {
     setState("running");
@@ -1477,7 +1460,7 @@ function PendingActionItem({
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApprove(); }}
           className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -1485,7 +1468,7 @@ function PendingActionItem({
         </button>
         <button
           type="button"
-          disabled={state === "running" || state === "running-continue"}
+          disabled={unread || state === "running" || state === "running-continue"}
           onClick={() => { void handleApproveAndContinue(); }}
           className="rounded-md bg-xyne-brand px-2.5 py-1 text-[11px] font-medium text-xyne-fg-inverse transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >

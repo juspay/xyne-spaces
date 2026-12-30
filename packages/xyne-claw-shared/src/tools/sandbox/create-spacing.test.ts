@@ -22,6 +22,7 @@ vi.mock("@xyne/kata-sdk", async (importActual) => ({
 }));
 
 const context = (template: string, meta = {}): ToolExecutionContext => ({
+  signSandboxCall: () => ({}),
   config: { KATA_ROUTER_URL: "http://router.test", KATA_NAMESPACE: "ns", KATA_TEMPLATE: template },
   meta: { userId: "u", conversationId: "c", agentSlug: "a", ...meta },
   sessionId: "run",

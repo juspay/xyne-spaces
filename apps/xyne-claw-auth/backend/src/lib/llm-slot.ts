@@ -10,9 +10,8 @@
  * Implementation: a ZSET of in-flight holders scored by their expiry. Acquire is
  * an atomic Lua script that (a) drops expired holders (self-heals a crashed
  * pod's slot after `ttlMs`) and (b) adds self iff the live count is under the
- * cap. Fail-OPEN on any Redis error (same philosophy as cron-leader-lock) — a
- * Redis outage must not stop the work entirely, it just temporarily loses the
- * cap.
+ * cap. On a Redis error the cap is counted per pod instead (local-slots.ts), so
+ * an outage doesn't stop the work and each pod still holds to the cap.
  *
  * Extracted from the Daily Brief gate, which is now one caller of it; the
  * usage-pattern worker is the other. Both fan out one LLM call per row of a
@@ -21,6 +20,7 @@
 
 import { hostname } from "node:os";
 import { errMsg } from "./errors.js";
+import { LocalSlots } from "./local-slots.js";
 import { redisService } from "../redis.js";
 import { createLogger } from "../logger.js";
 
@@ -40,6 +40,8 @@ end
 return 0
 `;
 
+const localSlots = new LocalSlots();
+
 let counter = 0;
 function newToken(): string {
   counter = (counter + 1) % 1_000_000_000;
@@ -54,12 +56,13 @@ async function tryAcquire(key: string, cap: number, ttlMs: number, token: string
   } catch (err) {
     // Logged under the CALLER's name, not this module's: the component field
     // is what a log search filters on, and this used to be "daily-brief-slot".
-    createLogger(label).warn(`[${label}] redis acquire failed — failing OPEN: ${errMsg(err)}`);
-    return true; // don't block the work during a Redis outage
+    createLogger(label).warn(`[${label}] redis acquire failed — counting slots in this process: ${errMsg(err)}`);
+    return localSlots.take(key, token, cap, ttlMs);
   }
 }
 
 async function release(key: string, token: string): Promise<void> {
+  localSlots.free(key, token);
   try {
     await redisService.getConnection().zrem(key, token);
   } catch {

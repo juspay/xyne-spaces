@@ -154,7 +154,7 @@ export const FileViewerPanel: React.FC<{
     const loadFile = async (): Promise<void> => {
       try {
         const fetched = await fetchFile(
-          `/collections/items/${requestedFileId}/download`,
+          `/collections/items/${encodeURIComponent(requestedFileId)}/download`,
           file?.name ?? requestedFileId,
           file?.mimeType ?? 'application/octet-stream',
         );
@@ -192,9 +192,12 @@ export const FileViewerPanel: React.FC<{
     let cancelled = false;
     void (async () => {
       try {
-        const res = await apiInstance.get(`/collections/items/${fileId}/chunk`, {
-          params: { index: initialChunkIndex },
-        });
+        const res = await apiInstance.get(
+          `/collections/items/${encodeURIComponent(fileId)}/chunk`,
+          {
+            params: { index: initialChunkIndex },
+          },
+        );
         if (cancelled) return;
         const chunkText = (res.data as { chunkText?: string | null })?.chunkText;
         if (typeof chunkText === 'string' && chunkText.trim().length >= 2) {
@@ -313,7 +316,7 @@ export const FileViewerPanel: React.FC<{
   const handleDownload = async (): Promise<void> => {
     try {
       if (!fileId || !file) return;
-      await downloadFile(`/collections/items/${fileId}/download`, file.name);
+      await downloadFile(`/collections/items/${encodeURIComponent(fileId)}/download`, file.name);
     } catch {
       setError('Failed to download file. Please try again.');
     }

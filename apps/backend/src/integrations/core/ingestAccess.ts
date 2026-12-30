@@ -115,6 +115,20 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
           return { ok: false, answer: { status: testPayloadResult.response.status, json: testPayloadResult.response.body } };
         }
       }
+      // The EXACT original string the provider sent (before any parsing), for HMAC verification.
+      // Empty for a urlencoded body, which no signature covers.
+      const rawBodyText = rawBody?.toString('utf8') ?? '';
+
+      // Meta signs with the app's secret, not a source's, so an unsigned or forged request is
+      // refused before any lookup: finding the source queries every workspace for each Page named.
+      if (isMetaMessagingPlatform(adapter.name)) {
+        const signed = await adapter.authenticate(rawBodyText, headers as Record<string, string | string[]>, '', sourceName);
+        if (!signed.authenticated) {
+          logger.warn(`Authentication failed for source: ${logSourceName(sourceName)}`);
+          return { ok: false, answer: { status: 401, json: { error: 'Authentication failed', hint: 'Invalid signature or JWT' } } };
+        }
+      }
+
       // Found one workspace at a time, then read once in the workspace that has it.
       const { source, resolvedSourceName } = await resolveIngestSourceForPayload(sourceName, payload);
 
@@ -155,9 +169,6 @@ export function ingestSourceAuth(): AccessCheck<IngestAccess> {
         };
       }
 
-      // The EXACT original string the provider sent (before any parsing), for HMAC verification.
-      // Undefined for a urlencoded body, as express.json's verify left it before.
-      const rawBodyText = rawBody?.toString('utf8') as string;
       const authResult = await adapter.authenticate(
         rawBodyText,
         headers as Record<string, string | string[]>,

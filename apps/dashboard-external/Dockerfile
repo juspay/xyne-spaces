@@ -2,10 +2,12 @@
 # Serves the public call-join flow (ExternalLobbyPage) without mTLS.
 # Imports dashboard/src via Vite alias — no component copies required.
 
+# Both base images are pinned by digest: update tag and digest together, in a reviewed change.
+
 # Stage 1: Build dashboard-external inside the workspace.
 # The separate shared-builder stage is gone: one workspace install resolves
 # @xyne/shared through its workspace:* link.
-FROM node:22.23.4-slim AS builder
+FROM node:22.23.4-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS builder
 
 RUN corepack enable && corepack prepare pnpm@10.15.0 --activate
 
@@ -83,7 +85,7 @@ ENV NODE_OPTIONS="--max-old-space-size=4096"
 RUN pnpm --filter xyne-spaces-dashboard-external run build
 
 # Stage 3: nginx — deployed without Istio mTLS for public access
-FROM nginx:alpine AS runner
+FROM nginx:1.30.7-alpine-slim@sha256:8c950211a641ec5b23f265450517001f6bcca533666120ebe36cb4cff3d00a55 AS runner
 
 RUN addgroup --system --gid 1001 frontend && \
     adduser --system --uid 1001 frontend
@@ -102,8 +104,11 @@ RUN chown -R frontend:frontend /var/cache/nginx && \
     touch /var/run/nginx.pid && \
     chown frontend:frontend /var/run/nginx.pid
 
+# Last step that needs a shell: nginx doesn't, so drop it and the package manager.
+RUN rm -rf /sbin/apk /docker-entrypoint.sh /docker-entrypoint.d /bin/busybox
+
 USER frontend
 
 EXPOSE 8080
 
-CMD ["nginx", "-g", "daemon off;"]
+ENTRYPOINT ["/usr/sbin/nginx", "-e", "stderr", "-g", "daemon off;"]

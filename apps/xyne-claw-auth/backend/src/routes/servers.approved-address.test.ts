@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Row = Record<string, unknown>;
 const m = vi.hoisted(() => ({
   steps: [] as string[],
-  row: {} as Record<string, unknown>,
+  row: {} as Record<string, unknown> | null,
+  pendingCount: 0,
   forget: vi.fn(),
   passkey: vi.fn(),
 }));
@@ -16,7 +17,8 @@ vi.hoisted(() => {
 vi.mock("../db.js", () => ({
   prisma: {
     mcpServer: {
-      findUnique: async () => m.row["id"] ? m.row : null,
+      findUnique: async () => m.row?.["id"] ? m.row : null,
+      count: async () => m.pendingCount,
       create: async () => { m.steps.push("create"); return m.row; },
       update: async () => { m.steps.push("update"); return m.row; },
       delete: async () => { m.steps.push("delete"); return m.row; },
@@ -63,12 +65,13 @@ const CHANGES = [
 
 beforeEach(() => {
   m.steps = [];
+  m.pendingCount = 0;
   m.row = { id: "srv-1", type: "acme-crm", name: "Acme", url: "https://mcp.acme.example", custom: { orgId: "org-1", ownerUserId: "author", status: "approved", httpConfigTemplate: {}, credentialForm: [], updatedAt: new Date() } };
   m.forget.mockReset().mockImplementation(async (org: string, server: string) => void m.steps.push(`forget ${org} ${server}`));
 });
 
 describe.each(CHANGES)("%s of a custom connector", (_name, status, write, change) => {
-  beforeEach(() => void Object.assign(m.row["custom"] as Row, { status }));
+  beforeEach(() => void Object.assign(m.row!["custom"] as Row, { status }));
 
   it("takes back the approved address first", async () => {
     expect(await change()).toBeLessThan(300);
@@ -101,13 +104,21 @@ it("saves nothing an admin could never approve", async () => {
   expect(m.steps).toEqual([]);
 });
 
+it("saves a definition up to 64 KB, and a new one while the person has under 50 waiting", async () => {
+  expect(await call("author", "POST", "/", { ...edit, credentialForm: [{ name: "x".repeat(64 * 1024) }] })).toBe(400);
+  m.row = null;
+  m.pendingCount = 50;
+  expect(await call("author", "POST", "/", edit)).toBe(409);
+  expect(m.steps).toEqual([]);
+});
+
 describe("an approval", () => {
   const approve = () => call("admin", "POST", "/publish-requests/srv-1/approve");
   // An address, so nothing is looked up.
   const template = { url: "https://203.0.114.1/{{workspace}}/sse", headers: { Authorization: "Bearer {{token}}" } };
-  const pending = (httpConfigTemplate: Row) => void Object.assign(m.row["custom"] as Row, { status: "pending", httpConfigTemplate });
+  const pending = (httpConfigTemplate: Row) => void Object.assign(m.row!["custom"] as Row, { status: "pending", httpConfigTemplate });
   beforeEach(() => {
-    m.row["url"] = "";
+    m.row!["url"] = "";
     m.passkey.mockReset().mockImplementation(async (_req: Request, action: string, target: string) => void m.steps.push(`${action} ${target}`));
   });
 

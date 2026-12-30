@@ -8,6 +8,7 @@ import { SpacesApiError, botFiles, spacesBot } from "../surfaces/spaces/client.j
 import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import type { BotRef } from "./spaces-bot.js";
 import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("scheduled-job-card");
 
@@ -50,7 +51,7 @@ interface JobCardRef {
   latestOutputMessageId?: string;
 }
 
-const cardKey = (jobId: string): string => `claw:schedjob:card:${jobId}`;
+const cardKey = (jobId: string): string => `sealed:claw:schedjob:card:${jobId}`;
 const lockKey = (jobId: string): string => `claw:schedjob:card-lock:${jobId}`;
 
 const pad = (value: number): string => String(value).padStart(2, "0");
@@ -127,8 +128,7 @@ export function jobCardText(input: {
 
 async function readRef(jobId: string): Promise<JobCardRef | null> {
   try {
-    const raw = await redisService.getConnection().get(cardKey(jobId));
-    return raw ? (JSON.parse(raw) as JobCardRef) : null;
+    return readNote<JobCardRef>(cardKey(jobId), await redisService.getConnection().get(cardKey(jobId)));
   } catch (err) {
     log.warn("readRef failed", { jobId, error: errMsg(err) });
     return null;
@@ -136,7 +136,7 @@ async function readRef(jobId: string): Promise<JobCardRef | null> {
 }
 
 async function writeRef(jobId: string, ref: JobCardRef): Promise<void> {
-  await redisService.getConnection().set(cardKey(jobId), JSON.stringify(ref), "EX", CARD_TTL_SEC).catch((err: unknown) => {
+  await redisService.getConnection().set(cardKey(jobId), signNote(cardKey(jobId), ref), "EX", CARD_TTL_SEC).catch((err: unknown) => {
     log.warn("writeRef failed", { jobId, error: errMsg(err) });
   });
 }

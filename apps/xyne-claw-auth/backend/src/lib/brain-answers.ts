@@ -28,8 +28,8 @@ export async function answersOnlyItsPerson(sessionId: string, context: SessionCo
   try {
     const run = await prisma.agentRun.findUnique({ where: { sessionId }, select: { agentSlug: true, conversationId: true, channelId: true } });
     if ((context?.agentSlug ?? run?.agentSlug) === BRAIN_BUILD_AGENT_SLUG) return true;
-    // An answer sent on somewhere else: an automation's, an email draft's, another messenger's.
-    if (context && (context.isAutomation || context.externalResultCallback || context.resultForwardUrl || context.slackDelivery || context.channelDelivery)) return false;
+    // An answer sent on somewhere else: an automation's, an email draft's, Slack's.
+    if (context && (context.isAutomation || context.externalResultCallback || context.resultForwardUrl || context.slackDelivery)) return false;
     const conversationId = context?.conversationId || run?.conversationId;
     if (isDirectChatConversation(conversationId)) return true;
 

@@ -100,7 +100,7 @@ sequenceDiagram
 - Only the approver's own Claw user token can run the write. Without it, claw-auth refuses first
   (`This Spaces action runs only as the person who approves it…`), and the data plane answers 403
   `spaces-user-token-required`. There is no fallback to the agent. Paths that have no such token
-  fail by design: claw v3 and AI-screen chat approvals, WhatsApp, a card approved by someone other
+  fail by design: claw v3 and AI-screen chat approvals, a card approved by someone other
   than the write's owner, and Spaces connector health checks.
 - The data plane returns `{ isError?, httpStatus?, facts? }` and never the result's text. Facts are
   the keys `id`, `xyneId`, `url`, `kind` and `count`, each a short string (512 at most). The
@@ -124,6 +124,8 @@ call a Spaces tool. Types: `packages/xyne-claw-shared/src/mcp/protocol.ts`.
     // only with a Claw user token; by record entry, fresh every round until recorded
     "sealed": { "bodies 0": { "digest": "…", "door": "<sealed {jwt, iat, digest}>", "body": "{\"title\":\"ENC:v1|tk-1|…\"}" },
                 "gets GET <url>": { "digest": "…", "door": "<sealed {jwt, iat, digest}>" } },
+    // only once a download was opened; every round after
+    "files": { "download GET <url>": { "contentType": "application/pdf", "data": "<base64 plaintext>" } },
     "record": {
       "gets":   [{ "key": "GET <url>", "status": 200, "answer": {} }],
       "bodies": [{ "k": 0, "method": "POST", "path": "/internal/claw/user/tickets/claw", "digest": "…", "status": 200, "answer": {} }],
@@ -138,6 +140,7 @@ The MCP service answers with one of:
 ```jsonc
 { "ok": true, "result": { "content": "…", "citations": [], "facts": { "xyneId": "PLAT-0012" } } }
 { "ok": true, "needs": { "open": ["ENC:v1|tk-1|…"], "seal": [{ "id": "bodies 0", "method": "POST", "path": "…", "digest": "…", "body": {}, "manifest": "ENC:v1|tk-1|…" }],
+                         "files": [{ "id": "download GET <url>", "contentType": "application/pdf", "container": "<base64 XEF1>" }],
                          "door": false, "record": { "gets": [], "bodies": [], "host": [] } } }
 ```
 
@@ -165,10 +168,12 @@ loop has no round cap; these rules end it:
 | Only tokens from this call's recorded Spaces answers are opened | `Spaces tool asked to open a token it was not given` |
 | Seals and doors are only for the dispatch's own Claw user token; two different tokens in one dispatch are refused | `Spaces tool needs a Claw user token`, 400 `…two different Claw user tokens` |
 | A body is sealed only by a `claw` manifest Spaces answered with in this call, and only when it has a rule for the call | `Spaces tool named a manifest it was not given`, `claw manifest did not open`, `Spaces call has no claw manifest rule` |
-| Each `needs` must bring a new token, call to seal, record entry or (once) fresh doors | `Spaces tool made no progress` |
+| A file container is opened only for a tool that downloads files (`FILE_TOOLS`), and as the user only for a download sealed in this call | `Spaces tool asked to open a file it did not download` |
+| The files of one call stay under 30 MiB together | `Spaces files too large` |
+| Each `needs` must bring a new token, call to seal, file, record entry or (once) fresh doors | `Spaces tool made no progress` |
 | A second door refusal in a row with nothing else new means Spaces refused the user | 403 `Spaces refused the call as the user` |
 
-One audit row per call, with no content: `rounds`, `tokensOpened`, `requestsSealed` and `fieldsSealed` are added to
+One audit row per call, with no content: `rounds`, `tokensOpened`, `requestsSealed`, `fieldsSealed` and `filesOpened` are added to
 the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved write).
 
 **In the MCP service**, for every request of every round (`xyne-spaces-client.ts`):
@@ -187,9 +192,26 @@ the `tool` and `mcp-execute` rows (`approval: "spaces-user"` for an approved wri
   stops with `needs.door`, and the next round brings fresh doors.
 - **Stale manifest**: Spaces answers 409 `ENC_MANIFEST_STALE` when the rules changed under a call;
   it is recorded like any failure, and the next tool call fetches the new manifest.
-- **Byte downloads** (`spacesFetchBuffer`) are not recorded; they simply run again when a round
-  reaches them, with a door of their own.
+- **Byte downloads** (`spacesFetchBuffer`) are not recorded; they run again when a round reaches
+  them, with a door of their own. They ask for the file encrypted to the data plane
+  (`x-file-encryption: XEF1`): Spaces serves a stored encrypted file no other way. The round stops
+  with the container in `needs.files`, and later rounds read the opened bytes from `files`.
 - The MCP service never logs tool data, tokens, doors or the record.
+
+## Who the knowledge base tools read as
+
+The `kb-*` tools run through the same loop. claw-auth picks their caller from the agent's KB access
+(`knowledgeBaseDispatch`):
+
+- **Anything the user can read** (`kbScope: USER`): the run's person, with their Claw user token.
+  A run with no person behind it (a scheduled one) reads as the agent's bot.
+- **Granted collections** (`COLLECTIONS`): the agent's bot, whoever asks. The collection must be
+  readable by the bot in Spaces: public, or shared with it. Saving the agent's grants, or adding the
+  agent to a workspace, shares the private ones with the bot as viewer
+  (`POST /api/claw-agents/share-collections`), as the person doing it: they must have access
+  themselves. The whole root collection is shared, even for one granted file or folder; the KB tools
+  still keep to the grant. Taking the grant away, or switching the agent to `USER`, ends that share; a share made by
+  hand in Spaces stays.
 
 ## The host relay
 
@@ -259,7 +281,7 @@ forward `routes/attachments.ts` uses.
 | MCP service | `PUBLIC_SPACES_URL` | newly needed | the public Spaces URL for links in tool output; without it links fall back to the internal `SPACES_BACKEND_URL` |
 | MCP service | `SPACES_BACKEND_URL` | now required | the only Spaces origin the tools call; a dispatch can't choose another |
 | MCP service | `CLAW_DATA_PLANE_PUBLIC_KEYS` | unchanged | verifies the data plane, its only caller |
-| MCP service | `VESPA_QUERY_ENDPOINT` | optional | only the benchmark lane's `onyx-bench-search`; the Vespa tools need no Vespa settings |
+| MCP service | `VESPA_QUERY_ENDPOINT` | optional | the benchmark lane's `onyx-bench-search` queries this address and no other (set it to the benchmark cluster); the Vespa tools need no Vespa settings |
 | MCP service | `BRAIN_SEARCH` | new, optional | lists the `spaces-brain-*` tools; set it the same on claw-auth (the tool catalog) |
 | backend | `ENABLE_BRAIN_SEARCH` | new, optional | serves `/api/vespaSearch/claw/brain/*` (404 when off); needs the gateway's brain embed route (EMBED_ROUTES) and a gateway that honours `X-Vespa-Summaries` |
 | MCP service | `CLAW_SPACES_TRANSIT_VERSION` | no longer read | the lane now comes in the call record |

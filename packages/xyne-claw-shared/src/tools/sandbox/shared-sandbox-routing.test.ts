@@ -81,6 +81,7 @@ async function freshTools(configs: Record<string, RepoSetupConfig> = profiles())
 function chat(meta: Record<string, string> = {}): ToolExecutionContext {
   conversation += 1;
   return {
+    signSandboxCall: () => ({}),
     config: { KATA_ROUTER_URL: router.url, KATA_NAMESPACE: "test-ns", KATA_TEMPLATE: "kata-workspace-template" },
     meta: { userId: "user-1", conversationId: `routing-conv-${conversation}`, agentSlug: "test-agent", eventType: "automation", ...meta },
     sessionId: `routing-run-${conversation}`,

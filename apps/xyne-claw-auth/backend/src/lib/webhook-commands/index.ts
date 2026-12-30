@@ -7,9 +7,7 @@ import { handleExperimentCommand } from "./experiment.js";
 import { handleQueueClear, handleQueueShow } from "./queue.js";
 import { handleHelp } from "./help.js";
 import { handleStatus } from "./status.js";
-import { handleEval } from "./eval.js";
 import { handleDebug } from "./debug.js";
-import { handleChainDebug } from "./chain-debug.js";
 import { applyFastTaskCommand, handleFastModeToggle, handleFastModeUsage } from "./fast-mode.js";
 import { handleClear } from "./clear.js";
 import { handleStop } from "./stop.js";
@@ -85,23 +83,7 @@ export async function handleWebhookCommands(ctx: WebhookCommandCtx): Promise<Com
   }
 
   if (slash?.kind === "debug") {
-    if (slash.scope === "chain") {
-      await handleChainDebug(ctx);
-    } else {
-      await handleDebug(ctx, slash.scope ?? "latest");
-    }
-    return { kind: "handled" };
-  }
-
-  if (slash?.kind === "eval") {
-    if (ctx.isTwin) {
-      ctx.log.info("/eval ignored on digital-twin run — eval runs only on the agent itself");
-      return { kind: "handled" };
-    }
-    // Off: Spaces thread mentions only (2026-11-12) — evals post via disabled paths.
-    // await handleEval(ctx, slash.question, slash.providers, slash.opts);
-    void handleEval;
-    ctx.log.info("/eval is turned off");
+    await handleDebug(ctx, slash.scope ?? "latest");
     return { kind: "handled" };
   }
 

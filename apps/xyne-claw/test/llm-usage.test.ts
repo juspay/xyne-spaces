@@ -137,10 +137,10 @@ describe("recordChatCompletion", () => {
     withUsageScope({ runId: "run-2" }, () =>
       recordChatCompletion("title", "open-fast", { id: "chatcmpl-1", model: "glm-5", usage: { prompt_tokens: 1000, completion_tokens: 40, prompt_tokens_details: { cached_tokens: 600 } } }),
     );
-    recordChatCompletion("eval", "gpt-x", { usage: {} }, { provider: "copilot", billing: "subscription" });
-    const [title, evalCall] = await drain();
+    recordChatCompletion("judge", "gpt-x", { usage: {} }, { provider: "copilot", billing: "subscription" });
+    const [title, judgeCall] = await drain();
     expect(title).toMatchObject({ runId: "run-2", purpose: "title", model: "open-fast", servedModel: "glm-5", input: 400, cacheRead: 600, output: 40, usageReported: true });
-    expect(evalCall).toMatchObject({ provider: "copilot", billing: "subscription", usageReported: false, input: 0 });
+    expect(judgeCall).toMatchObject({ provider: "copilot", billing: "subscription", usageReported: false, input: 0 });
   });
 });
 

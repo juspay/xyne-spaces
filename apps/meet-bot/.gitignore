@@ -1,4 +1,0 @@
-# The SSO signing key: whoever has it can sign in as the bot. Never commit it.
-sso/
-# Local config
-.env

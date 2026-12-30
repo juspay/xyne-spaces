@@ -77,7 +77,7 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
           args.query,
           context.senderId,
           ['ticket'],
-          { offset: 0, limit: VESPA_CANDIDATE_LIMIT },
+          { offset: 0, limit: VESPA_CANDIDATE_LIMIT, workspaceId: context.workspaceId },
         );
 
         const hits = vespaResults.root.children || [];
@@ -99,7 +99,6 @@ function createSearchTicketsTool(): Tool<SearchTicketsArgs, NudgeToolContext> {
           }));
 
         logger.info('[FIND_RELATED_TICKET] search_tickets tool result', {
-          query: args.query,
           hitCount: tickets.length,
         });
 

@@ -15,6 +15,11 @@ interface OAuthState {
   flowId?: string;
 }
 
+/** Short non-reversible label for a state value, safe to log. */
+function stateHash(state: string): string {
+  return crypto.createHash('sha256').update(state).digest('hex').slice(0, 12);
+}
+
 class OAuthStateService {
   private readonly STATE_PREFIX = 'oauth:state:';
   private readonly CODE_PREFIX = 'oauth:code:';
@@ -53,7 +58,7 @@ class OAuthStateService {
       JSON.stringify(stateData)
     );
 
-    logger.info(`OAuth state created: ${state} (platform: ${platform})`);
+    logger.info(`OAuth state created: ${stateHash(state)} (platform: ${platform}, flowId: ${flowId ?? 'none'})`);
     return state;
   }
 
@@ -65,7 +70,7 @@ class OAuthStateService {
     const data = await client.get(key);
 
     if (!data) {
-      logger.warn(`OAuth state not found or expired: ${state}`);
+      logger.warn(`OAuth state not found or expired: ${stateHash(state)}`);
       return null;
     }
 
@@ -74,7 +79,7 @@ class OAuthStateService {
     }
 
     const stateData = JSON.parse(data) as OAuthState;
-    logger.info(`OAuth state validated: ${state} (platform: ${stateData.platform}, deleted: ${deleteAfterValidation})`);
+    logger.info(`OAuth state validated: ${stateHash(state)} (platform: ${stateData.platform}, flowId: ${stateData.flowId ?? 'none'}, deleted: ${deleteAfterValidation})`);
     return stateData;
   }
 
@@ -83,7 +88,7 @@ class OAuthStateService {
     const client = redisService.getClient();
     const key = `${this.STATE_PREFIX}${state}`;
     await client.del(key);
-    logger.info(`OAuth state deleted: ${state}`);
+    logger.info(`OAuth state deleted: ${stateHash(state)}`);
   }
 
   async markCodeAsUsed(code: string): Promise<void> {
@@ -96,7 +101,7 @@ class OAuthStateService {
       'used'
     );
 
-    logger.info(`OAuth code marked as used: ${code.substring(0, 10)}...`);
+    logger.info('OAuth code marked as used');
   }
 
   async isCodeUsed(code: string): Promise<boolean> {

@@ -1,10 +1,4 @@
 import { ApplicationRepository } from '@/database/repositories/applicationRepository';
-import {
-  testRepoConnection,
-  // Disabled (LLM)
-  // listGitHubRepoFilePaths,
-  // listBitbucketRepoFilePaths,
-} from '@/services/release/repoInspector';
 // Disabled (LLM)
 // import { suggestReleaseServices } from '@/agents/release-service-suggest/index.js';
 // Disabled (LLM)
@@ -14,13 +8,8 @@ import { logger } from '@/utils/logger';
 // import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { findReleaseNotesCanvasId } from '@/utils/releaseNotesCanvas';
-import { detectVcsProvider } from '@/utils/repoUrlParser';
-import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { privilegedOrResource } from '@/framework/dashboardAccess';
-
-const releaseManager = privilegedOrResource('RELEASE-MANAGER', AccessType.WRITE);
 
 const applicationRepository = new ApplicationRepository();
 
@@ -66,35 +55,6 @@ export const repos = controller(api.commitsAnalyze.repos, async (input) => {
     const msg = e instanceof Error ? e.message : String(e);
     logger.error('[CommitAnalysis] repos fetch failed', { releaseId, error: msg });
     throw new ContractError(500, { error: msg });
-  }
-});
-
-export const testConnection = controller(api.commitsAnalyze.testConnection, { checks: { releaseManager } }, async (input) => {
-  const { repoUrl } = input.body as { repoUrl?: string };
-  if (!repoUrl) {
-    throw new ContractError(400, { ok: false, message: 'repoUrl is required' });
-  }
-  const vcsProvider = detectVcsProvider(repoUrl);
-  if (!vcsProvider) {
-    throw new ContractError(400, {
-      ok: false,
-      message:
-        'Unsupported or unrecognized repository URL — provide a GitHub or Bitbucket Server repository URL',
-    });
-  }
-  try {
-    const workspaceId = input.user?.workspaceId;
-    if (!workspaceId) throw new ContractError(401, { ok: false, message: 'User not authenticated' });
-    const result = await testRepoConnection({
-      repoUrl,
-      vcsProvider,
-      workspaceId,
-    });
-    return result;
-  } catch (e) {
-    if (e instanceof ContractError) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, message: msg };
   }
 });
 

@@ -28,6 +28,7 @@ vi.mock("../mcp/connector-definitions.js", () => ({ resolveConnectorDefinitionFo
 vi.mock("./mcp-connection-relay.js", () => ({ runApprovedMcpWrite, NoConnectionError: class extends Error {} }));
 vi.mock("./data-plane.js", () => ({ DataPlaneError: class extends Error {} }));
 
+const { newWriteActionTerms, WRITE_ACTION_EXPIRED, WRITE_ACTION_TTL_SEC } = await import("./write-action-terms.js");
 const { executeWriteAction } = await import("./write-actions.js");
 
 const action = { serverType: "github", tool: "create_issue", params: { title: "t" }, userId: "claw-user-1", signature: "s", subagentId: "sub-1" };
@@ -55,6 +56,20 @@ describe("executeWriteAction", () => {
     openApprovedCall.mockResolvedValueOnce({ ok: false, reason: "signature-used", error: "no" });
     expect(await executeWriteAction(own, { agentSlug: "triage" }, approval)).toMatchObject({ ok: false, error: "no", reason: "signature-used" });
     expect(applyAgentToolAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs on the connection the write was queued on, until the write expires", async () => {
+    const signature = `s.${newWriteActionTerms("run-1", "write", "conn-1")}`;
+    expect((await executeWriteAction({ ...action, signature }, {}, {})).ok).toBe(true);
+    expect(runApprovedMcpWrite.mock.calls[0]![0]).toMatchObject({ connection: "conn-1" });
+
+    vi.useFakeTimers({ now: Date.now() + (WRITE_ACTION_TTL_SEC + 60) * 1000, toFake: ["Date"] });
+    try {
+      expect(await executeWriteAction({ ...action, signature }, {}, {})).toEqual({ ok: false, content: "", error: WRITE_ACTION_EXPIRED });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(runApprovedMcpWrite).toHaveBeenCalledTimes(1);
   });
 
   it("gives a tool's own failure as a short message, never its raw text", async () => {

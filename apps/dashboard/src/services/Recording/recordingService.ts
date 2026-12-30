@@ -375,9 +375,6 @@ class RecordingService {
         // headless call-end auto-generation can honour a 'thinking' default;
         // the server can't read localStorage itself.
         summaryModelPreference: getSummaryModelPreference(),
-        // This recorder joins with the call key, so the backend may make the recording
-        // end-to-end encrypted (older clients without this stay unencrypted).
-        supportsEncryption: true,
         ...(params?.conversationId && { conversationId: params.conversationId }),
         ...(params?.channelId && { channelId: params.channelId }),
       },

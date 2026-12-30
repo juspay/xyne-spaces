@@ -86,7 +86,7 @@ beforeAll(async () => {
     if (req.url === "/v1/sandbox/file") return json(200, { inline: { ref: "r_file", marker: "⟦ref:r_file⟧", facts: { chars: body.length, tokens: 1, empty: false } }, chars: body.length });
     if (req.url === "/v1/runs/end") return json(200, { ok: true });
     if (req.url === "/v1/runs/release") return releaseReply();
-    if (req.url === "/v1/decide") return json(200, { answers: { multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
+    if (req.url === "/v1/decide") return json(200, { answers: { ...Object.fromEntries(Object.keys(JSON.parse(body).request?.questions ?? {}).map((q) => [q, { type: "noul", noul: 0.02 }])), multiStep: { type: "noul", noul: 0.91 }, pii: { type: "noul", noul: body.includes("salary") ? 0.97 : 0.02 } } });
     if (req.url === "/v1/refs/seal") {
       const items = (JSON.parse(body).items as Array<{ text: string }>).map((it, i) => {
         const ref = `r_${String(i).padStart(24, "e")}`;
@@ -104,9 +104,6 @@ beforeAll(async () => {
     if (req.url === "/v1/read") return json(200, { page: { ref: REF, marker: MARKER, facts: { chars: 20, tokens: 5, empty: false } }, totalLines: 30, nextOffset: 8, firstLine: 5, lastLine: 7, clipped: false });
     if (req.url === "/v1/grep") {
       return json(200, { output: { ref: "r_0000000000000000000000ab", marker: "⟦ref:r_0000000000000000000000ab⟧", facts: { chars: 40, tokens: 10, empty: false } }, matches: 3, truncated: false, clipped: false });
-    }
-    if (req.url === "/v1/measure" && JSON.parse(body).format) {
-      return json(200, { items: [{ chars: 900, tokens: 225, empty: false, format: { words: 160, sections: [20, 130, 10] } }] });
     }
     if (req.url === "/v1/measure" && JSON.parse(body).texts) {
       // The second text is one the run may not open.
@@ -194,7 +191,7 @@ function kubeconfigToNowhere(): string {
 }
 
 describe("an address a browser tool opens", () => {
-  it.each(["page-navigate", "open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
+  it.each(["open-url", "sandbox-pw-navigate"])("is judged at the data plane before %s opens it", async (slug) => {
     // The direct xor key is for searches, not for this.
     vi.stubEnv("XYNE_COLLEAGUE_CALL_XOR_API_KEY", "unused");
     // The whole address is judged, to its end.
@@ -482,23 +479,6 @@ describe("measure", () => {
   });
 });
 
-describe("the chat format of an answer claw holds as references", () => {
-  it("is counted at the data plane: claw gets numbers and names sections by number", async () => {
-    await dp.withDataPlaneRun("sess-fmt", "tok", async () => {
-      const limits = { maxWords: 100, maxSections: 2 };
-      const check = await dp.checkReplyFormatAnywhere(`  ${MARKER} `, limits);
-      expect(check).toEqual({ ok: false, problems: ["3 sections (max 2)", "section 2 has 130 words (max 100)"] });
-      const sent = JSON.parse(seen.filter((s) => s.path === "/v1/measure").at(-1)!.body);
-      expect(sent).toEqual({ refs: [REF], format: true });
-      // Text around markers is folded into one reference first.
-      await dp.checkReplyFormatAnywhere(`Intro ${MARKER}`, limits);
-      expect(JSON.parse(seen.filter((s) => s.path === "/v1/refs/seal").at(-1)!.body).items[0]).toEqual({ text: `Intro ${MARKER}`, expand: true });
-    });
-    // Plain text outside a run is checked locally, as before.
-    expect(await dp.checkReplyFormatAnywhere("short", { maxWords: 100, maxSections: 2 })).toEqual({ ok: true, problems: [] });
-  });
-});
-
 describe("classifiers under the data plane", () => {
   it("the plan gate asks the classifier with the task's marker and reads back a probability", async () => {
     const { decidePlanTracking, isShortFollowUp } = await import("../src/plan-gate.js");
@@ -539,6 +519,19 @@ describe("tool results", () => {
     const puts = seen.filter((x) => x.path === "/v1/refs/seal");
     expect(puts).toHaveLength(1);
     expect(JSON.parse(puts[0]!.body).items).toEqual([{ text: "secret stdout", expand: true }, { text: "more", expand: true }, { text: "echo secret", expand: true }]);
+  });
+});
+
+describe("a tool call that fails", () => {
+  it("reaches the history and its card as the same marker, with the class in the facts", async () => {
+    const [tool] = dp.sealToolResults([{ name: "lookup", execute: async (_id: string, _args: unknown) => { throw new Error("404 not found: Asha's salary file"); } }]);
+    await dp.withDataPlaneRun("sess-failed", "tok", async () => {
+      const err = (await tool!.execute("call-f", {}).then(() => undefined, (e: unknown) => e)) as Error;
+      const card = dp.takeToolCard("call-f")!;
+      expect(refOf(err.message)).toBeDefined();
+      expect(card.result.content).toEqual([{ type: "text", text: err.message }]);
+      expect(card.facts).toMatchObject({ notFound: true });
+    });
   });
 });
 
@@ -968,6 +961,35 @@ describe("tool arguments", () => {
       },
     };
     expect(dp.freeTextPointers(schema).sort()).toEqual(["/a~1b", "/comments/*/body", "/either", "/query"]);
+  });
+
+  it("our own tools that take the model's text register it, and leave readable what they act on here", async () => {
+    const { AgentDelegationGovernor, buildCallableAgentTools, buildOrchestratorCallableAgentTool } = await import("../src/agent-delegation.js");
+    const { buildSuggestGoalTool } = await import("../src/suggest-goal-tool.js");
+    const { buildSuggestConnectorsTool } = await import("../src/suggest-connectors.js");
+    const { buildSuggestProvidersTool } = await import("../src/suggest-providers.js");
+    const asked: string[] = [];
+    const callee = { slug: "infra-doctor", name: "Infra Doctor", description: "", systemPrompt: "" };
+    const runner = async ({ question }: { question: string }) => (asked.push(question), { text: "ok" });
+    await dp.withDataPlaneRun("sess-own-args", "tok", async () => {
+      const run = dp.currentDataPlaneRun()!;
+      const governor = new AgentDelegationGovernor();
+      const [ask] = buildCallableAgentTools([{ ...callee, paramName: "issue" }], governor, runner);
+      buildOrchestratorCallableAgentTool([callee], governor, async () => callee, runner);
+      buildSuggestGoalTool(() => {});
+      buildSuggestConnectorsTool({});
+      buildSuggestProvidersTool({});
+      expect(Object.fromEntries(run.sealArgs)).toEqual({
+        ask_infra_doctor: ["/issue"],
+        "call-agent": ["/task"],
+        "suggest-goal": ["/condition", "/rationale"],
+        "suggest-connectors": ["/title"],
+        "suggest-providers": ["/title"],
+      });
+      expect([...run.replyArgs]).toEqual(["suggest-goal", "suggest-connectors", "suggest-providers"]);
+      await ask!.execute("c1", { issue: MARKER });
+      expect(asked).toEqual([MARKER]);
+    });
   });
 
   it("the shim sends the run's registered fields with each model call", async () => {

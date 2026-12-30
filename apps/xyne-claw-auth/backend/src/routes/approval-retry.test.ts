@@ -96,6 +96,13 @@ describe("POST /approval-retry", () => {
     expect(m.claimOrQueue).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.objectContaining({ spacesUserId: "s-u1", startedByPerson: true, alreadyPersisted: true, recordingRefs: own.retry.recordingRefs }) }));
   });
 
+  it("a message that plans first still does when it has to wait", async () => {
+    m.takeApprovalRetry.mockResolvedValueOnce({ ...kept, retry: { ...kept.retry, mode: "plan" } });
+    m.claimOrQueue.mockResolvedValueOnce({ kind: "queued", accepted: true, interrupted: false, enq: {} });
+    await approve();
+    expect(m.claimOrQueue).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.objectContaining({ mode: "plan" }) }));
+  });
+
   it("starts nothing for anyone but the sender", async () => {
     m.takeApprovalRetry.mockResolvedValueOnce(undefined);
     expect((await approve()).status).toBe(404);

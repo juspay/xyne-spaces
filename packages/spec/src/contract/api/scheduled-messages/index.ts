@@ -1,4 +1,5 @@
 import { route } from '../../../core/api-route.js';
+import { derive } from '../../../core/extractors.js';
 import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
@@ -31,6 +32,8 @@ const schedule = {
   monthlyValue: z.union([z.number(), z.string()]).optional(),
 };
 const id = z.object({ id: z.string().min(1) });
+/** title and messageContent are UnreadableStrings (ScheduledMessage): checked on their stored length. */
+const textFacts = { rawLength: derive.rawLength } as const;
 
 /** `/scheduled-messages`. Key order is the mount order. */
 export const scheduledMessages = route('/scheduled-messages', {
@@ -44,7 +47,8 @@ export const scheduledMessages = route('/scheduled-messages', {
   create: {
     method: 'POST',
     path: '',
-    body: z.object({ channelId: z.string().optional(), title: z.string().optional(), messageContent: z.string().optional(), scheduledTime: z.string().optional(), ...schedule }),
+    body: z.object({ channelId: z.string().optional(), title: unreadableString().optional(), messageContent: unreadableString().optional(), scheduledTime: z.string().optional(), ...schedule }),
+    sourceToDerived: { title: textFacts, messageContent: textFacts },
     response: z.object({ scheduledMessage }),
   },
   /** The creator while they are a channel admin, else any channel admin. */
@@ -52,7 +56,8 @@ export const scheduledMessages = route('/scheduled-messages', {
     method: 'PUT',
     path: '/:id',
     params: id,
-    body: z.object({ title: z.string().optional(), messageContent: z.string().optional(), scheduledTime: z.string().optional(), isActive: z.boolean().optional(), ...schedule }),
+    body: z.object({ title: unreadableString().optional(), messageContent: unreadableString().optional(), scheduledTime: z.string().optional(), isActive: z.boolean().optional(), ...schedule }),
+    sourceToDerived: { title: {}, messageContent: {} },
     response: z.object({ scheduledMessage }),
   },
   delete: {

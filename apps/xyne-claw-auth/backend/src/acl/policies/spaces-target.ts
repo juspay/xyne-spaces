@@ -54,7 +54,7 @@ async function spacesMember(p: PersonInOrg, req: Request): Promise<{ spacesUserI
 /** May the agent post in this channel for `p`? */
 export async function channel(p: Principal, channelId: string, req: Request): Promise<boolean> {
   if (!isPersonInOrg(p)) return false;
-  // A run may always post where it already is (a Spaces channel, a WhatsApp chat, a Slack channel).
+  // A run may always post where it already is (a Spaces channel, a Slack channel).
   if (p.kind === "run" && (await ownRun(p))?.channelId === channelId) return true;
   const member = await spacesMember(p, req);
   if (!member) return false;

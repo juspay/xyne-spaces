@@ -95,6 +95,27 @@ export const signSandboxCall: SandboxCallSigner = ({ sandboxId, namespace, port,
   };
 };
 
+const POD_ADDRESS_TYP = "xyne-pod-address+jwt";
+
+/** This pod's address as it publishes it for the other pods (run-ownership.ts), signed with the key they share. */
+export function signPodAddress(pod: string, url: string, lifetimeSeconds: number): string {
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt(POD_ADDRESS_TYP, { iss: SELF, aud: SELF, iat: now, exp: now + lifetimeSeconds, pod, url });
+}
+
+/** The address in `raw` when a runtime pod signed it for `pod` and it is current, else null. */
+export function readPodAddress(raw: string, pod: string): string | null {
+  const [h, p, sig, ...more] = raw.split(".");
+  const header = decodePart(h);
+  const claims = decodePart(p);
+  if (!header || !claims || !sig || more.length || header["alg"] !== "ES256" || header["typ"] !== POD_ADDRESS_TYP) return null;
+  const key = issuerKey(SELF, typeof header["kid"] === "string" ? header["kid"] : "");
+  if (!key || !verify("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))) return null;
+  const { pod: named, url, exp } = claims;
+  const current = typeof exp === "number" && exp >= Math.floor(Date.now() / 1000) - CLOCK_SKEW_SECONDS;
+  return named === pod && current && typeof url === "string" && url ? url : null;
+}
+
 /**
  * Headers proving the runtime is calling `url` with `method` (default claw-auth).
  * Pass a run's session token as `sessionToken` for run-scoped calls; claw-auth

@@ -11,10 +11,12 @@ const redis = {
 const spacesAppFetch = vi.fn(async (_path: string, _body: Record<string, unknown>, _bot?: unknown): Promise<unknown> => ({}));
 
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => redis } }));
+vi.mock("../config.js", async () => ({ CONFIG: { sessionSigningKey: (await import("node:crypto")).randomBytes(32) } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../surfaces/spaces/client.js", () => ({ spacesBot: (route: string, input: { body: Record<string, unknown> }, bot?: unknown) => spacesAppFetch(`/${route}`, input.body, bot) }));
 
 const { designShareMessageText, publishDesignShareMessage } = await import("./design-share-message.js");
+const { readNote } = await import("./session-note.js");
 
 const target = { channelId: "ch-1", conversationId: "conv-1", spacesAppUserId: "bot-1", bot: { clawAgentId: "agent-1", workspaceId: "ws-1" } };
 const share = { id: "share-1", link: "https://spaces.local/s/abc", command: "design" };
@@ -70,6 +72,7 @@ describe("publishDesignShareMessage", () => {
     });
     expect(await publishDesignShareMessage(target, share)).toBe("posted");
     expect(String(calls("/chat/postMessage").at(-1)![1]["markdownText"])).toContain("revision 2");
-    expect(JSON.parse([...store.values()][0]!)).toMatchObject({ messageId: "msg-2", revision: 2 });
+    const [key, raw] = [...store][0]!;
+    expect(readNote(key, raw)).toMatchObject({ messageId: "msg-2", revision: 2 });
   });
 });

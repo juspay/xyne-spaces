@@ -24,6 +24,7 @@ import {
   ChannelType,
   BaseTicketType,
   CommandAccessibility,
+  SYSTEM_COMMANDS,
 } from '@xyne/shared';
 import { BLOCKED_EXTENSIONS } from '../../ui/utils/files';
 import { getAllChannels, useChannel, useChannelMentionSearch } from '../../../hooks/useChannels';
@@ -171,6 +172,15 @@ interface ChatInputProps {
   /** Offers "Send to channel" on thread replies. Off where the reply must stay in the thread (Channels desk). */
   allowSendToChannel?: boolean;
 }
+
+const BUILT_IN_COMMANDS: CommandItem[] = [
+  ...SLASH_COMMAND_ARTIFACT_COMMAND_ITEMS,
+  ...SYSTEM_COMMANDS.map(command => ({
+    ...command,
+    id: `system-${command.name}`,
+    kind: 'app' as const,
+  })),
+];
 
 const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
   (
@@ -398,13 +408,10 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
     const globalShortcuts = useChannelShortcuts(channelId, 'GLOBAL');
     const channelCommands = useMemo<CommandItem[]>(
       () => [
-        ...SLASH_COMMAND_ARTIFACT_COMMAND_ITEMS,
+        ...BUILT_IN_COMMANDS,
         ...appCommands
           .filter(
-            c =>
-              !SLASH_COMMAND_ARTIFACT_COMMAND_ITEMS.some(
-                artifact => artifact.name === c.commandName.toLowerCase(),
-              ),
+            c => !BUILT_IN_COMMANDS.some(builtIn => builtIn.name === c.commandName.toLowerCase()),
           )
           .map(c => ({
             id: c.id,
@@ -433,7 +440,7 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
     );
 
     const handleCommandSelect = useCallback(
-      async (command: CommandItem, text?: string) => {
+      async (command: CommandItem, text?: string, draftFileIds?: string[]) => {
         if (command.kind === 'slash-command-artifact' && command.slashCommandArtifactCommand) {
           setActiveArtifactCommand(command.slashCommandArtifactCommand);
           inputBoxRef.current?.focus();
@@ -445,12 +452,14 @@ const ChatInputInner = forwardRef<InputBoxHandle, ChatInputProps>(
             command.name,
             conversationId ?? null,
             text,
+            draftFileIds,
+            entityLinkScope ?? undefined,
           );
         } catch {
           // Error notice is shown as a private system message in chat (only visible to the user)
         }
       },
-      [channelId, conversationId],
+      [channelId, conversationId, entityLinkScope],
     );
 
     const currentSessionId = conversationId ?? channelId;

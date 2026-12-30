@@ -231,26 +231,17 @@ const envSchema = Joi.object({
   LIVEKIT_API_SECRET: Joi.string().allow('').invalid('devsecret').default('').messages({
     'any.invalid': 'LIVEKIT_API_SECRET must not be the published development secret',
   }),
+  // The pair LiveKit signs its webhooks with, when it has one of its own (held as the pair above is). Without
+  // it, webhooks are checked with the pair above, which is accepted either way.
+  LIVEKIT_WEBHOOK_API_KEY: Joi.string().allow('').default(''),
+  LIVEKIT_WEBHOOK_API_SECRET: Joi.string().allow('').default(''),
   LIVEKIT_URL: Joi.string().default('ws://localhost:7880'),
   LIVEKIT_CLIENT_URL: Joi.string().default('http://localhost:7880'),
   LIVEKIT_SERVER_URL: Joi.string().default('ws://localhost:7880'),
-  // 32 random bytes, base64. Master secret that per-call end-to-end encryption keys
-  // are derived from (callEncryptionService). Required where LiveKit is configured and
-  // calls are keyed `derived` (CALL_E2EE_KEY_SOURCE, the default): there every AUDIO/VIDEO
-  // call is encrypted with a key derived from it, so without it no call can be joined.
-  // With `encryption-service` nothing derives a key for a new call, so a process that only
-  // manages rooms (the call validation worker) runs without it. A process that hands out keys
-  // for calls activated `derived` before the switch still needs it: the backend keeps it.
-  CALL_E2EE_MASTER_KEY: Joi.when('LIVEKIT_API_SECRET', {
-    is: Joi.string().min(1),
-    // Only an explicit `encryption-service` drops it: unset means the `derived` default.
-    then: Joi.when('CALL_E2EE_KEY_SOURCE', {
-      is: 'encryption-service',
-      then: Joi.string().allow('').base64().default(''),
-      otherwise: Joi.string().base64().required(),
-    }),
-    otherwise: Joi.string().allow('').base64().default(''),
-  }),
+  // 32 random bytes, base64. Only for calls that were activated with a key derived from it
+  // (callEncryptionService) before `encryption-service` became the only key source: the backend still
+  // needs it to hand out their keys. New calls never use it.
+  CALL_E2EE_MASTER_KEY: Joi.string().allow('').base64().default(''),
   // Version of CALL_E2EE_MASTER_KEY. Calls pin the version current when they activate.
   CALL_E2EE_MASTER_KEY_VERSION: Joi.number().integer().min(1).default(1),
   // Rotation: JSON object of version -> base64 master key for versions that calls still
@@ -277,10 +268,11 @@ const envSchema = Joi.object({
       }
       return value;
     }),
-  // Where keys of newly activated calls come from: `derived` (HKDF of CALL_E2EE_MASTER_KEY) or
-  // `encryption-service` (random per call, released encrypted to each joiner; the backend never
-  // holds it). A call keeps the source it activated with. Switch once every client can open them.
-  CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
+  // Where keys of newly activated calls come from: the encryption service (random per call, released
+  // encrypted to each joiner; the backend never holds it). A call keeps the source it activated with.
+  // `derived` (the backend works the key out from CALL_E2EE_MASTER_KEY) is no longer accepted:
+  // CALL_E2EE_KEY_SOURCE: Joi.string().valid('derived', 'encryption-service').default('derived'),
+  CALL_E2EE_KEY_SOURCE: Joi.string().valid('encryption-service').default('encryption-service'),
   // Call Recording Configuration
   // Segments of encrypted calls' recordings are sealed with the recording's storage key; the stitch
   // worker is its `stitch` client.
@@ -488,17 +480,11 @@ const envSchema = Joi.object({
   // Per-query ACL coverage metric db_query_total{site, category} (database/tenant/queryMetrics.ts). Off by default: it reads the call site of every query.
   ENABLE_ACL_QUERY_METRICS: Joi.boolean().default(false),
   SCM_WEBHOOK_SECRET: Joi.string().default(''),
-  BITBUCKET_AUTH: Joi.string().allow('').default(''),
   BITBUCKET_SSH_BASE_URL: Joi.string().allow('').default(''),
   BITBOT_BASE_URL: Joi.string().allow('').default(''),
   // Bitbucket Configuration
   BITBUCKET_BASE_URL: Joi.string().allow('').default(''),
-  BITBUCKET_USERNAME: Joi.string().allow('').default(''),
-  BITBUCKET_PASSWORD: Joi.string().allow('').default(''),
-  BITBUCKET_TOKEN: Joi.string().allow('').default(''),
   JENKINS_WEBHOOK_SECRET: Joi.string().allow('').default(''),
-  GITHUB_TOKEN: Joi.string().allow('').default(''),
-  GITHUB_API_URL: Joi.string().uri().default('https://api.github.com'),
   //Presence Queue Configuration
   PRESENCE_CLEANUP_INTERVAL_MS: Joi.number().default(600000),
   PRESENCE_OFFLINE_GRACE_PERIOD_MS: Joi.number().default(300000),
@@ -527,7 +513,12 @@ const envSchema = Joi.object({
   FORM_FIELD_TEXT_HASH_KEY: Joi.string().hex().length(64).empty('').when('ORCHESTRATOR_PORT', { is: Joi.exist(), then: Joi.optional(), otherwise: Joi.required() }),
   // Stored text and stored files encrypted at rest, clients through their transit keys both ways (needs
   // the encryption service with transit keys; the backend stops at boot without it). One-way in production.
-  ENABLE_DB_ENCRYPTION: Joi.boolean().default(false),
+  // Required in production, so a missing or misspelt name stops the start instead of turning encryption off.
+  ENABLE_DB_ENCRYPTION: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.boolean().required(),
+    otherwise: Joi.boolean().default(false),
+  }),
   // Plaintext bytes per chunk of an encrypted file (@xyne/shared file-container), for files
   // encrypted from now on: each file records its own chunk size, so changing this leaves
   // existing files readable.
@@ -571,14 +562,6 @@ const envSchema = Joi.object({
   // two Meet scopes to "Connect Google Calendar": the Google Cloud project must have the
   // Meet REST API enabled and both scopes on its OAuth consent screen first.
   GOOGLE_MEET_TRANSCRIPTS_ENABLED: Joi.boolean().default(false),
-  // The Xyne Automatic Meet bot (apps/meet-bot). With MEET_BOT_URL set, meeting transcripts
-  // come from the bot joining the Meet instead of from the Meet REST API (services/meetBotService.ts).
-  MEET_BOT_URL: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').default(''),
-  // Shared with the bot both ways (its MEET_BOT_API_KEY). Required with MEET_BOT_URL.
-  MEET_BOT_API_KEY: Joi.string()
-    .allow('')
-    .default('')
-    .when('MEET_BOT_URL', { is: Joi.string().min(1), then: Joi.string().min(32).required() }),
   VESPA_QUEUE_NAMES: Joi.string().default('vespa-ingestion,vespa-files'),
   // 8083, not 8080: y-sweet owns 8080, so docker-compose.dev.yml publishes Vespa's feed port on 8083.
   VESPA_FEED_URL: Joi.string().uri().default('http://127.0.0.1:8083'),
@@ -650,6 +633,11 @@ const envSchema = Joi.object({
   // Egress proxy (Squid) every deployed stack routes outbound internet calls through.
   // safeWebhookFetch sends through it when set; empty = direct, pinned connection (local dev).
   HTTPS_PROXY: Joi.string().allow('').default(''),
+  // The only hosts a workflow HTTP step may call through HTTPS_PROXY (comma-separated:
+  // `api.example.com`, `*.example.com` for its subdomains, `host:port`). The SDK refuses any
+  // other host, on every redirect too, before it reaches the proxy. Set it to the proxy's own
+  // whitelist. Empty = the proxy alone decides. Unused without HTTPS_PROXY.
+  WORKFLOW_EGRESS_ALLOWED_HOSTS: Joi.string().allow('').default(''),
   // Optional forward-proxy for the link-preview outbound fetch. When set, the preview
   // fetch is routed through it instead of connecting directly. Empty = direct (default).
   LINK_PREVIEW_EGRESS_PROXY_URL: Joi.string().allow('').default(''),
@@ -682,6 +670,9 @@ const envSchema = Joi.object({
   // object, never plaintext. Needs the agent's pinned transit key (`transcription` row of service_keys).
   // Off (default): the agent writes the plaintext .jsonl as before.
   TRANSCRIPT_SEALING_ENABLED: Joi.boolean().default(false),
+  // When TRANSCRIPT_SEALING_ENABLED was switched on (ISO date). With sealing on, a call's readable .jsonl
+  // transcript is refused unless the call started before this date. Empty (default): every readable one is refused.
+  TRANSCRIPT_SEALING_SINCE: Joi.string().isoDate().allow('').default(''),
   // Egress transit proxy for app event webhooks. Set: external deliveries are sealed by the
   // encryption service and posted by the proxy, never by the backend. Empty = direct (default).
   TRANSIT_PROXY_EGRESS_URL: Joi.string().uri().allow('').default(''),
@@ -699,13 +690,16 @@ const envSchema = Joi.object({
   CLAW_USER_JWT_SECRET: Joi.string().allow('').default(''),
   CLAW_USER_JWT_TTL_SECONDS: Joi.number().integer().min(60).default(6.5 * 60 * 60),
   CLAW_USER_REQUEST_MAX_AGE_SECONDS: Joi.number().integer().min(1).default(60),
-  // Shared s2s secret sent as X-Internal-Service-Secret to internal services.
-  INTERNAL_SERVICE_SECRET: Joi.string().allow('').default(''),
   // Dedicated secret for POST /internal/users/deactivate, sent in the standard
   // X-Internal-Service-Secret header.
   USER_DEACTIVATION_SERVICE_SECRET: Joi.string().allow('').default(''),
   // mTLS certificate service (s2s). Empty url disables cert revocation.
   MTLS_SERVICE_URL: Joi.string().uri().allow('').default(''),
+  // Spaces' own P-256 private key (PKCS#8 PEM) for its calls to the mTLS service, used for nothing else.
+  MTLS_SPACES_PRIVATE_KEY: Joi.string().allow('').default(''),
+  MTLS_SPACES_KEY_ID: Joi.string().allow('').default('spaces-mtls-1'),
+  // The mTLS service's public keys for its signed calls: JSON {"<kid>":"<SPKI PEM>"} (not secret).
+  MTLS_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   MTLS_SERVICE_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // Comma-separated Google OAuth error codes that, when returned by the client
   // that owns a refresh token, mean the token is permanently revoked.
@@ -884,7 +878,6 @@ const envSchema = Joi.object({
   ENABLE_NOTIFICATION_PRODUCER: Joi.boolean().empty('').default(false),
   GMAIL_WATCH_RENEWAL_CRON: Joi.string().empty('').default('0 3 * * *'),
   CALENDAR_RENEWAL_CRON: Joi.string().empty('').default('0 2 * * *'),
-  WARM_USER_REGISTRY_CRON: Joi.string().empty('').default('0 3 * * *'),
   VESPA_NAMESPACE: Joi.string().empty('').default('namespace'),
   CLUSTER: Joi.string().empty('').default('my_content'),
   VESPA_PAGE_SIZE: Joi.number().integer().empty('').default(10),
@@ -926,6 +919,8 @@ const envSchema = Joi.object({
   ZERO_UPSTREAM_DB: Joi.string().allow('').default(''),
   ZERO_MAX_REQUESTS: Joi.number().integer().empty('').default(300),
   ZERO_REQUEST_WINDOW: Joi.number().integer().empty('').default(60),
+  // true: the new rate limits (middleware/rateLimiters.ts) block. false: they only log, and only the earlier limits block.
+  NEW_RATE_LIMIT_ENFORCE: Joi.boolean().empty('').default(false),
   ALERT_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   SNS_BLACKLISTED_LABELS: Joi.string().allow('').default(''),
   NOTIFICATION_TRACE_USER_IDS: Joi.string().allow('').default(''),
@@ -1058,6 +1053,7 @@ export const config = {
   rateLimit: {
     windowMs: envVars.RATE_LIMIT_WINDOW_MS,
     max: envVars.RATE_LIMIT_MAX_REQUESTS,
+    enforceNew: envVars.NEW_RATE_LIMIT_ENFORCE as boolean,
   },
   logging: {
     level: envVars.LOG_LEVEL,
@@ -1308,6 +1304,8 @@ export const config = {
     // Ciphertext, only passed on, with the egress gateway; the plain pair without it (sendLivekit).
     apiKey: envVars.LIVEKIT_API_KEY,
     apiSecret: envVars.LIVEKIT_API_SECRET,
+    webhookApiKey: envVars.LIVEKIT_WEBHOOK_API_KEY,
+    webhookApiSecret: envVars.LIVEKIT_WEBHOOK_API_SECRET,
     url: envVars.LIVEKIT_URL,
     clientUrl: envVars.LIVEKIT_CLIENT_URL,
     serverUrl: envVars.LIVEKIT_SERVER_URL,
@@ -1414,17 +1412,11 @@ export const config = {
   mettleToken: envVars.METTLE_TOKEN,
   bitbucket: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    apiToken: envVars.BITBUCKET_AUTH,
-    apiUsername: envVars.BITBUCKET_USERNAME,
     sshBaseUrl: envVars.BITBUCKET_SSH_BASE_URL,
     baseUrl: envVars.BITBUCKET_BASE_URL,
-    password: envVars.BITBUCKET_PASSWORD,
-    token: envVars.BITBUCKET_TOKEN,
   },
   github: {
     webhookSecret: envVars.SCM_WEBHOOK_SECRET,
-    token: envVars.GITHUB_TOKEN,
-    apiUrl: envVars.GITHUB_API_URL,
   },
   workingHours: {
     start: envVars.WORKING_HOUR_START,
@@ -1587,12 +1579,6 @@ export const config = {
   meetTranscripts: {
     enabled: envVars.GOOGLE_MEET_TRANSCRIPTS_ENABLED as boolean,
   },
-  meetBot: {
-    /** The bot is the source of Meet transcripts when its URL is set; else the Meet REST API is. */
-    enabled: !!envVars.MEET_BOT_URL,
-    url: (envVars.MEET_BOT_URL as string).replace(/\/+$/, ''),
-    apiKey: envVars.MEET_BOT_API_KEY as string,
-  },
   email: {
     clientId: envVars.GOOGLE_CLIENT_ID as string,
     clientSecret: envVars.GOOGLE_CLIENT_SECRET as string,
@@ -1624,12 +1610,12 @@ export const config = {
     debugProxyTimeoutMs: envVars.CLAW_DEBUG_PROXY_TIMEOUT_MS as string,
   },
   internalS2sKey: envVars.INTERNAL_S2S_KEY as string,
-  internalServiceSecret: envVars.INTERNAL_SERVICE_SECRET as string,
   userDeactivationServiceSecret: envVars.USER_DEACTIVATION_SERVICE_SECRET as string,
   mtlsService: {
     url: envVars.MTLS_SERVICE_URL as string,
-    // Reuses the shared internal-service secret (X-Internal-Service-Secret).
-    s2sSecret: envVars.INTERNAL_SERVICE_SECRET as string,
+    spacesPrivateKey: envVars.MTLS_SPACES_PRIVATE_KEY as string,
+    spacesKeyId: envVars.MTLS_SPACES_KEY_ID as string,
+    servicePublicKeys: envVars.MTLS_SERVICE_PUBLIC_KEYS as string,
     requestTimeoutMs: envVars.MTLS_SERVICE_REQUEST_TIMEOUT_MS as number,
   },
   // Google OAuth error codes from the owning client that mean permanent revocation.
@@ -1653,6 +1639,7 @@ export const config = {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
     egressProxyUrl: (envVars.HTTPS_PROXY as string).trim(),
+    workflowEgressAllowedHosts: (envVars.WORKFLOW_EGRESS_ALLOWED_HOSTS as string).trim(),
   },
   linkPreview: {
     // Optional forward-proxy for the link-preview fetch.
@@ -1668,6 +1655,7 @@ export const config = {
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,
+    transcriptSealingSince: envVars.TRANSCRIPT_SEALING_SINCE ? new Date(envVars.TRANSCRIPT_SEALING_SINCE as string) : null,
     transitProxyEgressUrl: (envVars.TRANSIT_PROXY_EGRESS_URL as string).trim().replace(/\/+$/, ''),
     transitProxyEgressKeyVersion: envVars.TRANSIT_PROXY_EGRESS_KEY_VERSION as number,
     transitProxyEgressTimeoutMs: envVars.TRANSIT_PROXY_EGRESS_TIMEOUT_MS as number,
@@ -1831,7 +1819,6 @@ export const config = {
   cron: {
     gmailWatchRenewal: envVars.GMAIL_WATCH_RENEWAL_CRON as string,
     calendarRenewal: envVars.CALENDAR_RENEWAL_CRON as string,
-    warmUserRegistry: envVars.WARM_USER_REGISTRY_CRON as string,
   },
   vespa: {
     namespace: envVars.VESPA_NAMESPACE as string,

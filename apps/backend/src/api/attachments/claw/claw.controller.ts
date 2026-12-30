@@ -2,10 +2,12 @@ import type { Prisma } from '@prisma/client';
 import { api } from '@xyne/spec';
 import { clawReader, readEach } from '@/api/clawReader';
 import type { DbMessageAttachment } from '@/database/db';
+import { attachmentController } from '@/controllers/attachmentController';
 import { ContractError, controller } from '@/framework/api';
 import { assertAttachmentAccess } from '@/services/attachmentAccessService';
+import type { AuthenticatedUser } from '@/types/express';
 
-// ─── Attachments for Claw (/attachments/claw/...): an attachment's details, not its bytes ──
+// ─── Attachments for Claw (/attachments/claw/...) ──
 // `originalFilename` is sealed: through the transit proxy the answer is re-encrypted (encryptAnswer).
 
 /** The response fields and the two fields used only for authorization. */
@@ -120,15 +122,26 @@ export const clawAttachments = controller(api.attachments.claw.list, { encryptAn
   return { attachments: rows.map(answerAttachment), total };
 });
 
-/** GET /attachments/claw/:attachmentId */
-export const clawAttachment = controller(api.attachments.claw.get, { encryptAnswer: true }, async ({ params, user }) => {
+/** The attachment, when it is not deleted and `user` can open it; 404 otherwise. */
+async function readableAttachment(user: AuthenticatedUser | undefined, attachmentId: string): Promise<AttachmentRow> {
   const reader = clawReader(user);
   const row = await reader.db.messageAttachment.findFirst({
-    where: await reader.scope('messageAttachment', { id: params.attachmentId, isDeleted: false }),
+    where: await reader.scope('messageAttachment', { id: attachmentId, isDeleted: false }),
     select: attachmentFields,
   });
   if (!row || !(await assertAttachmentAccess(row, user!.id, user!.workspaceId)).ok) {
     throw new ContractError(404, { error: 'Attachment not found' });
   }
-  return answerAttachment(row);
+  return row;
+}
+
+/** GET /attachments/claw/:attachmentId */
+export const clawAttachment = controller(api.attachments.claw.get, { encryptAnswer: true }, async ({ params, user }) =>
+  answerAttachment(await readableAttachment(user, params.attachmentId)),
+);
+
+/** GET /attachments/claw/:attachmentId/download */
+export const clawDownloadAttachment = controller(api.attachments.claw.download, async ({ params, user }, reply) => {
+  await readableAttachment(user, params.attachmentId);
+  return attachmentController.attachmentFile(user, params.attachmentId, undefined, reply);
 });
