@@ -70,16 +70,17 @@ read it. That pair (`mtls-password`) is used for nothing else:
 
 ```bash
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out mtls-password.key
-openssl pkey -in mtls-password.key -pubout -outform DER | base64 | tr -d '\n'   # the public key, one line
+openssl pkey -in mtls-password.key -pubout -out mtls-password.pub
+awk '{printf "%s\\n", $0}' mtls-password.pub   # the public key as one line
 ```
 
 | Where | Value |
 |---|---|
 | Spaces backend | `MTLS_PASSWORD_PRIVATE_KEY` = `mtls-password.key` (KMS-encrypted in prod) |
-| xyne-mtls-auth dashboard, at build time | `VITE_SPACES_PASSWORD_PUBLIC_KEY` = the public key line. Never serve it from the xyne-mtls-auth backend. |
+| xyne-mtls-auth backend | `SPACES_PASSWORD_PUBLIC_KEY` = `mtls-password.pub` (the PEM itself, not a map). The enrollment page gets it from there at each email sign-in. |
 
-To rotate it: append the new private key to `MTLS_PASSWORD_PRIVATE_KEY` and deploy Spaces, build and deploy
-the dashboard with the new public key, then remove the old private key.
+To rotate it: append the new private key to `MTLS_PASSWORD_PRIVATE_KEY` and deploy Spaces, set the
+new `SPACES_PASSWORD_PUBLIC_KEY` on the xyne-mtls-auth backend and restart it, then remove the old private key.
 
 The kid values (`spaces-1`, `claw-1`, `runtime-1`, `spaces-ysweet-1`, `ysweet-1`, `spaces-mtls-1`, `mtls-1`) must match between the private key's
 `*_KEY_ID` and the key name in the receivers' public-key maps.
