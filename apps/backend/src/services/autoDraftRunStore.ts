@@ -27,6 +27,5 @@ export const isAutoDraftRunPending = (run: AutoDraftRunRef): Promise<boolean> =>
 export const claimAutoDraftRun = (run: AutoDraftRunRef): Promise<boolean> =>
   runs.claim(run.runId, run.conversationId, run.channelId);
 
-/** Puts a claimed run back when its draft could not be saved, so it can be sent again. */
-export const releaseAutoDraftRun = (run: AutoDraftRunRef): Promise<void> =>
-  runs.release(run.runId, run.conversationId, run.channelId);
+/** Runs `take` as the only one that handles this run's result; null while another does. */
+export const aloneWithAutoDraftRun = runs.alone;

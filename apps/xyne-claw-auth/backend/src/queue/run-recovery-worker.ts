@@ -1320,6 +1320,8 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
     const isInteractiveApproval = state.sessionContext.responseMode !== "conversation";
     if (isOneShotScheduledConversation(state.dispatchPayload.conversationId) || isInteractiveApproval || isAgentRunUser(state.dispatchPayload.userId)) {
       await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+      // The attempt that found it busy isn't one of the run's tries.
+      state.retriesUsed = Math.max(0, state.retriesUsed - 1);
       const delayMs = isInteractiveApproval ? INTERACTIVE_LOCK_RETRY_DELAY_MS : LOCK_CONTENTION_RETRY_DELAY_MS;
       if (await deferLockContentionRetry(state, delayMs)) {
         return { retried: true, exhausted: false, rootSessionId, retriesUsed: state.retriesUsed, maxRetries: state.maxRetries };

@@ -2024,7 +2024,11 @@ async function redispatchQueuedMessage(msg: QueuedMessage): Promise<void> {
     ...(msg.recordingRefs?.length ? { recordingRefs: msg.recordingRefs } : {}),
     ...(msg.runToolLimit ? { runToolLimit: msg.runToolLimit } : {}),
   };
+  // A run that answers a step can end at once: where its result goes is kept before it starts.
+  const sessionId = own && msg.resultForwardUrl ? crypto.randomUUID() : undefined;
+  if (sessionId) await setSession(sessionId, queuedContext);
   const res = await runFor({
+    ...(sessionId ? { sessionId } : {}),
     userId: msg.userId,
     task: msg.task,
     conversationId: own ? msg.runConversationId! : msg.conversationId,
@@ -2826,6 +2830,7 @@ async function handleAutomationWebhookAs(
       // no interpose) otherwise carries NEITHER forward flag, and a recovery
       // replay of it would be indistinguishable from an interactive run.
       isAutomation: true,
+      ...(runToolLimit ? { runToolLimit } : {}),
       // Carry the automation's forward target through recovery. claw calls back
       // with its own sessionId (misses the Redis session keyed by the dispatch
       // id), so /webhook/result resolves ctx from THIS recovery context. Mirror
@@ -3971,13 +3976,16 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     if (payload.emptyReason === "provider_capacity" && !forwardText.trim()) {
       const retried = await scheduleCapacityRetryIfNeeded(ctx, payload, false).catch(() => false);
       if (spacesResultRoute(ctx.resultForwardUrl)) {
+        // Recovery is done with this run: the retry goes on, or the step is told here.
+        if (deferCompletedRecoveryForEmptyResult) await handleRunCompletion(sessionId, "completed").catch((err) => log.warn(`[webhook/result] recovery not ended for ${sessionId}: ${errMsg(err)}`));
         if (!retried) await forwardResult(ctx.resultForwardUrl, { ...(sessionId ? { sessionId } : {}), status: "failed", error: "The model provider is over capacity." }, "", ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {});
         return;
       }
     }
     const storedText = stored.pendingResponses?.length
       ? stored.pendingResponses.map((pr) => pr.message).join("\n\n")
-      : stripWorkingNote(stored.result ?? "");
+      // An email may well begin with what its writer will do.
+      : ctx.resultForwardUrl.includes("/api/internal/email/") ? stored.result ?? "" : stripWorkingNote(stored.result ?? "");
     await forwardResult(ctx.resultForwardUrl, payload, forwardText, { stored: storedText, ...(ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {}) });
     if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;

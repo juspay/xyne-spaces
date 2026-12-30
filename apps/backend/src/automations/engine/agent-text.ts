@@ -46,8 +46,8 @@ export function assertKept(context: AutomationContext, segments: readonly string
   const step = context.steps[stepId];
   if (!step?.agentTextIn?.length) return;
   // A GET sends no body, and its reply is kept as usual.
-  const noReply = part === 'output' && step.type === 'TRIGGER_WEBHOOK' && step.input?.['method'] !== 'GET' && step.agentTextIn.includes('body') && ['responseBody', 'responseJson'].includes(field);
-  if (noReply || (part === 'input' && step.agentTextIn.includes(field))) throw new Error(agentTextNotKept(segments.join('.')));
+  const noReply = part === 'output' && step.type === 'TRIGGER_WEBHOOK' && step.input?.['method'] !== 'GET' && step.agentTextIn.includes('body') && ['', 'responseBody', 'responseJson'].includes(field);
+  if (noReply || (part === 'input' && (!field || step.agentTextIn.includes(field)))) throw new Error(agentTextNotKept(segments.join('.')));
 }
 
 /** Whether a step's field at `location` (`title`, `headers.X`) takes an agent's text: its `agentTextFields` (else its `unreadableTextFields`) name it. */

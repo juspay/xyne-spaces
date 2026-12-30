@@ -15,6 +15,8 @@ jest.mock('@/services/redisService', () => ({
     getClient: () => ({
       eval: async (_script: string, _keys: number, key: string, value: string) =>
         mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0,
+      set: async (key: string, value: string) => (mockStore.has(key) ? null : (mockStore.set(key, value), 'OK')),
+      del: async (key: string) => mockStore.delete(key),
     }),
   },
 }));
@@ -89,6 +91,18 @@ it.each([
   arrange();
   await send(runId).catch((err: unknown) => expect(err).toMatchObject({ status: 500 }));
   await expect(send(runId)).resolves.toEqual({ success: true });
+});
+
+it('takes one delivery of a result at a time', async () => {
+  const runId = await workflowAgentRuns.registerIn('ws-1', 'exec-1', 'a/b#0', '0', '');
+  let resume = (_outcome: unknown): void => undefined;
+  mockResume.mockImplementationOnce(() => new Promise(resolve => void (resume = resolve)));
+  const first = send(runId);
+  await new Promise(resolve => setImmediate(resolve));
+  await expect(send(runId)).rejects.toMatchObject({ status: 503 });
+  resume({ kind: 'resumed' });
+  await expect(first).resolves.toEqual({ success: true });
+  expect(mockResume).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the run id out of logged URLs', () => {

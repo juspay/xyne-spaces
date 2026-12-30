@@ -525,7 +525,7 @@ export class AutomationExecutor {
             where: { id: runId },
             data: { status: EXTERNAL_WAIT_STATUS },
           });
-          if (err.start) await this.startWaitedFor(runId, err.start, [stepName, ...err.branchPath.map(s => s.stepName)]);
+          if (err.start) await this.startWaitedFor(runId, err.start, err.statePatch?.['waitsFor'], [stepName, ...err.branchPath.map(s => s.stepName)]);
           return { kind: 'paused', atIndex: i, externalRef: err.externalRef };
         }
         const errMessage = err instanceof Error ? err.message : String(err);
@@ -537,11 +537,17 @@ export class AutomationExecutor {
   }
 
   /** Runs a parked step's `start`. A failure fails the step (and those it is nested in), then throws. */
-  private async startWaitedFor(runId: string, start: () => Promise<unknown>, stepNames: string[]): Promise<void> {
+  private async startWaitedFor(runId: string, start: () => Promise<unknown>, waitsFor: unknown, stepNames: string[]): Promise<void> {
     try {
       await start();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // This start's answer is stored already, or the step waits for a later run.
+      const step = await this.readStepData(runId, stepNames[0]!);
+      if (waitsFor && (step['waitsFor'] !== waitsFor || 'agentRawResult' in step)) {
+        logger.warn(`[automations] run ${runId} no longer waits for this start, ignoring its failure: ${message}`);
+        return;
+      }
       // The answer may have come although the start reported a failure: then the run has moved on.
       const failed = await this.prisma.workflowExecution.updateMany({
         where: { id: runId, status: EXTERNAL_WAIT_STATUS },

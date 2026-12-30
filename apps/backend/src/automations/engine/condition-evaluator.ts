@@ -276,7 +276,9 @@ export async function answerUnreadableTextConditions(
         }
         refuseAgentOperand(condition, context);
         const plainHit = list && value.some(item => item === needle);
-        agentLeaves.push({ leaf: condition, texts, plainHit, needle: String(needle), match: list ? { mode: 'equals' } : match });
+        // A value that is missing or an object is in no text.
+        const asked = ['string', 'number', 'boolean'].includes(typeof needle);
+        agentLeaves.push({ leaf: condition, texts: asked ? texts : [], plainHit, needle: String(needle), match: list ? { mode: 'equals' } : match });
         return;
       }
       refuseAgentOperand(condition, context);

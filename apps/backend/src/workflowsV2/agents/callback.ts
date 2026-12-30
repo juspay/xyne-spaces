@@ -76,7 +76,13 @@ export async function handleWorkflowClawCallback(
       throw new ContractError(404, { success: false, error: 'execution not found' });
     }
 
-    const outcome = await resumeWorkflowClawCallback(execution, executionId, nodePath, attempt, turn, payload);
+    // One at a time, and only while the run still waits: a repair or a next turn has a run of its own.
+    const resumed = await workflowAgentRuns.alone(runId, async () =>
+      (await workflowAgentRuns.isPending(runId, executionId, nodePath, ...tryOf(query)))
+        ? resumeWorkflowClawCallback(execution, executionId, nodePath, attempt, turn, payload)
+        : { kind: 'ignored' as const, reason: 'not a waiting run' });
+    if (!resumed) throw new ContractError(503, { success: false, error: 'this result is being taken' });
+    const outcome = resumed.value;
     if (outcome.kind === 'early') throw new ContractError(503, { success: false, error: 'the step is not waiting yet' });
     if (outcome.kind === 'ignored') return { success: true, ignored: outcome.reason };
     // The gate is closed by now, so a run that can't be taken off the record is harmless.

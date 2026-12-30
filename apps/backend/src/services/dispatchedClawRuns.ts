@@ -11,6 +11,9 @@ import { workflowTransitRequired } from '@/workflowsV2/encryption/workflowTransi
 // Outlives a run that waits in claw's queue or is recovered there.
 const RUN_TTL_SECONDS = 24 * 60 * 60;
 
+/** Longer than one result takes to store; after a restart in the middle, it can be sent again. */
+const BUSY_SECONDS = 300;
+
 const CLAIM_LUA = `
 if redis.call('get', KEYS[1]) == ARGV[1] then
   return redis.call('del', KEYS[1])
@@ -51,6 +54,16 @@ export function dispatchedClawRuns(keyPrefix: string) {
     /** Takes a pending run for its result; true for one caller only. */
     async claim(runId: string, ...target: string[]): Promise<boolean> {
       return (await redisService.getClient().eval(CLAIM_LUA, 1, key(runId), JSON.stringify(target))) === 1;
+    },
+    /** Runs `take` as the only one that handles this run's result; null while another does. */
+    async alone<T>(runId: string, take: () => Promise<T>): Promise<{ value: T } | null> {
+      const busy = `${key(runId)}:busy`;
+      if ((await redisService.getClient().set(busy, '1', 'EX', BUSY_SECONDS, 'NX')) !== 'OK') return null;
+      try {
+        return { value: await take() };
+      } finally {
+        await redisService.getClient().del(busy).catch(() => undefined);
+      }
     },
     /** Puts a claimed run back when its result could not be stored, so it can be sent again. */
     release: (runId: string, ...target: string[]): Promise<void> => save(runId, target),

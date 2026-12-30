@@ -65,6 +65,8 @@ const mayPass = (status: number, reason?: string): boolean => status >= 500 || s
   // A data plane of the release before, without this route.
   || (status === 404 && reason === "not found");
 
+const errorOf = async (res: Response): Promise<unknown> => ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+
 export async function processDelivery(job: Pick<Job, "id" | "attemptsMade">, { url, result, agent }: Delivery): Promise<void> {
   const session = `session=${result.sessionId ?? "?"}`;
   let why: string;
@@ -73,12 +75,13 @@ export async function processDelivery(job: Pick<Job, "id" | "attemptsMade">, { u
     const res = await postSpacesResult(new URL(url), result, agent);
     if (res.ok) return;
     // Nothing waits for it (any more): an earlier try was taken, or the step is over.
-    if (res.status === 404 || res.status === 410) {
+    if (res.status === 410 || (res.status === 404 && (await errorOf(res)) === "execution not found")) {
       log.info(`[spaces-result] nothing waits for the result ${session} status=${res.status}`);
       return;
     }
     why = `http_${res.status}`;
-    again = mayPass(res.status);
+    // 404 otherwise: a Spaces of the release before, without this route.
+    again = res.status === 404 || mayPass(res.status);
   } catch (err) {
     why = errMsg(err);
     again = !(err instanceof DataPlaneError) || mayPass(err.status, err.reason);

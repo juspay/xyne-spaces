@@ -413,7 +413,8 @@ describe("an agent's own automation that waited", () => {
     await drain();
     expect(m.dispatched[0]!.who).toMatchObject({ userId: "agent", spacesAgent: "spaces-note" });
     expect(m.dispatched[0]!.who).not.toHaveProperty("browser");
-    expect((await getSession("sess-new"))?.spacesAgent).toBe("spaces-note");
+    // Kept under an id chosen before the start: its result can come at once.
+    expect((await getSession(String(m.dispatched[0]!.body["sessionId"])))?.spacesAgent).toBe("spaces-note");
   });
 
   it("is told to its workflow as failed, not started in the thread, when it names no conversation of its own", async () => {

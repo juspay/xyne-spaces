@@ -631,7 +631,7 @@ export class ConfigValidator {
       return;
     }
 
-    if (resolverKey.endsWith('.input') && outputSchemas.has(sealedInputKey(sourceKey, pathSegments[0] ?? ''))) {
+    if (resolverKey.endsWith('.input') && (pathSegments[0] ? outputSchemas.has(sealedInputKey(sourceKey, pathSegments[0])) : [...outputSchemas.keys()].some(key => key.startsWith(`${sourceKey}.input.`) && key.endsWith(':sealed')))) {
       issues.push({ path: location, code: ValidationIssueCode.TYPE_MISMATCH, message: agentTextNotKept(refPath) });
       return;
     }

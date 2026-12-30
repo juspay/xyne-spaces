@@ -18,6 +18,8 @@ jest.mock('@/services/redisService', () => ({
     getClient: () => ({
       eval: async (_script: string, _keys: number, key: string, value: string) =>
         mockStore.get(key) === value && mockStore.delete(key) ? 1 : 0,
+      set: async (key: string, value: string) => (mockStore.has(key) ? null : (mockStore.set(key, value), 'OK')),
+      del: async (key: string) => mockStore.delete(key),
     }),
   },
 }));
@@ -100,6 +102,18 @@ describe('handleAutoDraftCallback', () => {
     const runId = await dispatch();
     persist.mockRejectedValueOnce(new Error('db down'));
     await expect(handleAutoDraftCallback({ ...thread, runId }, completed)).rejects.toMatchObject({ status: 500 });
+    await expect(handleAutoDraftCallback({ ...thread, runId }, completed)).resolves.toMatchObject({ persisted: true });
+  });
+
+  it('asks for a draft again while an earlier delivery of it is being saved', async () => {
+    const runId = await dispatch();
+    let fail = (_err: Error): void => undefined;
+    persist.mockImplementationOnce(() => new Promise((_resolve, reject) => void (fail = reject)));
+    const first = handleAutoDraftCallback({ ...thread, runId }, completed);
+    await new Promise(resolve => setImmediate(resolve));
+    await expect(handleAutoDraftCallback({ ...thread, runId }, completed)).rejects.toMatchObject({ status: 503 });
+    fail(new Error('db down'));
+    await expect(first).rejects.toMatchObject({ status: 500 });
     await expect(handleAutoDraftCallback({ ...thread, runId }, completed)).resolves.toMatchObject({ persisted: true });
   });
 

@@ -79,9 +79,10 @@ describe("a result for a waiting step", () => {
   });
 
   it("is tried again after an error that may pass", async () => {
-    mocks.post.mockRejectedValueOnce(new Error("no connection")).mockResolvedValueOnce(said(502));
+    mocks.post.mockRejectedValueOnce(new Error("no connection")).mockResolvedValueOnce(said(502)).mockResolvedValueOnce(said(404));
     await expect(run()).rejects.toThrow("no connection");
     await expect(run()).rejects.toThrow("http_502");
+    await expect(run()).rejects.toThrow("http_404");
     for (const err of [new DataPlaneError(503, "down"), new DataPlaneError(409, "old manifest", "stale-manifest"), new DataPlaneError(404, "no route", "not found")]) {
       mocks.seal.mockRejectedValueOnce(err);
       await expect(run()).rejects.toThrow(err.message);
@@ -89,8 +90,8 @@ describe("a result for a waiting step", () => {
     expect([...mocks.jobs.keys()]).toEqual(["result-r-1"]);
   });
 
-  it.each([404, 410])("is done when nothing waits for it (%i)", async (status) => {
-    mocks.post.mockResolvedValue(said(status));
+  it.each([[404, { error: "execution not found" }], [410, {}]])("is done when nothing waits for it (%i)", async (status, body) => {
+    mocks.post.mockResolvedValue(new Response(JSON.stringify(body), { status }));
     await run();
     expect(mocks.jobs.size).toBe(1);
   });
