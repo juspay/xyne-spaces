@@ -34,6 +34,7 @@ import {
   verifyEmailRegistration,
   WorkspaceSummary,
 } from '../services/AuthServices';
+import { ServerWordedError } from '../services/http/request-errors';
 import type {
   AuthExchangeResult,
   CommunityJoinResult,
@@ -1248,7 +1249,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     });
 
     if (!authResponse.success) {
-      throw new Error(authResponse.message || 'Backend authentication failed');
+      throw new ServerWordedError(authResponse.message || 'Backend authentication failed');
     }
 
     // A community was picked before signing in, so complete that join instead of dropping the user
