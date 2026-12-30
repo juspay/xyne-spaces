@@ -4,15 +4,15 @@ import { TagMethod } from '@xyne/shared';
 import { showMessageToast } from '@/src/utils/toast';
 
 import { callDetailService } from '../services/call-detail-service';
+import { callLabelCache, callLabelsInFlight } from '../utils/call-detail-caches';
 
 interface ResolvedLabel {
   name: string;
   method: TagMethod;
 }
 
-/** Tag id → name + method, shared across mounts so reopening a call never refetches. */
-const tagCache = new Map<string, ResolvedLabel>();
-const inFlight = new Map<string, Promise<void>>();
+const tagCache: Map<string, ResolvedLabel> = callLabelCache;
+const inFlight = callLabelsInFlight;
 
 async function resolveTags(ids: readonly string[]): Promise<void> {
   const missing = ids.filter(id => !tagCache.has(id) && !inFlight.has(id));

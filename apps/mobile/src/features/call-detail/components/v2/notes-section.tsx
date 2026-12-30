@@ -214,6 +214,13 @@ function CanvasNotes({
   );
 
   if (document.status === 'loading') return <NotesShimmer />;
+  if (document.status === 'denied') {
+    return (
+      <Text className='text-body-sm font-spaces-normal text-spaces-muted'>
+        {"You don't have access to these notes."}
+      </Text>
+    );
+  }
   if (document.status === 'ready') {
     return (
       <View className='gap-4'>

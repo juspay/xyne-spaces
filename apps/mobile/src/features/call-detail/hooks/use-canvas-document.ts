@@ -5,6 +5,7 @@ import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
 
 import { callDetailService } from '../services/call-detail-service';
+import { canvasDocumentCache } from '../utils/call-detail-caches';
 import {
   blocksFromBlockNoteJson,
   blocksFromYFragment,
@@ -13,7 +14,8 @@ import {
   type CanvasBlock,
 } from '../utils/canvas-document';
 
-export type CanvasDocumentStatus = 'loading' | 'ready' | 'empty' | 'error';
+/** `denied`: the viewer can no longer see this canvas, so nothing kept of it is shown. */
+export type CanvasDocumentStatus = 'loading' | 'ready' | 'empty' | 'error' | 'denied';
 
 export interface CanvasDocumentState {
   status: CanvasDocumentStatus;
@@ -24,8 +26,13 @@ export interface CanvasDocumentState {
   reload: () => void;
 }
 
-/** Keyed `${canvasId}:${nonce}` — a regenerated summary reuses its canvas id. */
-const yDocCache = new Map<string, CanvasBlock[]>();
+const yDocCache = canvasDocumentCache;
+
+function forgetCanvas(canvasId: string): void {
+  for (const key of yDocCache.keys()) {
+    if (key.startsWith(`${canvasId}:`)) yDocCache.delete(key);
+  }
+}
 
 async function loadCollaborativeBlocks(canvasId: string): Promise<CanvasBlock[] | null> {
   const update = await callDetailService.fetchCanvasYjsUpdate(canvasId);
@@ -67,7 +74,9 @@ export function useCanvasDocument(canvasId: string, nonce = 0): CanvasDocumentSt
   const isCollaborative = Boolean(
     (canvasRow as { isCollaborative?: boolean } | undefined)?.isCollaborative,
   );
-  const needsRemote = !hasStoredContent && (isCollaborative || canvasDetails.type === 'complete');
+  const isDenied = canvasDetails.type === 'complete' && !canvasRow;
+  const needsRemote =
+    !isDenied && !hasStoredContent && (isCollaborative || canvasDetails.type === 'complete');
 
   useEffect(() => {
     if (!canvasId || !needsRemote) return;
@@ -102,8 +111,15 @@ export function useCanvasDocument(canvasId: string, nonce = 0): CanvasDocumentSt
 
   const reload = (): void => setReloadTick(tick => tick + 1);
   const title = (canvasRow as { title?: string } | undefined)?.title ?? null;
-  const isDenied = canvasDetails.type === 'complete' && !canvasRow;
 
+  useEffect(() => {
+    if (isDenied) forgetCanvas(canvasId);
+  }, [canvasId, isDenied]);
+
+  // Access was refused: never what was loaded before it was.
+  if (isDenied) {
+    return { status: 'denied', blocks: [], title: null, isDenied, reload };
+  }
   if (hasStoredContent) {
     return { status: 'ready', blocks: storedBlocks, title, isDenied: false, reload };
   }
