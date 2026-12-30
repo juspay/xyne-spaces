@@ -5,18 +5,17 @@ export const channelAccessScope = (workspaceId: string, userId: string): string 
   `${workspaceId}:${userId}`;
 
 /**
- * Whether saved channel pictures must go: a channel seen before is missing now (left, removed or
- * deleted), or nothing was noted yet for this account and workspace, so earlier losses can't be
- * ruled out. A stale list can only make this true too often, which costs a download, never a miss.
+ * The channels seen before that are missing now (left, removed or deleted). Null when nothing was
+ * noted yet for this account and workspace, so earlier losses can't be ruled out.
  */
-export const hasLostChannels = (
+export const listLostChannels = (
   seen: SeenChannels | null,
   scope: string,
   ids: readonly string[],
-): boolean => {
-  if (!seen || seen.scope !== scope || !Array.isArray(seen.ids)) return true;
+): string[] | null => {
+  if (!seen || seen.scope !== scope || !Array.isArray(seen.ids)) return null;
   const current = new Set(ids);
-  return seen.ids.some(id => !current.has(id));
+  return seen.ids.filter(id => !current.has(id));
 };
 
 /** The list to keep, or null when it is the one already kept. */
