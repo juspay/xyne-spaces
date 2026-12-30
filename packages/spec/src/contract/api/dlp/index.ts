@@ -250,7 +250,8 @@ const shareConversationBody: z.ZodType<DlpShareConversationBody, DlpShareConvers
 const requestAccessBodyShape = z.object({
   entityType: DLP_ENTITY_TYPE,
   entityId: z.string().min(1),
-  token: z.string().min(1).max(256),
+  /** The one token access is asked for, as the reveal call sends its tokens: a list, here of exactly one. */
+  tokens: z.array(z.string().min(1).max(256)).length(1),
   reason: z.string().trim().max(500).optional(),
   preview: z.boolean().optional(),
 });
