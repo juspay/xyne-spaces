@@ -146,7 +146,7 @@ class TranscriptionAgentController {
    * The agent calls this after LiveKit hands it a job and before it joins the room. It carries what
    * the split pipeline's other services open, and gets no key of its own, whatever the call.
    * Only a dispatch this backend created (recorded in Redis at dispatch time) gets a
-   * session, bound to the first public key that claims it: a stolen agent API key can't open a
+   * session, bound to the first public key that claims it: a stolen agent key can't open a
    * call on its own, and LiveKit can't invent a dispatch. Retries with the same key get the same
    * answer. `sessionToken` is what the agent's later requests for this call must carry.
    * The caller sends every answer with `Cache-Control: no-store`.
