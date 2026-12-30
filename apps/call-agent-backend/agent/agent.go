@@ -108,6 +108,25 @@ func Dial(ctx context.Context, to Service, path string, timeout time.Duration) (
 	return conn, err
 }
 
+// Ask sends `in` on a websocket where each message is answered once, and reads the answer into `out`,
+// each within `timeout`. An `{type: "error"}` answer is an error.
+func Ask(conn *websocket.Conn, timeout time.Duration, in, out any) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	_ = conn.SetReadDeadline(time.Now().Add(timeout))
+	if err := conn.WriteJSON(in); err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if err := conn.ReadJSON(&raw); err != nil {
+		return err
+	}
+	var refused struct{ Type, Error string }
+	if json.Unmarshal(raw, &refused) == nil && refused.Type == "error" {
+		return errors.New("refused: " + refused.Error)
+	}
+	return json.Unmarshal(raw, out)
+}
+
 // CloseSocket says goodbye and closes the websocket.
 func CloseSocket(conn *websocket.Conn) {
 	bye := websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")

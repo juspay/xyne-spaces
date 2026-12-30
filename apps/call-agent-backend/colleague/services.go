@@ -3,8 +3,6 @@ package colleague
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -79,23 +77,7 @@ func (s *services) renew(ctx context.Context, grant string, lines []string) (out
 // asker is a websocket where each message is answered once.
 type asker struct{ conn *websocket.Conn }
 
-// ask sends `in` and reads its answer into `out`; an `{type: "error"}` answer is an error.
-func (a asker) ask(in, out any) error {
-	_ = a.conn.SetWriteDeadline(time.Now().Add(socketTimeout))
-	_ = a.conn.SetReadDeadline(time.Now().Add(socketTimeout))
-	if err := a.conn.WriteJSON(in); err != nil {
-		return err
-	}
-	var raw json.RawMessage
-	if err := a.conn.ReadJSON(&raw); err != nil {
-		return err
-	}
-	var refused struct{ Type, Error string }
-	if json.Unmarshal(raw, &refused) == nil && refused.Type == "error" {
-		return errors.New("refused: " + refused.Error)
-	}
-	return json.Unmarshal(raw, out)
-}
+func (a asker) ask(in, out any) error { return agent.Ask(a.conn, socketTimeout, in, out) }
 
 // open dials `path` and sends the first message: nil, and nothing left open, when either fails.
 func open(ctx context.Context, to service, path string, first any) (asker, error) {

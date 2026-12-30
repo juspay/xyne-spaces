@@ -327,6 +327,14 @@ func TestTheMicrophoneEndsSpeechWhenItGoesQuiet(t *testing.T) {
 	if m.add(gen, 4, 3840, []byte{1}, nil) {
 		t.Fatal("an old generation's reader stops")
 	}
+	// While nothing takes its frames, it keeps only the latest.
+	_, gen = m.target()
+	for i := range maxMicFrames + 100 {
+		m.add(gen, uint16(i), uint32(i*960), []byte{1}, nil)
+	}
+	if fs, _ := m.take(); len(fs) != maxMicFrames || fs[0].Seq != 100 || fs[len(fs)-1].Seq != maxMicFrames+99 {
+		t.Fatalf("kept %d frames, %d to %d", len(fs), fs[0].Seq, fs[len(fs)-1].Seq)
+	}
 }
 
 func TestMingOpensWhenSomeoneFirstTakesControlAndGreetsThem(t *testing.T) {
@@ -416,7 +424,7 @@ func quietGateway(t *testing.T) *fake {
 	})
 }
 
-func TestAReplyAskedForIsStoppedIfItStartsTooLate(t *testing.T) {
+func TestAReplyAskedForIsStoppedIfItStartsTooLateOrNever(t *testing.T) {
 	gateway := quietGateway(t)
 	c := relay(t, mediaFake(t, nil), gateway, nil)
 	drain(t, c, func() bool { return len(gateway.kinds()) == 2 })
@@ -434,6 +442,11 @@ func TestAReplyAskedForIsStoppedIfItStartsTooLate(t *testing.T) {
 		if got := gateway.kinds(); got[len(got)-1] != "cancel" || !c.cancelled[name] || c.replying != "" || !c.requested.IsZero() {
 			t.Fatalf("%s: gateway got %v", name, got)
 		}
+	}
+	// One that never starts loses its session.
+	c.requested = time.Now().Add(-replyTimeout - time.Second)
+	if c.tick(); !c.broken {
+		t.Fatal("still waiting for a reply that never started")
 	}
 }
 
@@ -474,59 +487,36 @@ func TestAGreetingWaitsForTheReplyAskedBeforeIt(t *testing.T) {
 	}
 }
 
-func TestTheMicrophoneKeepsOnlyItsLatestFramesWhileNothingTakesThem(t *testing.T) {
-	m := &mic{}
-	m.follow(&asha)
-	_, gen := m.target()
-	for i := range maxMicFrames + 100 {
-		m.add(gen, uint16(i), uint32(i*960), []byte{1}, nil)
-	}
-	fs, _ := m.take()
-	if len(fs) != maxMicFrames || fs[0].Seq != 100 || fs[len(fs)-1].Seq != maxMicFrames+99 {
-		t.Fatalf("kept %d frames, %d to %d", len(fs), fs[0].Seq, fs[len(fs)-1].Seq)
-	}
-}
-
-func TestAReplyThatNeverStartsLosesItsSession(t *testing.T) {
-	c := relay(t, mediaFake(t, nil), gatewayFake(t), nil)
-	c.requested = time.Now().Add(-replyTimeout - time.Second)
-	c.tick()
-	if !c.broken {
-		t.Fatal("still waiting")
+// closed waits until the colleague has closed each fake's socket.
+func closed(t *testing.T, fakes ...*fake) {
+	t.Helper()
+	for _, f := range fakes {
+		select {
+		case <-f.gone:
+		case <-time.After(time.Second):
+			t.Fatal("left open")
+		}
 	}
 }
 
-func TestACallThatEndsWhileASessionOpensClosesIt(t *testing.T) {
+func TestNothingIsLeftOpenWhenTheCallEndsOrASocketIsRefused(t *testing.T) {
+	// The call is over by the time the session is open: it is closed, not left open behind it.
 	gateway, media := gatewayFake(t), mediaFake(t, nil)
 	c := idle(t, media, gateway, nil)
-	// The call is over by the time the session is open: it is closed, not left open behind it.
 	c.mu.Lock()
 	c.over = true
 	c.mu.Unlock()
 	c.open(c.first)
-	for _, f := range []*fake{gateway, media, media.answers} {
-		select {
-		case <-f.gone:
-		case <-time.After(time.Second):
-			t.Fatal("left open")
-		}
-	}
-}
+	closed(t, gateway, media, media.answers)
 
-func TestASessionTheEncryptionServiceRefusesLeavesNothingOpen(t *testing.T) {
-	gateway, media := gatewayFake(t), mediaFake(t, nil)
+	// The encryption service refuses the last socket: the other two are closed.
+	gateway, media = gatewayFake(t), mediaFake(t, nil)
 	media.answers = socket(t, func(_ *fake, m map[string]any) []any {
 		return []any{map[string]any{"type": "error", "error": "the grant has expired"}}
 	})
-	c := idle(t, media, gateway, nil)
+	c = idle(t, media, gateway, nil)
 	if o := c.dial(voice{GatewayTicket: "1.t"}); o.err == nil || o.gateway != nil || o.media != nil || o.answers != nil {
 		t.Fatalf("opened: %+v", o)
 	}
-	for _, f := range []*fake{gateway, media, media.answers} {
-		select {
-		case <-f.gone:
-		case <-time.After(time.Second):
-			t.Fatal("left open")
-		}
-	}
+	closed(t, gateway, media, media.answers)
 }

@@ -122,11 +122,7 @@ func (s *services) openStream(ctx context.Context, callID string) (*stream, erro
 
 // send has the media service listen to `a`. After an error the stream is of no more use.
 func (s *stream) send(a audio) (out heard, err error) {
-	_ = s.conn.SetWriteDeadline(time.Now().Add(mediaTimeout))
-	_ = s.conn.SetReadDeadline(time.Now().Add(mediaTimeout))
-	if err = s.conn.WriteJSON(a); err == nil {
-		err = s.conn.ReadJSON(&out)
-	}
+	err = agent.Ask(s.conn, mediaTimeout, a, &out)
 	return out, err
 }
 
