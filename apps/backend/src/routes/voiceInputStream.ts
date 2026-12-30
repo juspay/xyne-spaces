@@ -20,12 +20,18 @@ const openSessions = new Map<string, number>();
 // (cookies ride along on the WS handshake) and stream audio/results under their
 // identity. Require the handshake's Origin to be one of our own allowed origins,
 // same allowlist the HTTP CORS middleware uses.
-function isAllowedOrigin(req: IncomingMessage): boolean {
+export function isAllowedOrigin(req: IncomingMessage): boolean {
   const origin = req.headers.origin;
   return !!origin && config.cors.origin.includes(origin);
 }
 
-async function authenticateUpgrade(req: IncomingMessage): Promise<VoiceInputUser | null> {
+/** The user of a WebSocket upgrade, from its session cookie, as the HTTP routes authenticate. */
+export async function authenticateUpgrade(
+  req: IncomingMessage,
+  path: string = VOICE_STREAM_PATH,
+  // A browser's WebSocket cannot send x-workspace-id; the token is still verified against it.
+  workspaceId?: string,
+): Promise<VoiceInputUser | null> {
   const cookies: Record<string, string> = {};
   const cookieHeader = req.headers.cookie;
   if (cookieHeader) {
@@ -44,13 +50,13 @@ async function authenticateUpgrade(req: IncomingMessage): Promise<VoiceInputUser
   }
 
   const fakeReq = {
-    headers: req.headers,
+    headers: workspaceId ? { ...req.headers, 'x-workspace-id': workspaceId } : req.headers,
     cookies,
     ip: (req.socket as Socket & { remoteAddress?: string })?.remoteAddress ?? 'unknown',
     hostname: (req.headers.host ?? 'unknown').split(':')[0],
     get: (h: string) => (req.headers as Record<string, string | undefined>)[h.toLowerCase()],
     method: 'GET',
-    path: VOICE_STREAM_PATH,
+    path,
     body: {},
   } as any;
 
@@ -191,6 +197,9 @@ export function attachVoiceInputStreamHandler(httpServer: HttpServer): void {
       return;
     }
 
+    // A client that leaves during the checks below must not raise an uncaught error.
+    const onEarlyError = (): void => void socket.destroy();
+    socket.on('error', onEarlyError);
     void (async () => {
       try {
         const authed = await authenticateUpgrade(req);
@@ -211,6 +220,7 @@ export function attachVoiceInputStreamHandler(httpServer: HttpServer): void {
           params.get('format') === 'pcm16' &&
           config.voiceInputStream.provider === 'elevenlabs' &&
           !!config.elevenLabs.apiKey;
+        socket.off('error', onEarlyError);
         wss.handleUpgrade(req, socket, head, ws => {
           openSessions.set(authed.userId, (openSessions.get(authed.userId) ?? 0) + 1);
           ws.once('close', () => {

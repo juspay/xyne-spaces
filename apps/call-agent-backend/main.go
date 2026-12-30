@@ -81,6 +81,8 @@ func main() {
 		}
 		rw.Write([]byte("ok"))
 	})
+	// The backend's socket for a Scribe recording: its audio without a LiveKit room.
+	http.Handle("/recordings/", agent.Recordings(ctx, need("TRANSCRIPTION_AGENT_API_KEY"), w.reserve))
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"

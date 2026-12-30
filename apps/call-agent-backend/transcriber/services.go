@@ -82,6 +82,7 @@ type frame struct {
 	TS      uint32 `json:"ts"`
 	Payload []byte `json:"payload"`
 	arrived time.Time
+	spoken  time.Time // when it was said, if it was held on its way here; zero: when it arrived
 }
 
 // audio is one message to the media service.

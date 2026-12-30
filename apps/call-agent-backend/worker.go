@@ -29,12 +29,19 @@ type worker struct {
 	mu         sync.Mutex
 	conn       *websocket.Conn
 	calls      map[string]func() // by job id: ends the call
+	recordings int               // recordings on the backend's socket, which count as calls
+	stopping   bool              // run is waiting for the calls: no more recordings
 	running    sync.WaitGroup
 }
 
 // run works until ctx ends, then waits for its calls to store what they have in hand.
 func (w *worker) run(ctx context.Context) {
-	defer w.running.Wait()
+	defer func() {
+		w.mu.Lock()
+		w.stopping = true
+		w.mu.Unlock()
+		w.running.Wait()
+	}()
 	for backoff := time.Second; ctx.Err() == nil; backoff = min(backoff*2, 30*time.Second) {
 		if err := w.session(ctx); err != nil {
 			slog.Warn("worker_disconnected", "error", err, "retry_in", backoff)
@@ -149,7 +156,28 @@ func (w *worker) start(ctx context.Context, a *livekit.JobAssignment) {
 func (w *worker) active() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return len(w.calls)
+	return len(w.calls) + w.recordings
+}
+
+// reserve holds a place for a recording on the backend's socket; ok is false when the pod is full.
+// run waits for it, as for a job.
+func (w *worker) reserve() (release func(), ok bool) {
+	w.mu.Lock()
+	if w.stopping || len(w.calls)+w.recordings >= w.cfg.maxCalls {
+		w.mu.Unlock()
+		return nil, false
+	}
+	w.recordings++
+	w.running.Add(1)
+	w.mu.Unlock()
+	w.reportStatus()
+	return sync.OnceFunc(func() {
+		w.mu.Lock()
+		w.recordings--
+		w.mu.Unlock()
+		w.running.Done()
+		w.reportStatus()
+	}), true
 }
 
 func (w *worker) reportStatus() {

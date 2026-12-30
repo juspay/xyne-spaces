@@ -12,6 +12,9 @@ import {
   type RemoteParticipant,
 } from 'livekit-client';
 import { recordingService } from '../services/Recording/recordingService';
+import { startSocketRecording, type SocketRecording } from '../services/Recording/socketRecorder';
+import { deriveFrameKey } from '../services/Recording/frameCrypto';
+import { openCallKey } from '../utils/callKey';
 import {
   applyRoomEncryption,
   attachRoomEncryption,
@@ -31,6 +34,18 @@ import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer';
 
 let transcriptUnsubscribe: (() => void) | null = null;
 let transcriptIdCounter = 0;
+// The recording sent over the backend's socket, when it has no room.
+let socketRecording: SocketRecording | null = null;
+// The last one's stop, until the backend has it.
+let socketStop: Promise<unknown> = Promise.resolve();
+
+/** The microphone of a recording on the socket, for its level; a room has its own. */
+export const socketMicrophone = (): MediaStreamTrack | undefined => socketRecording?.microphone();
+
+/** Resolves once the backend has a stopped socket recording's last audio, or after `withinMs`. */
+export async function waitForSocketStop(withinMs: number): Promise<void> {
+  await Promise.race([socketStop, new Promise(resolve => setTimeout(resolve, withinMs))]);
+}
 // `Room.disconnect()` emits Disconnected asynchronously. Mark a normal user
 // stop first so its callback cannot be mistaken for a server-side failure.
 const intentionallyDisconnectedRooms = new WeakSet<Room>();
@@ -51,6 +66,51 @@ if (typeof window !== 'undefined') {
   for (const event of ['beforeunload', 'pagehide', 'freeze']) {
     window.addEventListener(event, markPageUnloading);
   }
+}
+
+/** Adds a caption the agent sent: `{ text, user, participantIdentity, spokenAt, timestamp }` JSON. */
+function addTranscriptPayload(payload: Uint8Array): void {
+  try {
+    const data = JSON.parse(new TextDecoder().decode(payload)) as {
+      text?: string;
+      user?: string;
+      participantIdentity?: string;
+      spokenAt?: number;
+      timestamp?: number;
+    };
+
+    if (!data.text || typeof data.text !== 'string') return;
+
+    transcriptIdCounter += 1;
+    const entry: TranscriptEntry = {
+      id: transcriptIdCounter,
+      speaker: data.user || 'Unknown',
+      text: data.text,
+      timestamp: normalizeTimestamp(data.timestamp),
+      participantIdentity: data.participantIdentity || '',
+      spokenAt: normalizeTimestamp(data.spokenAt),
+    };
+
+    recordingStore.send({ type: 'addTranscript', entry });
+  } catch {
+    // Silently ignore malformed data
+  }
+}
+
+/** Ends the recording with an error, unless it is already over or the page is closing. */
+function failActiveRecording(message: string, isCurrent: () => boolean): void {
+  if (pageUnloading) return;
+  const current = recordingStore.getSnapshot().context;
+  if (!isCurrent() || !ACTIVE_STATUSES.has(current.status)) return;
+  logger.error(Event.RECORDING_ERROR, { error: message });
+  toast.error('Recording stopped', {
+    description:
+      current.transport === 'socket'
+        ? `${message}. What was transcribed until then is in your recordings.`
+        : 'We could not save this recording. Please try again.',
+    duration: 6000,
+  });
+  recordingStore.send({ type: 'error', error: message });
 }
 
 export interface TranscriptEntry {
@@ -82,6 +142,8 @@ export const DEFAULT_NOTES_TITLE = 'Untitled Notes';
 
 export interface RecordingState {
   room: Room | null;
+  /** How the audio leaves: a LiveKit room, or the backend's socket (microphone only). */
+  transport: 'livekit' | 'socket' | null;
   externalId: string | null;
   channelId: string | null;
   title: string | null;
@@ -120,6 +182,7 @@ export interface RecordingState {
 
 const initialContext: RecordingState = {
   room: null,
+  transport: null,
   externalId: null,
   channelId: null,
   title: null,
@@ -226,6 +289,41 @@ export const recordingStore = createStore({
           ...(threadChannelId ? { channelId: threadChannelId } : {}),
         })
         .then(async session => {
+          if (session.streamPath && session.encryption) {
+            const { streamPath } = session;
+            const frameKey = await deriveFrameKey(
+              openCallKey(session.encryption, session.externalId),
+            );
+            let recording: SocketRecording | null = null;
+            recording = await startSocketRecording({
+              streamPath,
+              frameKey,
+              // Its last captions come after a stop, when another recording may be on.
+              onCaption: payload => {
+                if (socketRecording === recording) addTranscriptPayload(payload);
+              },
+              onFailure: message =>
+                failActiveRecording(
+                  message,
+                  () => recording !== null && socketRecording === recording,
+                ),
+            });
+            socketRecording = recording;
+            recordingStore.send({
+              type: 'recordingStarted',
+              room: null,
+              externalId: session.externalId,
+              channelId: session.channelId,
+              notesCanvasId: session.notesCanvasId,
+              startTime: session.startTime,
+              defaultLayout,
+            });
+            if (recordingStore.getSnapshot().context.pendingStop) {
+              recordingStore.send({ type: 'stopRecording' });
+            }
+            return;
+          }
+
           // Create LiveKit room; an end-to-end encrypted recording joins with the call key,
           // which must be in the key provider before the first frame goes out.
           const encryption = session.encryption ? createRoomEncryptionOptions() : null;
@@ -290,7 +388,7 @@ export const recordingStore = createStore({
     recordingStarted: (
       context,
       event: {
-        room: Room;
+        room: Room | null;
         externalId: string;
         channelId: string | null;
         notesCanvasId: string;
@@ -304,6 +402,27 @@ export const recordingStore = createStore({
       if (transcriptUnsubscribe) {
         transcriptUnsubscribe();
         transcriptUnsubscribe = null;
+      }
+
+      if (!room) {
+        // The socket recording delivers captions itself.
+        playAudio(AUDIO_PATHS.RECORDING_START);
+        return {
+          ...context,
+          room: null,
+          transport: 'socket',
+          externalId: event.externalId,
+          channelId: event.channelId,
+          notesCanvasId: event.notesCanvasId,
+          startTime: event.startTime,
+          pauseStartedAt: null,
+          accumulatedPausedMs: 0,
+          status: 'recording',
+          isRecording: true,
+          error: null,
+          activeLayout: defaultLayout,
+          agentLeft: false,
+        };
       }
 
       // Set up transcript subscription directly in the store
@@ -340,19 +459,10 @@ export const recordingStore = createStore({
 
       const handleRoomDisconnected = (): void => {
         if (intentionallyDisconnectedRooms.delete(room)) return;
-        if (pageUnloading) return;
-
-        const current = recordingStore.getSnapshot().context;
-        if (current.room !== room || !ACTIVE_STATUSES.has(current.status)) return;
-
-        const message =
-          'Recording stopped because its session was disconnected and could not be saved.';
-        logger.error(Event.RECORDING_ERROR, { error: message });
-        toast.error('Recording stopped', {
-          description: 'We could not save this recording. Please try again.',
-          duration: 6000,
-        });
-        recordingStore.send({ type: 'error', error: message });
+        failActiveRecording(
+          'Recording stopped because its session was disconnected and could not be saved.',
+          () => recordingStore.getSnapshot().context.room === room,
+        );
       };
 
       const handleRoomMetadataChanged = (metadata: string): void => {
@@ -383,34 +493,7 @@ export const recordingStore = createStore({
         topic?: string,
       ): void => {
         if (topic !== 'transcriptions') return;
-
-        try {
-          const decoder = new TextDecoder();
-          const jsonStr = decoder.decode(payload);
-          const data = JSON.parse(jsonStr) as {
-            text?: string;
-            user?: string;
-            participantIdentity?: string;
-            spokenAt?: number;
-            timestamp?: number;
-          };
-
-          if (!data.text || typeof data.text !== 'string') return;
-
-          transcriptIdCounter += 1;
-          const entry: TranscriptEntry = {
-            id: transcriptIdCounter,
-            speaker: data.user || 'Unknown',
-            text: data.text,
-            timestamp: normalizeTimestamp(data.timestamp),
-            participantIdentity: data.participantIdentity || '',
-            spokenAt: normalizeTimestamp(data.spokenAt),
-          };
-
-          recordingStore.send({ type: 'addTranscript', entry });
-        } catch {
-          // Silently ignore malformed data
-        }
+        addTranscriptPayload(payload);
       };
 
       const handleLocalTracksChanged = (): void => {
@@ -441,6 +524,7 @@ export const recordingStore = createStore({
       return {
         ...context,
         room: event.room,
+        transport: 'livekit',
         externalId: event.externalId,
         channelId: event.channelId,
         notesCanvasId: event.notesCanvasId,
@@ -459,6 +543,7 @@ export const recordingStore = createStore({
       if (context.status !== 'recording') return context;
 
       const pauseStartedAt = Date.now();
+      socketRecording?.pause();
       if (context.room) {
         void context.room.localParticipant.setMicrophoneEnabled(false);
         setLocalVideoMuted(context.room, true);
@@ -478,6 +563,7 @@ export const recordingStore = createStore({
       if (context.status !== 'paused') return context;
 
       const resumedAt = Date.now();
+      socketRecording?.resume();
       if (context.room) {
         void context.room.localParticipant.setMicrophoneEnabled(true);
         setLocalVideoMuted(context.room, false);
@@ -498,7 +584,7 @@ export const recordingStore = createStore({
     syncLocalMedia: (context, event: { room: Room }): RecordingState =>
       context.room === event.room ? { ...context, ...getLocalVideoState(event.room) } : context,
 
-    stopRecording: (context, event?: { silent?: boolean }): RecordingState => {
+    stopRecording: (context, event?: { silent?: boolean; immediate?: boolean }): RecordingState => {
       const durationMs = context.startTime
         ? calculateRecordingElapsedMs(
             context.startTime,
@@ -511,6 +597,22 @@ export const recordingStore = createStore({
       if (context.room) {
         intentionallyDisconnectedRooms.add(context.room);
         void context.room.disconnect();
+      }
+      if (socketRecording) {
+        const { received, stored } = socketRecording.stop(event?.immediate);
+        socketStop = received.catch(() => undefined);
+        // The backend ends the recording either way.
+        stored.catch((error: unknown) => {
+          logger.error(Event.RECORDING_ERROR, {
+            error: error instanceof Error ? error.message : 'Stopping the recording failed',
+          });
+          if (pageUnloading) return;
+          toast.error('The end of your recording may be missing', {
+            description: 'We could not confirm that the last words were saved.',
+            duration: 6000,
+          });
+        });
+        socketRecording = null;
       }
 
       // Cleanup transcript subscription
@@ -538,6 +640,7 @@ export const recordingStore = createStore({
       // Reset state
       return {
         room: null,
+        transport: null,
         externalId: null,
         channelId: null,
         title: null,
@@ -577,6 +680,8 @@ export const recordingStore = createStore({
       if (context.room) {
         void context.room.disconnect();
       }
+      socketRecording?.close();
+      socketRecording = null;
 
       // Cleanup transcript subscription
       if (transcriptUnsubscribe) {
@@ -609,6 +714,7 @@ export const recordingStore = createStore({
 
       return {
         room: null,
+        transport: null,
         externalId: null,
         channelId: null,
         title: null,

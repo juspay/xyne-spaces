@@ -76,7 +76,8 @@ export function useRecordingConnectionState(
         reason: 'browser_offline',
         recordingStatus,
       });
-      if (isActive) {
+      // Without a room, the socket recorder reconnects by itself and says when it cannot.
+      if (isActive && room) {
         setRoomConnectionState(ConnectionState.Reconnecting);
       }
     };

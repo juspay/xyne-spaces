@@ -23,6 +23,7 @@ import { acquireSummaryGenerationLock } from '@/utils/summaryGenerationLock';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 import { livekitService } from '@/services/liveKitService';
+import { isLiveSocketRecording } from '@/services/socketRecordingLiveness';
 import { callSideEffectService } from '@/services/callSideEffectService';
 import { recurringCallService } from '@/services/recurringCallService';
 import { scheduledCallNotificationService } from '@/services/scheduledCallNotificationService';
@@ -312,6 +313,10 @@ class CallAdminService {
    * ended out from under them.
    */
   async forceEnd(call: DbCall): Promise<void> {
+    // It has no room to look up.
+    if (isLiveSocketRecording(call)) {
+      throw new CallAdminError('The recording is still running. Stop it from the app that records it.', 409);
+    }
     const rooms = await livekitService.listRooms([call.externalId]);
     const room = rooms.find((candidate) => candidate.name === call.externalId);
     if (room) {

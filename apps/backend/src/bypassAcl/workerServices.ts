@@ -34,6 +34,7 @@ import { DatabaseClient, db, readReplicaDb } from '@/database/client';
 import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
 import { PENDING_CALL_TTL_MS } from '@/database/repositories/callRepository';
+import { settleSocketRecordings } from '@/services/socketRecordingLiveness';
 import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
 import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
@@ -835,7 +836,8 @@ const IN_CALL_SWEEP_BATCH_SIZE = 500;
 
 async function validateLiveActiveCalls(): Promise<void> {
   try {
-    const activeCalls = await repositories.calls.findAllActiveCalls(ACTIVE_CALL_BATCH_SIZE);
+    const allActiveCalls = await repositories.calls.findAllActiveCalls(ACTIVE_CALL_BATCH_SIZE);
+    const activeCalls = await settleSocketRecordings(allActiveCalls);
 
     if (activeCalls.length === 0) {
       logger.debug('[CallValidationWorker] No active calls to validate');

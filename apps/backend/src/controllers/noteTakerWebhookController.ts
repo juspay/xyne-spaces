@@ -63,21 +63,61 @@ class NoteTakerWebhookController {
     if (participant.identity.startsWith('agent-')) return;
     if (participant.kind === ParticipantInfo_Kind.EGRESS) return;
 
+    if ((await this.activateRecording(roomName, participant.identity)) !== 'failed') return;
+
+    // The recorder UI has already connected by the time this webhook arrives.
+    // Do not let it continue as a ghost recording: there is no live Call row to
+    // associate its transcript, audio, or eventual stop event with.
+    try {
+      await livekitService.notifyRecordingStartFailure(roomName);
+      // Give the metadata event a brief opportunity to reach the connected
+      // recorder so it can show the specific save-failure message.
+      await new Promise(resolve => setTimeout(resolve, 500));
+    } catch (notificationError) {
+      // Notification is best-effort. A failure must never prevent teardown of
+      // the ghost room below.
+      logger.error('[NoteTaker Webhook] recording_start_failure_notification_failed', {
+        room: roomName,
+        error: notificationError,
+      });
+    }
+
+    try {
+      await livekitService.deleteRoom(roomName);
+      logger.info('[NoteTaker Webhook] ghost_recording_terminated', {
+        room: roomName,
+        reason: 'call_record_creation_failed',
+      });
+    } catch (deleteError) {
+      logger.error('[NoteTaker Webhook] ghost_recording_termination_failed', {
+        room: roomName,
+        error: deleteError,
+      });
+    }
+  }
+
+  /**
+   * The recorder `identity` is in the recording `roomName`: on its first join this activates the
+   * PENDING row /initiate wrote. Called by the LiveKit webhook and by the backend's recording
+   * socket (routes/scribeStream.ts). 'failed': the row could not be activated, and the caller
+   * must stop the recorder.
+   */
+  async activateRecording(roomName: string, identity: string): Promise<'activated' | 'rejoined' | 'ignored' | 'failed'> {
     const existing = await repositories.calls.findByExternalId(roomName);
 
     if (!existing) {
       // livekitWebhookController routes here from the Call row, so this cannot happen;
       // room metadata is never read as a substitute.
       logger.warn('[NoteTaker Webhook] unknown_room_dropped', { room: roomName });
-      return;
+      return 'ignored';
     }
 
     if (existing.status !== CallStatus.PENDING) {
       // A headless room only contains its creator, so a subsequent join is a
       // reconnect. Keep activity fresh without creating participant state.
       await noteTakerCallRepository.touchCallActivity(existing.id, new Date());
-      logger.info(`[NoteTaker Webhook] Creator ${participant.identity} rejoined call ${roomName}`);
-      return;
+      logger.info(`[NoteTaker Webhook] Creator ${identity} rejoined call ${roomName}`);
+      return 'rejoined';
     }
 
     // First join: activate the PENDING row /initiate wrote, from the intent it persisted.
@@ -97,11 +137,11 @@ class NoteTakerWebhookController {
 
     if (!notesCanvasId) {
       logger.error(`[NoteTaker Webhook] Missing notesCanvasId in call intent for ${roomName}`);
-      return;
+      return 'ignored';
     }
     if (!detailedSummaryCanvasId) {
       logger.error(`[NoteTaker Webhook] Missing detailedSummaryCanvasId in call intent for ${roomName}`);
-      return;
+      return 'ignored';
     }
 
     let call;
@@ -113,43 +153,13 @@ class NoteTakerWebhookController {
         now: new Date(),
       });
     } catch (error) {
-      // The recorder UI has already connected by the time this webhook arrives.
-      // Do not let it continue as a ghost recording: there is no live Call row to
-      // associate its transcript, audio, or eventual stop event with.
       logger.error('[NoteTaker Webhook] call_activation_failed', {
         room: roomName,
         workspaceId,
         createdBy,
         error,
       });
-
-      try {
-        await livekitService.notifyRecordingStartFailure(roomName);
-        // Give the metadata event a brief opportunity to reach the connected
-        // recorder so it can show the specific save-failure message.
-        await new Promise(resolve => setTimeout(resolve, 500));
-      } catch (notificationError) {
-        // Notification is best-effort. A failure must never prevent teardown of
-        // the ghost room below.
-        logger.error('[NoteTaker Webhook] recording_start_failure_notification_failed', {
-          room: roomName,
-          error: notificationError,
-        });
-      }
-
-      try {
-        await livekitService.deleteRoom(roomName);
-        logger.info('[NoteTaker Webhook] ghost_recording_terminated', {
-          room: roomName,
-          reason: 'call_record_creation_failed',
-        });
-      } catch (deleteError) {
-        logger.error('[NoteTaker Webhook] ghost_recording_termination_failed', {
-          room: roomName,
-          error: deleteError,
-        });
-      }
-      return;
+      return 'failed';
     }
 
     logger.info(`[NoteTaker Webhook] Activated note taker call record for ${roomName}`, {
@@ -203,6 +213,7 @@ class NoteTakerWebhookController {
     }).catch((autoError) => {
       logger.error('[NoteTaker Webhook] Failed to emit call-started automation event:', autoError);
     });
+    return 'activated';
   }
 
   private async handleParticipantLeft(event: WebhookEvent): Promise<void> {
@@ -253,8 +264,15 @@ class NoteTakerWebhookController {
   private async handleRoomFinished(event: WebhookEvent): Promise<void> {
     const roomName = event.room?.name;
     if (!roomName) return;
+    await this.finishRecording(roomName);
+  }
 
-    const now = new Date();
+  /**
+   * The recording `roomName` is over: ends its row, shares, indexes and automates it, and checks
+   * later that its transcript arrived. Called on LiveKit's room_finished and when the backend's
+   * recording socket ends (routes/scribeStream.ts). Safe to call more than once.
+   */
+  async finishRecording(roomName: string, now = new Date()): Promise<void> {
     const result = await noteTakerCallRepository
       .handleRoomFinished({
         callExternalId: roomName,

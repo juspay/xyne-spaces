@@ -365,6 +365,7 @@ const RecordingControlBar = ({
   onResume,
   onStop,
   onMarkMoment,
+  canRecordVideo,
   isCameraEnabled,
   isScreenShareEnabled,
   onToggleCamera,
@@ -399,27 +400,31 @@ const RecordingControlBar = ({
         <span>Full screen</span>
       </Button>
       <div className='flex flex-1 shrink-0 items-center justify-end gap-1.5'>
-        <MediaToggleButton
-          isOn={isCameraEnabled}
-          disabled={isPaused}
-          onClick={onToggleCamera}
-          onLabel='Turn off camera'
-          offLabel='Turn on camera'
-          onIcon={Video}
-          offIcon={VideoOff}
-          trackName='camera'
-        />
-        {canShareScreen() && (
-          <MediaToggleButton
-            isOn={isScreenShareEnabled}
-            disabled={isPaused}
-            onClick={onToggleScreenShare}
-            onLabel='Stop recording screen'
-            offLabel='Record screen'
-            onIcon={Monitor}
-            offIcon={MonitorOff}
-            trackName='record_screen'
-          />
+        {canRecordVideo && (
+          <>
+            <MediaToggleButton
+              isOn={isCameraEnabled}
+              disabled={isPaused}
+              onClick={onToggleCamera}
+              onLabel='Turn off camera'
+              offLabel='Turn on camera'
+              onIcon={Video}
+              offIcon={VideoOff}
+              trackName='camera'
+            />
+            {canShareScreen() && (
+              <MediaToggleButton
+                isOn={isScreenShareEnabled}
+                disabled={isPaused}
+                onClick={onToggleScreenShare}
+                onLabel='Stop recording screen'
+                offLabel='Record screen'
+                onIcon={Monitor}
+                offIcon={MonitorOff}
+                trackName='record_screen'
+              />
+            )}
+          </>
         )}
         <MarkMomentButton markedCount={markedCount} onMarkMoment={onMarkMoment} />
         <Button

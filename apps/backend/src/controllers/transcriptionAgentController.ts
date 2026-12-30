@@ -2,6 +2,7 @@ import { CallStatus, CallType } from '@xyne/shared';
 import { z } from 'zod';
 import type { DbCall } from '@/database/db';
 import { repositories } from '@/database/repositories';
+import { isSocketRecording } from '@/database/repositories/callRepository';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
@@ -25,6 +26,14 @@ const SESSION_CALL_STATUSES = new Set<CallStatus>([
   CallStatus.ACTIVE,
   CallStatus.IN_PROGRESS,
 ]);
+
+// A socket recording ends when its recorder stops; an agent may still have to finish its last words.
+const FINISHING_MS = 5 * 60_000;
+const isFinishingSocketRecording = (call: DbCall): boolean =>
+  isSocketRecording(call) &&
+  call.status === CallStatus.ENDED &&
+  call.endedAt !== null &&
+  Date.now() - call.endedAt.getTime() < FINISHING_MS;
 
 /** How long a dispatch stays bound to the agent key that claimed it. */
 const AGENT_DISPATCH_CLAIM_TTL_SECONDS = 60 * 60;
@@ -163,7 +172,7 @@ class TranscriptionAgentController {
       if (!call) {
         return { status: 404, body: { success: false, error: 'Call not found' } };
       }
-      if (!SESSION_CALL_STATUSES.has(call.status as CallStatus)) {
+      if (!SESSION_CALL_STATUSES.has(call.status as CallStatus) && !isFinishingSocketRecording(call)) {
         logger.warn(`[${callId}] agent_call_session_refused | reason=call_status, status=${call.status}`);
         return { status: 409, body: { success: false, error: 'Call is not running' } };
       }

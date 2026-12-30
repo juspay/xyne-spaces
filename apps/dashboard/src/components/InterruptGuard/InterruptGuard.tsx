@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { ConnectionState, Room, RoomEvent } from 'livekit-client';
 import { Dialog } from '../ui/Dialog/Dialog';
 import { Button } from '../ui/Button/Button';
-import { recordingStore } from '../../stores/recordingStore';
+import { recordingStore, waitForSocketStop } from '../../stores/recordingStore';
 import { isCallHandedToCallWindow, roomActor } from '../../machines/roomMachine';
 import { calculateRecordingElapsedMs, formatElapsedTime } from '../../utils/recordingUtils';
 import {
@@ -134,7 +134,7 @@ async function waitForRoomDisconnect(room: Room | null): Promise<void> {
 async function stopActiveRecording(): Promise<void> {
   const { room } = recordingStore.getSnapshot().context;
   stopRecordingForNavigation();
-  await waitForRoomDisconnect(room);
+  await Promise.all([waitForRoomDisconnect(room), waitForSocketStop(DISCONNECT_TIMEOUT_MS)]);
 }
 
 async function stopActiveCall(): Promise<void> {

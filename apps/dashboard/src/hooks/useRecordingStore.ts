@@ -98,13 +98,17 @@ export function getRecordingStatus(): RecordingState['status'] {
  * `silent` skips the "Recording stopped" toast for a caller that is about to
  * navigate away and will show its own toast once the destination page mounts —
  * the default toast would just be torn down mid-display by that navigation.
+ * `immediate` is for a page that runs no more code after this: what is ready goes out now.
  */
-export function stopRecordingForTeardown(options?: { silent?: boolean }): void {
+export function stopRecordingForTeardown(options?: {
+  silent?: boolean;
+  immediate?: boolean;
+}): void {
   const status = getRecordingStatus();
   if (status === 'starting') {
     sendRecordingEvent({ type: 'requestStop' });
   } else if (status === 'recording' || status === 'paused') {
-    sendRecordingEvent({ type: 'stopRecording', ...(options?.silent ? { silent: true } : {}) });
+    sendRecordingEvent({ type: 'stopRecording', ...options });
   }
 }
 
@@ -171,6 +175,8 @@ export function toggleRecordingScreenShare(): void {
 }
 
 export interface RecordingVideoControls {
+  /** False for a recording sent without a LiveKit room, which carries the microphone only. */
+  canRecordVideo: boolean;
   isCameraEnabled: boolean;
   isScreenShareEnabled: boolean;
   onToggleCamera: () => void;
@@ -180,8 +186,10 @@ export interface RecordingVideoControls {
 export function useRecordingVideoControls(): RecordingVideoControls {
   const isCameraEnabled = useRecordingStore(ctx => ctx.isCameraEnabled);
   const isScreenShareEnabled = useRecordingStore(ctx => ctx.isScreenShareEnabled);
+  const canRecordVideo = useRecordingStore(ctx => ctx.transport !== 'socket');
 
   return {
+    canRecordVideo,
     isCameraEnabled,
     isScreenShareEnabled,
     onToggleCamera: toggleRecordingCamera,

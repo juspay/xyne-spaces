@@ -14,6 +14,7 @@ import {
   sendRecordingEvent,
   useTranscriptStream,
 } from '../../../hooks/useRecordingStore';
+import { socketMicrophone } from '../../../stores/recordingStore';
 import { useAudioAmplitude } from '../../../hooks/useAudioAmplitude';
 import {
   calculateRecordingElapsedMs,
@@ -74,6 +75,7 @@ export function RecordingOverlay(): React.ReactElement | null {
   const externalId = useRecordingStore(ctx => ctx.externalId);
   const agentLeft = useRecordingStore(ctx => ctx.agentLeft);
   const room = useRecordingStore(ctx => ctx.room);
+  const transport = useRecordingStore(ctx => ctx.transport);
 
   // Subscribe to transcript stream so transcripts are captured even when overlay is visible
   const { transcripts } = useTranscriptStream();
@@ -96,7 +98,11 @@ export function RecordingOverlay(): React.ReactElement | null {
     containerRef,
     { x: 64, y: 32 },
   );
-  const amplitudeBars = useAudioAmplitude(room, isRecording || isPaused, isPaused);
+  const amplitudeBars = useAudioAmplitude(
+    transport === 'socket' ? socketMicrophone : room,
+    isRecording || isPaused,
+    isPaused,
+  );
 
   // Title modal state — same pattern as RecordingsScreen
   const [showTitleModal, setShowTitleModal] = useState(false);

@@ -348,6 +348,23 @@ class RedisService {
   }
 
   /**
+   * Counts the connections to a Scribe recording's socket (routes/scribeStream.ts), on any pod. A
+   * connection that drops ends the recording later only if none came after it.
+   */
+  async nextScribeStreamConnection(callId: string, ttlSeconds: number): Promise<number> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    const key = `scribe-stream:connection:${callId}`;
+    const n = await this.redis.incr(key);
+    await this.redis.expire(key, ttlSeconds);
+    return n;
+  }
+
+  async scribeStreamConnection(callId: string): Promise<number> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    return Number(await this.redis.get(`scribe-stream:connection:${callId}`)) || 0;
+  }
+
+  /**
    * Binds a dispatch recorded for `roomName` to the first agent public key that claims it.
    * A retry with the same key gets the same answer, so a lost response doesn't strand the
    * agent. A request naming another room never binds it, so it can't lock the agent out.

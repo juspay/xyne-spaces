@@ -17,6 +17,8 @@ export const callInitiateBody = z.object({
   sdlcLink: z.unknown().optional(),
   summaryModelPreference: z.unknown().optional(),
   recordingType: z.unknown().optional(),
+  /** Headless only: the recorder can stream over the backend's socket instead of a LiveKit room. */
+  supportsSocketTransport: z.unknown().optional(),
 });
 
 /** A raw uncompressed P-256 point: 65 bytes starting with 0x04, in canonical base64. */
@@ -55,4 +57,7 @@ export const callCredentials = z.object({
   detailedSummaryCanvasId: z.string().optional(),
   conversationId: z.string().optional(),
   encryption: z.object({ key: z.string().optional(), encryptedKey: z.string().optional() }).optional(),
+  /** A headless recording on the backend's socket (no token, no room): stream to `streamPath`. */
+  transport: z.literal('socket').optional(),
+  streamPath: z.string().optional(),
 });

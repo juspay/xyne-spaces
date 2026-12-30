@@ -1,15 +1,13 @@
 package transcriber
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -43,6 +41,7 @@ type track struct {
 	mu     sync.Mutex
 	frames []frame // in sequence order
 	quiet  bool    // no frame came since its speech was last ended
+	over   bool    // listen is sending its last frames: no more are taken
 
 	// Only listen uses these. A stream lasts until the track falls silent.
 	stream   *stream
@@ -51,27 +50,20 @@ type track struct {
 	heard    atomic.Int64             // UnixMilli its speech is captioned up to, when streaming
 }
 
-// read collects the track's packets until the track is gone.
-func (t *track) read(remote *webrtc.TrackRemote) {
-	pace := pace{last: frame{arrived: time.Now()}}
-	for {
-		pkt, _, err := remote.ReadRTP()
-		if err != nil {
-			return
-		}
-		// The server fills a mute with frames of its own, which end with the room's trailer.
-		injected := len(t.call.sif) > 0 && bytes.HasSuffix(pkt.Payload, t.call.sif)
-		if len(pkt.Payload) == 0 || injected || !t.call.enabled.Load() {
-			continue
-		}
-		f := frame{Seq: pkt.SequenceNumber, TS: pkt.Timestamp, Payload: pkt.Payload, arrived: time.Now()}
-		if pace.allows(f) {
-			t.add(f)
-		} else if !pace.warned {
-			pace.warned = true
-			slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
-		}
+// take keeps a frame an input received, unless transcription is off or it runs ahead of time (`p`
+// is the input's pace). False: the track is over, and the frame is for the next agent.
+func (t *track) take(p *pace, f frame) bool {
+	if !t.call.enabled.Load() {
+		return true
 	}
+	if p.allows(f) {
+		return t.add(f)
+	}
+	if !p.warned {
+		p.warned = true
+		slog.Warn("audio_faster_than_time", "call_id", t.call.id, "speaker", t.speaker().Identity)
+	}
+	return true
 }
 
 // pace holds a track's audio to the time that passes. The sender sets the RTP timestamps, and the
@@ -80,6 +72,7 @@ func (t *track) read(remote *webrtc.TrackRemote) {
 type pace struct {
 	last   frame         // the latest one allowed
 	ahead  time.Duration // how far its audio has run ahead of the clock
+	limit  time.Duration // how far it may; zero: maxAhead
 	warned bool
 }
 
@@ -94,22 +87,25 @@ func (p *pace) allows(f frame) bool {
 	}
 	// The clock counts a tenth extra, so that a sender's fast clock never adds up.
 	ahead := max(0, p.ahead-f.arrived.Sub(p.last.arrived)*11/10) + audio
-	if ahead > maxAhead {
+	if ahead > cmp.Or(p.limit, maxAhead) {
 		return false
 	}
 	p.last, p.ahead = f, ahead
 	return true
 }
 
-func (t *track) add(f frame) {
+func (t *track) add(f frame) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.over {
+		return false
+	}
 	at := len(t.frames)
 	for at > 0 && int16(f.Seq-t.frames[at-1].Seq) < 0 {
 		at--
 	}
 	if at > 0 && t.frames[at-1].Seq == f.Seq {
-		return // a duplicate
+		return true // a duplicate
 	}
 	t.frames = slices.Insert(t.frames, at, f)
 	t.quiet = false
@@ -117,6 +113,7 @@ func (t *track) add(f frame) {
 		slog.Warn("frames_dropped", "call_id", t.call.id, "frames", maxFrames/10)
 		t.frames = slices.Delete(t.frames, 0, maxFrames/10)
 	}
+	return true
 }
 
 // listen streams the track to the media service until it is gone, and has what is said in it
@@ -130,6 +127,9 @@ func (t *track) listen(ctx context.Context, gone <-chan struct{}) {
 		select {
 		case <-gone:
 			last = true
+			t.mu.Lock()
+			t.over = true
+			t.mu.Unlock()
 		case <-tick.C:
 		}
 		err := t.send(ctx, last)
@@ -179,7 +179,7 @@ func (t *track) send(ctx context.Context, last bool) (err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, u := range heard.Speech {
-		t.call.transcribe(t.speaker(), u, t.arrived(u.Start))
+		t.call.transcribe(t.speaker(), u, t.said(u.Start))
 	}
 	for _, ch := range heard.Chunks {
 		t.forward(ch)
@@ -200,7 +200,7 @@ func (t *track) forward(ch chunk) {
 		if t.speeches == nil {
 			t.speeches = map[string]*speechStream{}
 		}
-		s = t.call.openSpeech(t.speaker(), t.arrived(ch.Start), &t.heard)
+		s = t.call.openSpeech(t.speaker(), t.said(ch.Start), &t.heard)
 		t.speeches[ch.Stream] = s
 	}
 	if !s.dropped {
@@ -264,9 +264,12 @@ func (t *track) after(seq uint16) []frame {
 	return slices.Clone(t.frames[i:])
 }
 
-// arrived is when the frame at RTP timestamp `ts` did.
-func (t *track) arrived(ts uint32) time.Time {
+// said is when the frame at RTP timestamp `ts` was.
+func (t *track) said(ts uint32) time.Time {
 	if i := indexOf(t.frames, ts); i < len(t.frames) {
+		if !t.frames[i].spoken.IsZero() {
+			return t.frames[i].spoken
+		}
 		return t.frames[i].arrived
 	}
 	return time.Now()

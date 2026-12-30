@@ -27,6 +27,7 @@ import {
   RecordingType,
 } from '@xyne/shared';
 import { getSummaryModelPreference } from '../../hooks/useSummaryModelPreference';
+import { socketRecordingSupported } from './socketRecorder';
 
 export interface RecordingSession {
   /** Public Call ID used by the recording routes (same value as externalId). */
@@ -40,6 +41,8 @@ export interface RecordingSession {
   startTime: number;
   /** The call key, when the backend made this recording end-to-end encrypted. */
   encryption: CallEncryptionCredentials | null;
+  /** Set when the audio goes over the backend's socket (`streamPath`) instead of a LiveKit room. */
+  streamPath: string | null;
 }
 
 export interface Recording {
@@ -326,6 +329,8 @@ interface InitiateCallResponse {
   notesCanvasId: string;
   conversationId?: string;
   encryption?: CallEncryptionCredentials;
+  transport?: 'socket';
+  streamPath?: string;
 }
 
 interface RecordingsResponse {
@@ -375,6 +380,8 @@ class RecordingService {
         // headless call-end auto-generation can honour a 'thinking' default;
         // the server can't read localStorage itself.
         summaryModelPreference: getSummaryModelPreference(),
+        // This browser can encode and encrypt the microphone itself, so no room is needed.
+        ...((await socketRecordingSupported()) && { supportsSocketTransport: true }),
         ...(params?.conversationId && { conversationId: params.conversationId }),
         ...(params?.channelId && { channelId: params.channelId }),
       },
@@ -392,6 +399,7 @@ class RecordingService {
       notesCanvasId: data.notesCanvasId,
       startTime: Date.now(),
       encryption: data.encryption ?? null,
+      streamPath: data.transport === 'socket' ? (data.streamPath ?? null) : null,
     };
   }
 

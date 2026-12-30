@@ -19,7 +19,8 @@ const SMOOTHING_TIME_CONSTANT = 0.6; // Smoothing constant for the AnalyserNode.
 const AMPLITUDE_MULTIPLIER = 4; // Multiplier for the RMS amplitude to make it more visually prominent.
 
 export function useAudioAmplitude(
-  room: Room | null,
+  // A room's microphone, or a stable function that gives the current one.
+  source: Room | (() => MediaStreamTrack | undefined) | null,
   isActive: boolean,
   isPaused: boolean,
 ): number[] {
@@ -27,7 +28,7 @@ export function useAudioAmplitude(
   const bufferRef = useRef<number[]>(new Array<number>(NUM_BARS).fill(0));
 
   useEffect(() => {
-    if (!room || !isActive || isPaused) {
+    if (!source || !isActive || isPaused) {
       bufferRef.current = new Array<number>(NUM_BARS).fill(0);
       setBars(new Array<number>(NUM_BARS).fill(0));
       return;
@@ -37,17 +38,19 @@ export function useAudioAmplitude(
     let rafId: number | null = null;
     let audioContext: AudioContext | null = null;
     let analyser: AnalyserNode | null = null;
-    let source: MediaStreamAudioSourceNode | null = null;
+    let sourceNode: MediaStreamAudioSourceNode | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retryCount = 0;
     let lastUpdate = 0;
 
     const setup = (): void => {
-      if (cancelled || !room) return;
+      if (cancelled) return;
 
-      const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone);
-      const audioTrack = publication?.audioTrack;
-      const mediaStreamTrack = audioTrack?.mediaStreamTrack;
+      const mediaStreamTrack =
+        typeof source === 'function'
+          ? source()
+          : source.localParticipant.getTrackPublication(Track.Source.Microphone)?.audioTrack
+              ?.mediaStreamTrack;
 
       if (!mediaStreamTrack || mediaStreamTrack.readyState !== 'live') {
         if (retryCount++ < MAX_RETRIES) {
@@ -71,8 +74,8 @@ export function useAudioAmplitude(
         analyser.smoothingTimeConstant = SMOOTHING_TIME_CONSTANT;
 
         const stream = new MediaStream([mediaStreamTrack]);
-        source = tentativeAudioContext.createMediaStreamSource(stream);
-        source.connect(analyser);
+        sourceNode = tentativeAudioContext.createMediaStreamSource(stream);
+        sourceNode.connect(analyser);
         audioContext = tentativeAudioContext;
         retryCount = 0;
       } catch (err) {
@@ -96,10 +99,10 @@ export function useAudioAmplitude(
         // Track ended (e.g. mic toggled off/on) — tear down and re-setup
         if (mediaStreamTrack.readyState !== 'live') {
           if (rafId !== null) cancelAnimationFrame(rafId);
-          source?.disconnect();
+          sourceNode?.disconnect();
           analyser?.disconnect();
           audioContext?.close().catch(() => undefined); // Suppress unhandled rejection
-          source = null;
+          sourceNode = null;
           analyser = null;
           audioContext = null;
           rafId = null;
@@ -137,11 +140,11 @@ export function useAudioAmplitude(
       cancelled = true;
       if (rafId !== null) cancelAnimationFrame(rafId);
       if (retryTimer !== null) clearTimeout(retryTimer);
-      source?.disconnect();
+      sourceNode?.disconnect();
       analyser?.disconnect();
       audioContext?.close().catch(() => undefined); // Suppress unhandled rejection
     };
-  }, [room, isActive, isPaused]);
+  }, [source, isActive, isPaused]);
 
   return bars;
 }
