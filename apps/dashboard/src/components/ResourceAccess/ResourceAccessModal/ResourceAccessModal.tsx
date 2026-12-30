@@ -52,7 +52,9 @@ const accessTypeOptions: Array<{ label: string; value: AccessLevel }> = [
   { label: 'Admin', value: AccessType.ADMIN },
 ];
 
+// Resources not offered here. DLP (the Data protection page) cannot be given: workspace owners hold it.
 const UNUSED_RESOURCE_NAMES = new Set([
+  'DLP',
   'TOOLS',
   'MODELS',
   'AGENT-TOOLS-MAPPINGS',

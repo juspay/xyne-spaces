@@ -57,7 +57,7 @@ export const revealDlpToken = async (token: string): Promise<DlpRevealResult> =>
 
 export interface DlpSharePerson {
   userId: string;
-  /** Already sees every value of the thread by a role (its creator, a channel admin, …). */
+  /** Already sees every value of the thread by a role (its creator, the people on its ticket, …). */
   hasAccessByRole: boolean;
   /** Set when the thread is already shared with this person. */
   grantId?: string;
@@ -126,6 +126,8 @@ export interface DlpGrant {
   /** A user id, or `system` for an automatic revocation. */
   revokedBy: string | null;
   revokeReason: string | null;
+  /** The optional end date: from then on the access gives nothing. Null = until revoked. */
+  expiresAt: string | null;
 }
 
 export interface CreateDlpGrantInput {
@@ -135,6 +137,8 @@ export interface CreateDlpGrantInput {
   scopeType: DlpGrantScopeType;
   scopeId: string;
   piiType: DlpGrantPiiType;
+  /** ISO date-time, in the future. Absent = until revoked. */
+  expiresAt?: string;
 }
 
 export const listDlpGrants = async (includeRevoked: boolean): Promise<DlpGrant[]> => {
@@ -369,7 +373,12 @@ export const listDlpAccessRequests = async (params: {
 
 export const approveDlpAccessRequest = async (
   requestId: string,
-  grant: { scopeType: DlpGrantScopeType; scopeId: string; piiType: DlpGrantPiiType },
+  grant: {
+    scopeType: DlpGrantScopeType;
+    scopeId: string;
+    piiType: DlpGrantPiiType;
+    expiresAt?: string;
+  },
 ): Promise<{ request: DlpAccessRequest; grant: DlpGrant }> => {
   const response = await apiInstance.post<{ request: DlpAccessRequest; grant: DlpGrant }>(
     `/dlp/access-requests/${encodeURIComponent(requestId)}/approve`,

@@ -21,6 +21,8 @@ type GrantTableRow = {
   source: string;
   givenBy: string;
   givenAt: string;
+  /** Empty when the access has no end date. */
+  until: string;
   /** Empty for an active grant. */
   revoked: string;
   active: boolean;
@@ -63,6 +65,7 @@ export function GrantsTab(): ReactElement {
           source: sourceLabel(grant.source),
           givenBy: names.userName(grant.createdBy),
           givenAt: formatDateTime(grant.createdAt),
+          until: grant.expiresAt ? formatDateTime(grant.expiresAt) : '',
           revoked: grant.revokedAt
             ? [formatDateTime(grant.revokedAt), revokedBy, revokeReasonLabel(grant.revokeReason)]
                 .filter(Boolean)
@@ -82,6 +85,7 @@ export function GrantsTab(): ReactElement {
       { field: 'source', header: 'Source' },
       { field: 'givenBy', header: 'Given by' },
       { field: 'givenAt', header: 'Given on', minWidth: '150px' },
+      { field: 'until', header: 'Until', minWidth: '150px' },
       ...(includeRevoked
         ? [{ field: 'revoked', header: 'Revoked' } satisfies ColumnDef<GrantTableRow>]
         : []),
@@ -129,9 +133,9 @@ export function GrantsTab(): ReactElement {
         </Button>
       </div>
       <p className='text-sm text-muted-foreground'>
-        Some people can already see a value without a row here: the person who sent it, the
-        ticket&apos;s creator and assignee, and channel admins. Workspace owners are not included
-        and need a row of their own.
+        Some people can already see a value without a row here: the person who sent it, and the
+        ticket&apos;s creator and assignee. Channel admins and workspace owners are not included and
+        need a row of their own.
       </p>
       <Table
         data={rows}

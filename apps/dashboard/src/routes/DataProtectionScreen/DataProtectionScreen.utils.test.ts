@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  expiryFromDay,
+  todayAsDay,
   pickerInputAction,
   pickerSelectionAfter,
   requestPlacePath,
@@ -92,5 +94,23 @@ describe('D: ?tab= on the data protection page', () => {
     expect(tabFromQuery('log')).toBe('log');
     expect(tabFromQuery('nope')).toBeNull();
     expect(tabFromQuery(null)).toBeNull();
+  });
+});
+
+describe('the optional end date of an access', () => {
+  it("a picked day ends at the last moment of that day, in the viewer's time zone", () => {
+    const iso = expiryFromDay('2027-01-31');
+    expect(iso).toBeDefined();
+    const date = new Date(iso as string);
+    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2027, 0, 31]);
+    expect([date.getHours(), date.getMinutes(), date.getSeconds()]).toEqual([23, 59, 59]);
+  });
+  it('no date, or text that is not a real date, gives no end date', () => {
+    expect(expiryFromDay('')).toBeUndefined();
+    expect(expiryFromDay('31/01/2027')).toBeUndefined();
+    expect(expiryFromDay('2027-02-31')).toBeUndefined();
+  });
+  it('today is written as the date input reads it', () => {
+    expect(todayAsDay(new Date(2027, 0, 5, 10))).toBe('2027-01-05');
   });
 });
