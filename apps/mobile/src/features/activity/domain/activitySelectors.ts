@@ -48,6 +48,32 @@ export const hasVisibleActivities = <T extends ActivityLike>(
   showUnreadOnly: boolean,
 ): boolean => selectVisibleActivities(activities, activeTab, showUnreadOnly).length > 0;
 
+/**
+ * Ids of the held rows that a server page should contain but does not: the server deleted them.
+ * A full page says nothing about rows older than its last one, and a page read from a cursor says
+ * nothing about rows newer than that cursor.
+ */
+export const getRemovedActivityIds = (
+  held: readonly ActivityLike[],
+  page: readonly (ActivityLike | null | undefined)[],
+  isFullPage: boolean,
+  cursorUpdatedAt = Number.POSITIVE_INFINITY,
+): Set<string> => {
+  const pageIds = new Set(page.map(activity => activity?.id));
+  const oldest = isFullPage
+    ? (page[page.length - 1]?.updatedAt ?? Number.POSITIVE_INFINITY)
+    : Number.NEGATIVE_INFINITY;
+
+  const removedIds = new Set<string>();
+  for (const { id, updatedAt } of held) {
+    const at = updatedAt ?? 0;
+    if (id && !pageIds.has(id) && at > oldest && at < cursorUpdatedAt) {
+      removedIds.add(id);
+    }
+  }
+  return removedIds;
+};
+
 export const getUnreadActivityCounts = (
   activities: readonly (ActivityLike | null | undefined)[] | undefined,
 ): ActivityCounts => {

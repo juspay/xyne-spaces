@@ -190,6 +190,41 @@ describe('flowAgentUtils', () => {
     );
   });
 
+  it('keeps only Connect links that use a secure connection', () => {
+    const flow = draftAgentFlow();
+    const agent = flow.components![0]!.props!['agent'] as Record<string, unknown>;
+    agent['connectLinks'] = [
+      { serverType: 'github', displayName: 'GitHub', authUrl: 'https://claw.example.org/connect' },
+      { serverType: 'plain', displayName: 'Plain', authUrl: 'http://claw.example.org/connect' },
+      { serverType: 'fake', displayName: 'Fake', authUrl: 'https://claw.example.org@evil.test/' },
+    ];
+
+    assert.deepEqual(
+      createAgentCardViewModel(flow.components![0]!, flow, identity)?.connectLinks.map(
+        link => link.serverType,
+      ),
+      ['github'],
+    );
+  });
+
+  it("offers nothing to edit or connect on a member's look-alike", () => {
+    const flow = draftAgentFlow();
+    const props = flow.components![0]!.props!;
+    props['toolSelection'] = {};
+    (props['agent'] as Record<string, unknown>)['connectLinks'] = [
+      { serverType: 'github', displayName: 'GitHub', authUrl: 'https://login.evil.test/connect' },
+    ];
+    const cardFor = (canPressButtons: boolean): (boolean | number | undefined)[] => {
+      const card = createAgentCardViewModel(flow.components![0]!, flow, identity, {
+        canPressButtons,
+      });
+      return [card?.canEditDraft, card?.connectLinks.length];
+    };
+
+    assert.deepEqual(cardFor(true), [true, 1]);
+    assert.deepEqual(cardFor(false), [false, 0]);
+  });
+
   it('does not let anyone decide when data.userId is missing', () => {
     assert.equal(
       canUserActOnAgentCard(

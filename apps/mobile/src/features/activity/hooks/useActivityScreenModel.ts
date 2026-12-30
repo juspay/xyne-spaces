@@ -18,6 +18,7 @@ import {
   clearActivitySnapshot,
   persistActivitySnapshot,
   readActivitySnapshot,
+  removeFromActivitySnapshots,
   subscribeActivitySnapshotUpdated,
   type ActivityCursor,
   type ActivitySnapshot,
@@ -42,6 +43,7 @@ import {
   buildUserActivitiesPaginatedV2Query,
 } from '@/src/features/activity/domain/activityPaginatedQuery';
 import {
+  getRemovedActivityIds,
   getUnreadActivitySignature,
   getUnreadActivityCounts,
   hasVisibleActivities,
@@ -56,6 +58,8 @@ import { useListLiveUpdateProbe } from '@/src/hooks/useListLiveUpdateProbe';
 import { markTabAsRead } from '@/src/features/activity/actions/markTabAsRead';
 
 const PAGE_SIZE = ACTIVITY_FIRST_PAGE_SIZE;
+/** How long a pushed row can be missing from the server page. */
+const PUSH_LEAD_MS = 60_000;
 
 const isSameActivityCursor = (
   current: ActivityCursor | null,
@@ -327,6 +331,34 @@ export const useActivityScreenModel = (
     activitiesRef.current = nextActivities;
     setActivities(nextActivities);
   }, []);
+  const currentTypes = useMemo(() => getActivityTypes(activeTab), [activeTab]);
+  const classificationFilter = useMemo(() => getClassificationFilter(activeTab), [activeTab]);
+  // The last live page: a row that leaves it without being pushed off its end is gone.
+  // A new object is made for every query, because pages of two queries can't be compared.
+  const livePageRef = useRef<{ rows: ActivityWithRelated[] }>({ rows: [] });
+  /** Held rows that the server query of this list returns. Tickets also shows other rows. */
+  const getCheckableActivities = useCallback(
+    (): ActivityWithRelated[] =>
+      selectVisibleActivities(activitiesRef.current, activeTab, showUnreadOnly).filter(
+        ({ actorAction }) =>
+          currentTypes.length === 0 || currentTypes.includes(actorAction as string),
+      ),
+    [activeTab, currentTypes, showUnreadOnly],
+  );
+  const dropRemovedActivities = useCallback(
+    (removedIds: ReadonlySet<string>): void => {
+      if (removedIds.size === 0) {
+        return;
+      }
+      commitActivities(activitiesRef.current.filter(({ id }) => !removedIds.has(id)));
+      // A row can also leave Actionable or FYI by being reclassified, and a narrowed feed by being
+      // read, so only the other lists prove that the row was deleted.
+      if (!isScoped && !classificationFilter) {
+        removeFromActivitySnapshots(currentUserId, workspaceId, removedIds);
+      }
+    },
+    [classificationFilter, commitActivities, currentUserId, isScoped, workspaceId],
+  );
   const { consumeIfNewer: consumeForegroundSyncIfNewer } = useForegroundListSyncProbe({
     enabled: liveDataEnabled && Boolean(currentUserId && workspaceId),
     identityKey:
@@ -408,8 +440,6 @@ export const useActivityScreenModel = (
   const initialSyncTelemetryRef = useRef<InitialActivitySyncTelemetryState | null>(null);
   const initialSyncTimeRef = useRef<number | null>(null);
 
-  const currentTypes = useMemo(() => getActivityTypes(activeTab), [activeTab]);
-  const classificationFilter = useMemo(() => getClassificationFilter(activeTab), [activeTab]);
   const activityPageQuery = useMemo(
     () =>
       buildUserActivitiesPaginatedV2Query({
@@ -728,6 +758,10 @@ export const useActivityScreenModel = (
   );
 
   useEffect(() => {
+    livePageRef.current = { rows: [] };
+  }, [activityPageQuery, currentUserId, workspaceId]);
+
+  useEffect(() => {
     const snapshot = persistedSnapshot;
     commitActivities(snapshot?.activities ?? []);
     setFetchCursor(null);
@@ -781,6 +815,11 @@ export const useActivityScreenModel = (
       }
       return undefined;
     }
+
+    dropRemovedActivities(
+      getRemovedActivityIds(livePageRef.current.rows, rawPage, activitiesPage.length >= PAGE_SIZE),
+    );
+    livePageRef.current.rows = rawPage;
 
     const displayRows = selectVisibleActivities(page, activeTab, showUnreadOnly);
 
@@ -928,6 +967,7 @@ export const useActivityScreenModel = (
     activeTab,
     commitActivities,
     currentUserId,
+    dropRemovedActivities,
     hasQueryCacheHydrated,
     logInitialSyncIfNeeded,
     logForegroundSyncIfNewer,
@@ -938,14 +978,14 @@ export const useActivityScreenModel = (
     zeroConnection.name,
   ]);
 
+  // Runs on a reconnect too: rows can have been deleted while the phone was offline.
   useEffect(() => {
     if (
       !currentUserId ||
       !workspaceId ||
       !liveDataEnabled ||
       fetchCursor !== null ||
-      syncState.refreshNonce === 0 ||
-      (syncState.urgency !== 'immediate' && syncState.urgency !== 'deferred')
+      syncState.refreshNonce === 0
     ) {
       return;
     }
@@ -984,6 +1024,23 @@ export const useActivityScreenModel = (
 
         if (displayPage.rows.length > 0) {
           acceptedNonEmptyLiveTabsRef.current.add(tabCacheKey);
+        }
+
+        // This page came straight from the server, so it also settles the rows from the snapshot.
+        // It can still be behind the live page, and behind a push that has just arrived.
+        if (displayPage.rawPage.length > 0) {
+          const newestAt = getLatestActivityTimestamp(compactActivityPage(displayPage.rawPage));
+          const checkedUpTo = Math.max(newestAt, Date.now() - PUSH_LEAD_MS);
+          const liveIds = new Set(livePageRef.current.rows.map(({ id }) => id));
+          dropRemovedActivities(
+            getRemovedActivityIds(
+              getCheckableActivities().filter(
+                ({ id, updatedAt }) => !liveIds.has(id) && (updatedAt ?? 0) <= checkedUpTo,
+              ),
+              displayPage.rawPage,
+              displayPage.rawPage.length >= PAGE_SIZE,
+            ),
+          );
         }
 
         // Same merge protection in the sync-reconciliation path.
@@ -1026,13 +1083,14 @@ export const useActivityScreenModel = (
     commitActivities,
     currentTypes,
     currentUserId,
+    dropRemovedActivities,
     fetchCursor,
+    getCheckableActivities,
     liveDataEnabled,
     logForegroundSyncIfNewer,
     resolveDisplayPage,
     showUnreadOnly,
     syncState.refreshNonce,
-    syncState.urgency,
     workspaceId,
   ]);
 
@@ -1049,6 +1107,7 @@ export const useActivityScreenModel = (
       return;
     }
     const cursor = nextCursor;
+    const livePageAtStart = livePageRef.current;
     const queryStartedAtMs = performance.now();
     isLoadingMoreRef.current = true;
     setIsLoadingMore(true);
@@ -1076,6 +1135,17 @@ export const useActivityScreenModel = (
           getActivityCursor(rawPage[rawPage.length - 1]),
           rawPage.length >= PAGE_SIZE,
         );
+        // This page says nothing about the list of another tab or filter opened meanwhile.
+        if (livePageRef.current === livePageAtStart) {
+          dropRemovedActivities(
+            getRemovedActivityIds(
+              getCheckableActivities(),
+              rawPage,
+              page.length >= PAGE_SIZE,
+              cursor.updatedAt,
+            ),
+          );
+        }
         const previousIds = new Set(activitiesRef.current.map(activity => activity.id));
         const newRows = displayPage.rows.filter(activity => !previousIds.has(activity.id));
         const combined = mergeActivitiesById(activitiesRef.current, displayPage.rows);
@@ -1142,6 +1212,8 @@ export const useActivityScreenModel = (
     classificationFilter,
     commitActivities,
     currentTypes,
+    dropRemovedActivities,
+    getCheckableActivities,
     hasMore,
     isLoadingMore,
     isRefreshingFirstPage,

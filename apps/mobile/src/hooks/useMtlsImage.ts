@@ -16,7 +16,11 @@ import {
   discardCachedFile,
   isAttachmentNotReadyError,
 } from '@/src/utils/mtlsDiskCache';
-import { buildAttachmentResourceUrl, isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
+import {
+  buildAttachmentResourceUrl,
+  isLargeImage,
+  isValidAttachmentId,
+} from '@/src/hooks/attachmentCachePolicy';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
 
 interface UseMtlsImageResult {
@@ -50,6 +54,13 @@ const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(re
 
 function imageCacheFile(attachmentId: string): File {
   return new File(Paths.cache, 'images', `${attachmentId}.jpg`);
+}
+
+/** The picture already on this phone: just sent, or opened before. */
+export function getCachedImageUri(attachmentId: string): string | null {
+  if (!isValidAttachmentId(attachmentId)) return null;
+  const file = imageCacheFile(attachmentId);
+  return file.exists && file.size >= MIN_VALID_IMAGE_BYTES ? file.uri : null;
 }
 
 /** Unreadable or missing metadata counts as stale, which costs one refetch. */
@@ -208,4 +219,29 @@ export function useMtlsImage(
     error: state.error,
     refetch: fetchImage,
   };
+}
+
+type UseListImageResult = {
+  uri: string | null;
+  error: Error | null;
+  /** A large picture that is not on this phone yet: show its size instead. */
+  isWaiting: boolean;
+  /** Call when the member taps the picture. */
+  load: () => void;
+};
+
+/** `useMtlsImage` for a picture in a list, where a large one waits for a tap. */
+export function useListImage(
+  attachmentId: string | undefined,
+  size: number | null | undefined,
+  enabled = true,
+): UseListImageResult {
+  const [tappedId, setTappedId] = useState<string>();
+  const isLarge = attachmentId !== undefined && isLargeImage(size);
+  const image = useMtlsImage(attachmentId, {
+    enabled: enabled && (!isLarge || tappedId === attachmentId),
+  });
+  const uri = image.uri ?? (isLarge ? getCachedImageUri(attachmentId) : null);
+  const load = useCallback((): void => setTappedId(attachmentId), [attachmentId]);
+  return { uri, error: image.error, isWaiting: isLarge && !uri && !image.error, load };
 }

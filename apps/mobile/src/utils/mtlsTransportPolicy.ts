@@ -40,7 +40,7 @@ export function isProtectedSecureWebSocketHost(url: string): boolean {
 
 /**
  * Hosts that may receive app credentials (Authorization, cookies, mTLS): the exact API origin
- * (scheme, host and port) plus loopback for local development; rejects arbitrary destinations.
+ * (scheme, host and port), plus loopback while the API is on loopback; rejects the rest.
  */
 export function isApprovedTransportDestination(
   url: string,

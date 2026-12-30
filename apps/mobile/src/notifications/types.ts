@@ -82,6 +82,4 @@ export type ChatRouteTarget = {
   notificationId?: string;
   /** FCM `type` — log identity only, not used for routing. */
   notificationType?: string;
-  /** Raw FCM `data.metadata` JSON string — log identity only, not used for routing. */
-  metadata?: string;
 };

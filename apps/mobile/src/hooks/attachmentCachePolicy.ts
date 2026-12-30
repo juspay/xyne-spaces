@@ -1,4 +1,6 @@
 const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+// Above any normal phone photo; the server itself allows pictures up to 1 GB.
+const MAX_AUTO_LOAD_IMAGE_BYTES = 25 * 1024 * 1024;
 const CACHE_NONCE_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -17,6 +19,11 @@ export type AttachmentResourceKind = 'download' | 'thumbnail' | 'stream';
 
 export function isValidAttachmentId(value: string | null | undefined): value is string {
   return typeof value === 'string' && isSafePathSegment(value) && ATTACHMENT_ID_PATTERN.test(value);
+}
+
+/** A picture this big is not fetched for a list until the member taps it. */
+export function isLargeImage(size: number | null | undefined): boolean {
+  return typeof size === 'number' && size > MAX_AUTO_LOAD_IMAGE_BYTES;
 }
 
 export function isValidAttachmentCacheNonce(value: string | null | undefined): value is string {

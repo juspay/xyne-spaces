@@ -219,7 +219,7 @@ function RootLayoutNav(): ReactElement {
 
   // telemery disabled in debug builds to avoid pollution from reloads and dev mode.
   useEffect(() => {
-    if (__DEV__ || telemetryInitializedRef.current) {
+    if (__DEV__ || !TELEMETRY_CONFIG.enabled || telemetryInitializedRef.current) {
       return;
     }
 

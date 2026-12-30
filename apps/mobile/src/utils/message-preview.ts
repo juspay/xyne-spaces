@@ -8,6 +8,7 @@ import type { Conversation } from '@xyne/shared/machines';
 import type { DmConversation } from '@/src/hooks/useDmsPaginatedMessagesV2';
 import type { LastMessagePreview } from '@/src/types/dm-list-item';
 import { stripHtmlTags } from '@/src/utils/htmlText';
+import { directoryUserName } from '@/src/utils/mentionNames';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 import { previewableMessage, withUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
@@ -15,8 +16,17 @@ type ConversationWithAttachments = DmConversation & {
   initialMessageAttachments?: Conversation['initialMessageAttachments'];
 };
 
+/** A user mention, up to its closing tag or the next mention. */
+const USER_MENTION =
+  /<span\b(?=[^<>]*>)[^<>]*\bdata-user-id=["']([^"']*)["'][^<>]*>[^]*?(?=<\/span>|<span\b[^<>]*\bdata-user-id=|$)/gi;
+
+/** A mention shows the person's own name, not the one the sender typed. */
 function stripHtml(html: string): string {
-  return stripHtmlTags(html.replace(/<br\s*\/?>/gi, ' '))
+  const named = html.replace(USER_MENTION, (mention, userId: string) => {
+    const name = directoryUserName(userId);
+    return name ? `@${name}` : mention;
+  });
+  return stripHtmlTags(named.replace(/<br\s*\/?>/gi, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }

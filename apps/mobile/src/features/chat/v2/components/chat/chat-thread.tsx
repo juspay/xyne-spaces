@@ -60,9 +60,14 @@ import {
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import type { MessageItem } from '@/src/components/message-composer';
-import { isChannelQueryMember, useJoinableChannel } from '@/src/hooks/useJoinableChannel';
+import {
+  isChannelQueryMember,
+  useIsThreadUnreadable,
+  useJoinableChannel,
+} from '@/src/hooks/useJoinableChannel';
 import { useSelf } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
+import { forgetSavedThread } from '@/src/machines/queryCacheMachine';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 import { mutators } from '@/src/zero/mutators';
 import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
@@ -718,7 +723,7 @@ function ChatThreadInner({
   // Second call gives us the fetch-status tag. Zero's useQuery dedupes by
   // (query, args) so this doesn't add a real subscription — the two share the
   // same IVM pipeline.
-  const [, messagesDetails] = useQuery(
+  const [liveThread, messagesDetails] = useQuery(
     queries.threadConversationV2({
       conversationId: threadId ?? '',
       channelId,
@@ -726,6 +731,13 @@ function ChatThreadInner({
     }),
     { enabled: Boolean(threadId) },
   );
+  const isThreadUnreadable = useIsThreadUnreadable(
+    threadId ?? '',
+    !liveThread && messagesDetails.type === 'complete',
+  );
+  useEffect(() => {
+    if (threadId && isThreadUnreadable) forgetSavedThread(threadId);
+  }, [isThreadUnreadable, threadId]);
   const messages = useMemo(
     () => dedupeAndSortThreadMessages((thread?.messages ?? []) as MessageItem[], threadId ?? ''),
     [thread, threadId],
@@ -739,7 +751,7 @@ function ChatThreadInner({
     }) && messagesDetails.type !== 'complete';
   const messagesForRender = useMemo(() => {
     const merged = mergeOpeningThreadMessages({
-      openingMessages: openingThreadMessages,
+      openingMessages: isThreadUnreadable ? EMPTY_THREAD_MESSAGES : openingThreadMessages,
       liveMessages: messages,
       messageId,
       liveQueryComplete: messagesDetails.type === 'complete',
@@ -748,6 +760,7 @@ function ChatThreadInner({
     });
     return merged;
   }, [
+    isThreadUnreadable,
     messageId,
     messages,
     messagesDetails.type,

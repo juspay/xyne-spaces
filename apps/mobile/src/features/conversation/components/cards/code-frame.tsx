@@ -42,6 +42,7 @@ import {
   foldBodyParts,
   partGap,
   proseLineCount,
+  rowTokens,
   splitBodyParts,
   splitCodeFences,
   tokenizeCode,
@@ -168,8 +169,8 @@ const CodeFrame = memo(function CodeFrame({
   // Colours run top down (a block comment carries on), so the shown lines are coloured as a prefix.
   const shownLineCount = (rows[rows.length - 1]?.line ?? -1) + 1;
   const tokens = useMemo(
-    () => tokenizeCode(lines.slice(0, shownLineCount), language),
-    [language, lines, shownLineCount],
+    () => rowTokens(rows, tokenizeCode(lines.slice(0, shownLineCount), language)),
+    [language, lines, rows, shownLineCount],
   );
   const fadeColors = useMemo(
     () => [withAlpha(background, 0), background, background] as const,
@@ -228,7 +229,7 @@ const CodeFrame = memo(function CodeFrame({
             .join(', ')}. ${code}`}
           style={[styles.rows, { height: codePanelHeight(rows.length, expanded) }]}
         >
-          {rows.map(row => {
+          {rows.map((row, rowIndex) => {
             const line = lines[row.line] ?? '';
             return (
               <View key={`${row.line}:${row.start}`} className='flex-row' style={styles.row}>
@@ -242,12 +243,8 @@ const CodeFrame = memo(function CodeFrame({
                   allowFontScaling={false}
                 >
                   {' '.repeat(row.indent)}
-                  {(tokens[row.line] ?? []).map(token => {
-                    const text = line.slice(
-                      Math.max(token.start, row.start),
-                      Math.min(token.end, row.end),
-                    );
-                    if (!text) return null;
+                  {(tokens[rowIndex] ?? []).map(token => {
+                    const text = line.slice(token.start, token.end);
                     return token.kind === 'plain' ? (
                       text
                     ) : (

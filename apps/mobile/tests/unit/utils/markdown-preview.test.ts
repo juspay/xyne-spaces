@@ -44,4 +44,16 @@ describe('stripMarkdownForPreview', () => {
   it('removes the inline image guard character', () => {
     assert.equal(stripMarkdownForPreview('a\u2060b'), 'ab');
   });
+
+  it('unwraps closed code blocks and leaves an open one', () => {
+    assert.equal(stripMarkdownForPreview('a ```js\nx ` y``` b'), 'a x ` y b');
+    assert.equal(stripMarkdownForPreview('```one``` ```two'), '```two');
+  });
+
+  it('reads an unclosed code block once, however long it is', () => {
+    const markdown = '```' + 'a'.repeat(200_000);
+    const started = performance.now();
+    assert.equal(stripMarkdownForPreview(markdown), markdown);
+    assert.ok(performance.now() - started < 2000);
+  });
 });

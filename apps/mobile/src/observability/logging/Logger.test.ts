@@ -552,7 +552,7 @@ describe('Logger', () => {
     });
   });
 
-  it('includes authenticated email only in the serialized remote record', () => {
+  it('keeps the email out of the remote record', () => {
     const memoryTransport = new MemoryTransport();
     const contextStore = new InMemoryLogContextStore();
     contextStore.set({ email: ' alice@example.com ' });
@@ -562,16 +562,13 @@ describe('Logger', () => {
       minimumLevel: 'debug',
       transports: [memoryTransport],
       contextStore,
-      includeEmailInRemoteRecords: true,
     });
 
     logger.info('auth.login.started');
 
     const [entry] = memoryTransport.getEntries();
     assert.ok(entry);
-    assert.equal(entry.fields['email'], '[Redacted]');
-    assert.equal(JSON.stringify(entry).includes('alice@example.com'), false);
-    assert.equal(toRemoteLogRecord(entry)['email'], 'alice@example.com');
+    assert.equal(toRemoteLogRecord(entry)['email'], '[Redacted]');
   });
 
   it('redacts bearer and query credentials embedded in strings', () => {

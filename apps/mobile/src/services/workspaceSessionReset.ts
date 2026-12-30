@@ -5,6 +5,7 @@ import {
   stateMachineActor,
 } from '@xyne/shared/machines';
 import { getSyncStorage } from '@xyne/shared/platform';
+import { forgetTappedLinkPictures } from '@/src/components/chat/link-preview-thumbnail';
 import { discardNewDmDrafts, replaceDrafts } from '@/src/components/input-composer/utils/drafts';
 import { clearDismissedTwinDrafts } from '@/src/features/drafts-sent/twin-draft-dismissed';
 import { mmkvStorageAdapter } from './mmkvStorageAdapter';
@@ -94,6 +95,7 @@ export function syncResetWorkspaceSessionState(): void {
   // workspace switches (or grow for the whole JS process). Keep intact across
   // in-session Zero reloads — those do not call this reset.
   clearDismissedTwinDrafts();
+  forgetTappedLinkPictures();
 }
 
 const DRAFTS_KEY = 'channel-draft-message';

@@ -203,7 +203,6 @@ type AppLogEvents = {
     threadId: string | null;
     notificationId: string | null;
     notificationType: string | null;
-    metadata: string | null;
   }>;
 
   chat_open_skeleton_completed: Readonly<{

@@ -301,7 +301,6 @@ function updateCachedAuthSnapshot(user: User, token: string): void {
 function applyStructuredLogIdentity(user: User): void {
   setLogIdentity({
     userId: user.user_id,
-    email: user.email,
     workspaceId: user.workspaceId,
   });
 }
@@ -653,9 +652,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         { stage: 'clear_member_workspaces', run: clearMemberWorkspacesCache },
         { stage: 'clear_log_identity', run: clearLogIdentity },
         {
-          stage: 'clear_logger_email',
+          stage: 'clear_logger_user',
           run: async (): Promise<void> => {
-            await logger.clearEmailId();
+            await logger.clearUserId();
           },
         },
         {
@@ -838,7 +837,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
                 }
                 updateCachedAuthSnapshot(verified.user, verified.token);
                 setActiveWorkspaceId(verified.user.workspaceId || null);
-                void logger.setEmailId(verified.user.email);
+                logger.setUserId(verified.user.user_id);
                 applyStructuredLogIdentity(verified.user);
               } else if (verified.status === 'invalid') {
                 if (
@@ -869,7 +868,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         const cachedToken = cachedAuthSnapshot.token;
 
         setActiveWorkspaceId(cachedUser.workspaceId);
-        void logger.setEmailId(cachedUser.email);
+        logger.setUserId(cachedUser.user_id);
         applyStructuredLogIdentity(cachedUser);
         void tryRestoreGoogleSession(generation, operation);
         setTimeout(
@@ -975,7 +974,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           await persistUserCache(verified.user, generation, operation);
           if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) return;
           updateCachedAuthSnapshot(verified.user, verified.token);
-          void logger.setEmailId(verified.user.email);
+          logger.setUserId(verified.user.user_id);
           applyStructuredLogIdentity(verified.user);
           await tryRestoreGoogleSession(generation, operation);
         } else if (verified.status === 'transient') {
@@ -997,7 +996,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         setActiveWorkspaceId(cachedUser.workspaceId);
         setString(USER_ID_KEY, storedUserId);
         setJson(USER_CACHE_KEY, cachedUser);
-        void logger.setEmailId(cachedUser.email);
+        logger.setUserId(cachedUser.user_id);
         applyStructuredLogIdentity(cachedUser);
         setIsLoading(false);
         void tryRestoreGoogleSession(generation, operation);
@@ -1145,7 +1144,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     commitAuthSession();
     updateCachedAuthSnapshot(nextUser, nextToken);
     setString(USER_ID_KEY, nextUser.user_id);
-    void logger.setEmailId(nextUser.email);
+    logger.setUserId(nextUser.user_id);
     applyStructuredLogIdentity(nextUser);
     setUser(nextUser);
     setToken(nextToken);
@@ -1258,7 +1257,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         logger.info(Event.LOTUS_LOGIN_SUCCESS, {
           provider,
           userId: authResponse.user.user_id,
-          email: authResponse.user.email,
         });
         recordLoginForProvider(provider);
       }
@@ -1336,7 +1334,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (Platform.OS === 'android') {
       void clearPersistentDownloads();
     }
-    void logger.setEmailId(nextUser.email);
+    logger.setUserId(nextUser.user_id);
     applyStructuredLogIdentity(nextUser);
     updateCachedAuthSnapshot(nextUser, nextToken);
     return true;

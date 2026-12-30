@@ -123,7 +123,7 @@ describe('v3 remaining chrome vs v2', (): void => {
     assert.equal(/navigateToMessageDeepLinkIfApplicable/.test(card), true);
     assert.equal(/ExternalLink/.test(card), true);
     assert.equal(/getYoutubeVideoId/.test(card), true);
-    assert.equal(/recyclingKey={thumbnailUri}/.test(card), true);
+    assert.equal(/<LinkPreviewThumbnail/.test(card), true);
     assert.equal(/apiPost<LinkPreviewMetadataResponse>\('\/link-preview'/.test(metadata), true);
     assert.equal(/useState/.test(metadata), false);
     assert.equal(/parseStoredLinkPreviewBlock/.test(seed), true);
@@ -140,7 +140,7 @@ describe('v3 remaining chrome vs v2', (): void => {
     assert.equal(/getAttachmentMediaKind/.test(grid), true);
     assert.equal(/originalFilename/.test(grid), true);
     assert.equal(/previewUri/.test(grid + row), true);
-    assert.equal(/onPress=\{onPress\}/.test(grid), true);
+    assert.equal(/onPress=\{handlePress\}/.test(grid), true);
     assert.equal(/disabled=\{hasFailed\}/.test(grid), false);
   });
 

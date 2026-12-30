@@ -30,6 +30,7 @@ import {
   hasValidImageDimensions,
   resolveAttachmentImageDimensions,
 } from '@/src/utils/getImageDimensions';
+import { toReportableError } from '@/src/observability/logging/redactLogFields';
 import { Event, logger } from '@/src/utils/logger';
 import {
   getAttachmentCountLimitError,
@@ -86,19 +87,20 @@ async function generateVideoThumbnail(
   uri: string,
 ): Promise<{ uri: string; width: number; height: number } | null> {
   try {
-    console.log('[generateVideoThumbnail] Generating thumbnail for:', uri);
     const result = await VideoThumbnails.getThumbnailAsync(uri, {
       time: VIDEO_THUMBNAIL_TIME_MS,
     });
 
-    console.log('[generateVideoThumbnail] Generated:', result);
     return {
       uri: result.uri,
       width: result.width,
       height: result.height,
     };
   } catch (error) {
-    console.error('[generateVideoThumbnail] Failed to generate thumbnail:', error);
+    console.error(
+      '[generateVideoThumbnail] Failed to generate thumbnail:',
+      toReportableError(error),
+    );
     return null;
   }
 }
@@ -118,7 +120,7 @@ async function preseedThumbnailCache(attachmentId: string, thumbnailUri: string)
       cachePath: dest.uri,
     });
   } catch (error) {
-    console.error('[preseedThumbnailCache] Failed to pre-seed cache:', error);
+    console.error('[preseedThumbnailCache] Failed to pre-seed cache:', toReportableError(error));
     // Non-fatal: thumbnail will be fetched from server later
   }
 }
@@ -138,7 +140,7 @@ async function preseedImageCache(attachmentId: string, localUri: string): Promis
       cachePath: dest.uri,
     });
   } catch (error) {
-    console.error('[preseedImageCache] Failed to pre-seed cache:', error);
+    console.error('[preseedImageCache] Failed to pre-seed cache:', toReportableError(error));
     // Non-fatal: image will be fetched from server
   }
 }
@@ -255,7 +257,7 @@ export function useDraftAttachments() {
           if (isVideoMime(attachment.mimetype)) {
             console.log(
               `[useDraftAttachments] Generating thumbnail for video ${index}:`,
-              attachment.originalFilename,
+              attachment.attachmentId,
             );
             const thumbnail = await generateVideoThumbnail(attachment.localUri);
             if (thumbnail) {
@@ -267,10 +269,7 @@ export function useDraftAttachments() {
                 base.width = thumbnail.width;
                 base.height = thumbnail.height;
               }
-              console.log(
-                `[useDraftAttachments] Thumbnail generated for video ${index}:`,
-                thumbnail.uri,
-              );
+              console.log(`[useDraftAttachments] Thumbnail generated for video ${index}`);
 
               // Pre-seed the cache to avoid 404 race condition when fetching
               await preseedThumbnailCache(attachment.attachmentId, thumbnail.uri);
@@ -288,7 +287,7 @@ export function useDraftAttachments() {
 
             console.log(
               `[useDraftAttachments] Pre-seeding image cache for ${index}:`,
-              attachment.originalFilename,
+              attachment.attachmentId,
             );
             await preseedImageCache(attachment.attachmentId, attachment.localUri);
           }
@@ -340,14 +339,9 @@ export function useDraftAttachments() {
         console.log('[useDraftAttachments] Files to upload:', processedAttachments.length);
         console.log('[useDraftAttachments] Thumbnails to upload:', thumbnailsData.length);
         console.log(
-          '[useDraftAttachments] Thumbnail details:',
-          thumbnailsData.map(t => ({ uri: t.uri.substring(0, 50), name: t.name })),
-        );
-        console.log(
           '[useDraftAttachments] Processed attachments:',
           processedAttachments.map(a => ({
             attachmentId: a.attachmentId,
-            originalFilename: a.originalFilename,
             mimetype: a.mimetype,
             hasThumbnail: a.hasThumbnail,
             thumbnailIndex: a.thumbnailIndex,
@@ -417,7 +411,7 @@ export function useDraftAttachments() {
           console.error(
             '[useDraftAttachments] Upload HTTP error:',
             fetchResponse.statusCode,
-            fetchResponse.body,
+            `${fetchResponse.body.length} characters`,
           );
           throw new Error(
             `Upload failed with status ${fetchResponse.statusCode}: ${fetchResponse.body}`,
@@ -432,7 +426,7 @@ export function useDraftAttachments() {
           if (failedAttachments.length > 0) {
             console.error(
               '[useDraftAttachments] Some attachments failed to upload:',
-              failedAttachments,
+              failedAttachments.map(a => a.attachmentId),
             );
           }
         }
@@ -441,7 +435,6 @@ export function useDraftAttachments() {
           totalCount: response.totalCount,
           successCount: response.successCount,
           failureCount: response.failureCount,
-          uploadedAttachments: response.uploadedAttachments,
         });
 
         // Return results based on individual attachment status
@@ -472,7 +465,7 @@ export function useDraftAttachments() {
         return uploadResults;
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'Upload failed';
-        console.error('[useDraftAttachments] Upload exception:', error);
+        console.error('[useDraftAttachments] Upload exception:', toReportableError(error));
         const uploadResults = toFailedDraftAttachmentUploadResults(localAttachments, errorMessage);
         await cleanupLocalDraftAttachmentRows(getFailedDraftAttachmentIds(uploadResults));
         return uploadResults;

@@ -88,6 +88,17 @@ describe('native transport destination policy', () => {
     );
   });
 
+  it('allows a loopback socket only while the API is on loopback', () => {
+    const url = 'ws://localhost:4848/sync';
+    assert.equal(isApprovedWebSocketDestination(url, 'http://localhost:3001'), true);
+    assert.equal(isApprovedWebSocketDestination(url, 'https://app.example.org'), false);
+    assert.match(
+      androidPolicySource,
+      /configuredApiOrigin\?\.let \{ isLoopbackHost\(it\.host\) \}/,
+    );
+    assert.match(iosPolicySource, /isLoopbackHost\(configuredApiOrigin\.host\)/);
+  });
+
   it('applies the policy before native HTTP bridges send requests', () => {
     assert.match(
       androidCertificateSource,

@@ -55,13 +55,11 @@ const dashboardWebViewSource = readFileSync(
 describe('privacy metadata minimization', () => {
   it('does not send the user email on the native HTTP client', () => {
     assert.doesNotMatch(httpClientSource, /x-user-email/);
-    assert.doesNotMatch(httpClientSource, /getEmailId\(\)/);
   });
 
   it('omits email from crash reports and Crashlytics attributes', () => {
     assert.match(crashReporterSource, /user_email: ''/);
     assert.doesNotMatch(crashReporterSource, /emailId:/);
-    assert.doesNotMatch(crashReporterSource, /getEmailId\(\)/);
     assert.match(crashReporterSource, /setUserId\(sessionId\)/);
   });
 
@@ -118,15 +116,10 @@ describe('privacy metadata minimization', () => {
     assert.match(nseSource, /received\["category"\]/);
   });
 
-  it('limits email correlation to approved remote logs and keeps it out of metrics', () => {
-    assert.match(
-      legacyLoggerSource,
-      /canIncludeEmailInRemoteLogs\(\s*LOGGER_CONFIG\.eventsEndpoint,\s*APP_VARIANT,\s*__DEV__,\s*PUBLIC_DEEP_LINK_ORIGIN,?\s*\)/,
-    );
-    assert.match(legacyLoggerSource, /email: this\.emailId/);
+  it('keeps the email out of remote logs and metrics', () => {
+    assert.doesNotMatch(legacyLoggerSource, /emailId|\.email\b/);
     assert.match(legacyLoggerSource, /this\.isAuthenticatedSession = true/);
     assert.match(legacyLoggerSource, /if \(!this\.isAuthenticatedSession\)/);
-    assert.doesNotMatch(legacyLoggerSource, /if \(this\.emailId === null\)/);
     assert.doesNotMatch(activityMetricsSource, /emailId/);
     assert.doesNotMatch(screenMetricsSource, /emailId/);
     assert.match(redactorSource, /'email'/);

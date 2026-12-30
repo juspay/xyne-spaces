@@ -2,6 +2,7 @@ import type { StartupTimingsPayload } from '@/src/utils/startupTimings';
 import { AppState } from 'react-native';
 import { getJson, setJson } from '@/src/services/localStorage';
 import { metrics } from '@opentelemetry/api';
+import { TELEMETRY_CONFIG } from '@/src/config';
 import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const METRICS_QUEUE_KEY = '@lotus_metrics_startup_queue';
@@ -92,6 +93,8 @@ function drainPersistedQueue(): void {
 }
 
 export async function enqueueStartupMetrics(payload: StartupTimingsPayload): Promise<void> {
+  // Nothing sends metrics in these builds, so the queue would only pile up.
+  if (__DEV__ || !TELEMETRY_CONFIG.enabled) return;
   setupBackgroundFlush();
   startupMetricsQueue.push(payload);
   capQueue();

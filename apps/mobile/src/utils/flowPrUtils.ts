@@ -88,6 +88,26 @@ export const prProviderOpenLabel = (provider: PrProvider): string => {
   }
 };
 
+const PROVIDER_HOSTS: Record<PrProvider, string | null> = {
+  github: 'github.com',
+  bitbucket: 'bitbucket.org',
+  gitlab: 'gitlab.com',
+  other: null,
+};
+
+/** The card picks both the provider and the link, so a link to any other site shows its real host. */
+const prOpenLabel = (provider: PrProvider, url: string | undefined): string => {
+  if (!url) return prProviderOpenLabel(provider);
+  let host = '';
+  try {
+    ({ host } = new URL(url));
+  } catch {
+    // Not a link: the plain label below.
+  }
+  if (host === PROVIDER_HOSTS[provider]) return prProviderOpenLabel(provider);
+  return host ? `Open ${host}` : prProviderOpenLabel('other');
+};
+
 /** Compact preview: flatten markdown-ish desc into a single-line-friendly string. */
 export const prDescPreviewText = (desc: string): string =>
   desc
@@ -116,7 +136,7 @@ export const createPrCardViewModel = (component: FlowComponentLike): PrCardViewM
     title,
     statusLabel: prStatusLabel(status),
     badgeTone: prBadgeToneForStatus(status),
-    openProviderLabel: prProviderOpenLabel(provider),
+    openProviderLabel: prOpenLabel(provider, url),
     openTicketLabel: ticketId ? 'Open ticket' : 'View details',
     displayTitle: ticketId ? `${ticketId} ${title}` : title,
     ...(ticketId ? { ticketId } : {}),

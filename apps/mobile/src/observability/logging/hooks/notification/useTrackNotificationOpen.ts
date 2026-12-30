@@ -123,7 +123,6 @@ export function useTrackNotificationOpen(input: {
             nativeAnchor: baseline.nativeAnchor,
             ...(intent.notificationId ? { notificationId: intent.notificationId } : {}),
             ...(intent.notificationType ? { notificationType: intent.notificationType } : {}),
-            ...(intent.metadata ? { metadata: intent.metadata } : {}),
           });
         },
       });
