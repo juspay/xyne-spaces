@@ -39,6 +39,7 @@ vi.mock("../config.js", () => ({
     actionSigningKey: randomBytes(32),
     sessionSigningKey: randomBytes(32),
     spacesDelegationPublicKeys: {},
+    spacesTransitLane: 1,
     runRecoveryMaxRetries: 0,
   },
 }));
@@ -73,7 +74,7 @@ vi.mock("../db.js", () => ({
       update: vi.fn(async () => ({})),
     },
     user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
-    agent: { findUnique: vi.fn(async () => ({ id: "ag-1", orgId: "org-1", slug: "helper", spacesAppId: "app-1", spacesAppUserId: "bot-1", config: {} })) },
+    agent: { findFirst: vi.fn(async () => ({ id: "ag-1", orgId: "org-1" })), findUnique: vi.fn(async () => ({ id: "ag-1", orgId: "org-1", slug: "helper", spacesAppId: "app-1", spacesAppUserId: "bot-1", config: {} })) },
   },
 }));
 vi.mock("@prisma/client", () => ({ Prisma: { JsonNull: Symbol("JsonNull"), defineExtension: (x: unknown) => x }, PrismaClient: class MockPrismaClient {} }));
@@ -123,7 +124,17 @@ vi.mock("../lib/queue-notice.js", async (importOriginal) => ({
   queueNoticeTargetFor: vi.fn(async () => null),
 }));
 vi.mock("../queue/run-recovery-worker.js", async (importOriginal) => ({ ...(await importOriginal<object>()), registerRunRecovery: vi.fn(async () => undefined) }));
-vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true) }));
+vi.mock("../lib/data-plane.js", async (importOriginal) => ({ ...(await importOriginal<object>()), hasPasskey: vi.fn(async () => true),
+  // Stands in for the data plane: what it was given comes back marked as encrypted.
+  sealSpacesResult: vi.fn(async ({ body, workspace, path, agent }: { body: Record<string, unknown>; workspace: string; path: string; agent: { orgId: string } }) => {
+    expect({ workspace, path, org: agent.orgId }).toEqual({ workspace: "ws-1", path: "/api/internal/automations/claw-callback/ex-1/step", org: "org-1" });
+    return { ...body, encrypted: true };
+  }),
+}));
+vi.mock("../surfaces/spaces/client.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  withClawManifest: (send: (manifest: string) => Promise<unknown>) => send("manifest"),
+}));
 vi.mock("../surfaces/spaces/post-message.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   postAgentMessage: vi.fn(async (_agent: unknown, msg: { markdownText: string }) => (m.posted.push(msg), { messageId: "m-1" })),
@@ -155,7 +166,7 @@ const { readNote, signNote } = await import("../lib/session-note.js");
 const read = (key: string) => readNote<any>(key, m.redis.get(key))!;
 
 const THREAD = "cthread100000000000000000";
-const CALLBACK = "http://spaces.example.internal/api/internal/automations/claw-callback/ex-1/step";
+const CALLBACK = "http://spaces.example.internal/api/internal/automations/claw-callback/ex-1/step?runId=r-1&workspaceId=ws-1";
 const mention = (over: Record<string, unknown> = {}) => ({
   eventId: "msg-1", conversationId: THREAD, channelId: "chan", userId: "user-b", agentSlug: "helper", orgId: "org-1", workspaceId: "ws-1",
   task: "go", eventType: "APP_MENTIONED", ts: 1, runApproval: "dev.p.s", spacesAgent: "spaces-says-helper", spacesUserId: "spaces-b", ...over,
@@ -208,7 +219,7 @@ it.each(["automation", "proactivity"] as const)("forwards the stored %s result",
     suppressThreadReply: triggerSource === "proactivity",
   });
   await finish();
-  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "completed", result: expect.stringContaining(DONE.result) }) }]);
+  expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ encrypted: true, status: "completed", result: expect.stringContaining(STORED.result) }) }]);
 });
 
 it("drains the run queue on a Redis read error", async () => {
@@ -380,7 +391,7 @@ describe("an automation that waited for the agent's other runs", () => {
     const entry = signNote("sealed:claw:agent-runq:payloads:org-1:helper:auto-sess", waiting);
     m.waiting = [["auto-sess", JSON.stringify({ ...waiting, body: { ...waiting.body, callbackUrl: `${CALLBACK}-plain` } })], ["other-sess", entry], ["auto-sess", entry]];
     await drainAgentRunQueues();
-    await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: "refused" }) }]));
+    await vi.waitFor(() => expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ encrypted: true, status: "failed", error: "refused" }) }]));
   });
 });
 
@@ -404,14 +415,14 @@ describe("an agent's own automation that waited", () => {
     m.queue = [automation({ runConversationId: undefined })];
     await drain();
     expect(m.dispatched).toEqual([]);
-    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed" }) }]);
+    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ encrypted: true, status: "failed" }) }]);
   });
 
   it("tells its workflow when it can't start", async () => {
     m.queue = [automation()];
     m.startAnswer = { ok: false, status: 503, error: "no capacity" };
     await drain();
-    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ status: "failed", error: expect.stringContaining("no capacity") }) }]);
+    expect(m.forwarded).toEqual([{ url: CALLBACK, body: expect.objectContaining({ encrypted: true, status: "failed", error: expect.stringContaining("no capacity") }) }]);
     expect(m.released).toBe(1);
   });
 });

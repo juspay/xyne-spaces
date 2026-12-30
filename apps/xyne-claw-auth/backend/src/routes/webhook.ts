@@ -3964,7 +3964,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     const storedText = stored.pendingResponses?.length
       ? stored.pendingResponses.map((pr) => pr.message).join("\n\n")
       : stripWorkingNote(stored.result ?? "");
-    await forwardResult(ctx.resultForwardUrl, payload, forwardText, { stored: storedText });
+    await forwardResult(ctx.resultForwardUrl, payload, forwardText, { stored: storedText, ...(ctx.agentSlug && ctx.agentOrgId ? { agent: { slug: ctx.agentSlug, orgId: ctx.agentOrgId } } : {}) });
     if (ctx.bot && isAutomationCallback(ctx.resultForwardUrl)) await postRunApprovalCards((payload as { pendingActions?: unknown }).pendingActions, ctx, ctx.bot);
     return;
   }
