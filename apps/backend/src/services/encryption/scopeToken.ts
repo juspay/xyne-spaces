@@ -8,6 +8,8 @@ import { tokenSignKey, tokenVerifyKey, verifyTokenWithPublicKey } from '@/servic
  * (services/scopeHeaders.ts).
  * Only the deployment given TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
  * token their job was queued with (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
+ *
+ * A scope token expires SCOPE_TOKEN_TTL_SECONDS after it is signed.
  */
 export interface ScopeClaims {
   /** Who asks: `user:<id>`, `service`, or `job:<queue>` for queued work. */
@@ -17,7 +19,13 @@ export interface ScopeClaims {
   oid?: string;
   /** The workspace login (auth_session_workspace_access.id) the work is for: another user's, or no request's. */
   wsa?: string;
+  /** When it was signed and when it expires, seconds since 1970. */
+  iat: number;
+  exp: number;
 }
+
+/** How long a scope token is good for: 30 days, longer than a job waits in its queue. */
+export const SCOPE_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export type ScopeSigningKey = Ed25519Key;
 
@@ -61,11 +69,14 @@ export function mintScopeToken(input: MintInput): string {
   const signingKey = scopeSigningKey();
   if (!signingKey) throw new ScopeTokenError('TOKEN_SIGNING_KEY is not set');
   if (!input.wid) throw new ScopeTokenError('A scope token needs a workspace');
+  const iat = Math.floor(Date.now() / 1000);
   const claims: ScopeClaims = {
     sub: input.sub,
     ...(input.wid && { wid: input.wid }),
     ...(input.oid && { oid: input.oid }),
     ...(input.wsa && { wsa: input.wsa }),
+    iat,
+    exp: iat + SCOPE_TOKEN_TTL_SECONDS,
   };
   return signScopeToken(claims, signingKey);
 }
@@ -77,18 +88,22 @@ export function canVerifyScopeTokens(): boolean {
 
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of TOKEN_SIGNING_KEY, or TOKEN_VERIFY_KEY where only that is set); null otherwise,
- * and where neither key is set.
+ * the public half of TOKEN_SIGNING_KEY, or TOKEN_VERIFY_KEY where only that is set) and has not expired;
+ * null otherwise, and where neither key is set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
   const payload = verifyTokenWithPublicKey(token, SCOPE_TOKEN_TYP);
   if (!payload || typeof payload.sub !== 'string') return null;
+  const { iat, exp } = payload;
+  if (typeof iat !== 'number' || typeof exp !== 'number' || Math.floor(Date.now() / 1000) >= exp) return null;
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
   return {
     sub: payload.sub,
     ...(str(payload.wid) && { wid: str(payload.wid) }),
     ...(str(payload.oid) && { oid: str(payload.oid) }),
     ...(str(payload.wsa) && { wsa: str(payload.wsa) }),
+    iat,
+    exp,
   };
 }
 

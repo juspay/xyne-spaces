@@ -2,20 +2,21 @@
  * The headers that say which workspace an internal service call is for: one token in `x-scope-token`.
  *
  * 1. Inside a job or an internal hop (`runWithJobScope`), the token it carries, in every process: a call for
- *    another workspace than the token's throws.
+ *    another workspace than the token's is sent with none.
  * 2. In a user's request, that user's own access token (`req.authToken`), when the call is for the request's
  *    workspace and names no other login: nothing is signed. Otherwise (another workspace) the call goes on to 3.
  * 3. Otherwise a deployment that can sign (the backend) signs a scope token: provisioning (`explicit`),
  *    calls for a workspace login (`workspaceAccessId`: another user's, as a socket push), and calls with no user
  *    request. The workspace is the context's; `target.workspaceId` is used only when there is no context, and
- *    naming a different workspace than the context throws. A call that names only an org (`orgId`, no workspace)
- *    is never sent a user's or forwarded token, and has nothing to sign.
+ *    a call naming a different workspace than the context is sent with none. A call that names only an org
+ *    (`orgId`, no workspace) is never sent a user's or forwarded token, and has nothing to sign.
  *
  * `noUserToken` calls (writes to the search index) never send a user's access token, from 2 or forwarded in 1, where
  * a token can be signed here for a known workspace: they go to 3. Where nothing can be signed, they send what any
  * other call would.
  *
- * A call with no token to send throws, except a `noScope` one: it sends none.
+ * A call with no token to send goes without one (SCOPE-COMPAT, utils/scopeCompat.ts): the service it calls then
+ * works as it did before tokens.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
 import {
@@ -27,6 +28,7 @@ import {
   ScopeTokenError,
 } from '@/services/encryption/scopeToken';
 import { currentJobQueue, currentJobScopeToken } from '@/services/scopeContext';
+import { scopeCompat } from '@/utils/scopeCompat';
 
 export type ScopeTarget = {
   workspaceId?: string;
@@ -63,10 +65,15 @@ function describe(target: ScopeTarget): string {
   return `${parts.join(', ') || 'no target'}${queue ? ` (in ${queue})` : ''}`;
 }
 
+/** Where a call is made from, for the fallback counter: the running job's queue, else a request, else neither. */
+function callSite(): string {
+  return currentJobQueue() ?? (currentRequest() ? 'request' : 'no job or request');
+}
+
 /**
- * The token for a call to `target`, or undefined when there is none to send (a `noScope` call; or no job token, no
- * usable request token, and nothing this process can sign for). Throws when the call names another workspace than
- * its job or its context.
+ * The token for a call to `target`, or undefined when there is none to send: a `noScope` call; no job token, no
+ * usable request token, and nothing this process can sign for; or a call that names another workspace than its job
+ * or its context.
  */
 export function scopeTokenFor(target: ScopeTarget): string | undefined {
   if (target.noScope) return undefined;
@@ -82,7 +89,9 @@ export function scopeTokenFor(target: ScopeTarget): string | undefined {
   if (forwarded) {
     const wid = scopeTokenWorkspace(forwarded);
     if (target.workspaceId && wid && wid !== target.workspaceId) {
-      throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`);
+      // SCOPE-COMPAT: the service works in the workspace the call names, as before tokens.
+      scopeCompat('call-other-workspace', callSite(), () => new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`));
+      return undefined;
     }
     // An access token goes as is, unless the call bars it (then signed in 3).
     if (!isAccessToken(forwarded) || !userTokenBarred) return forwarded;
@@ -100,7 +109,9 @@ export function scopeTokenFor(target: ScopeTarget): string | undefined {
   if (!canMint) return undefined;
   const context = target.explicit ? null : currentWorkspaceId();
   if (context && target.workspaceId && context !== target.workspaceId) {
-    throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`);
+    // SCOPE-COMPAT: the service works in the workspace the call names, as before tokens.
+    scopeCompat('call-other-workspace', callSite(), () => new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`));
+    return undefined;
   }
   const wid = context ?? target.workspaceId;
   if (!wid) return undefined;
@@ -109,26 +120,34 @@ export function scopeTokenFor(target: ScopeTarget): string | undefined {
   return mintScopeToken({ wid, oid: target.orgId, sub, ...(target.workspaceAccessId && { wsa: target.workspaceAccessId }) });
 }
 
-/** The headers for a call to `target`: none for a `noScope` call. Throws when there is no token to send. */
+/** The headers for a call to `target`: none for a `noScope` call, or when there is no token to send. */
 export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
   if (target.noScope) return {};
   const token = scopeTokenFor(target);
   if (!token) {
-    throw new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job or request token to send, and this process cannot sign one`);
+    // SCOPE-COMPAT: the call goes without a token.
+    scopeCompat('call-without-token', callSite(), () => new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job or request token to send, and this process cannot sign one`));
+    return {};
   }
   return { [SCOPE_TOKEN_HEADER]: token };
 }
 
 /**
  * The token the transcription agent sends (`x-scope-token`) with its requests for a call in `workspaceId`, for as
- * long as it works on the call. Throws when this process cannot sign, or when the context is another workspace
+ * long as it works on the call. None where this process cannot sign, or when the context is another workspace
  * than the call's.
  */
-export function callScopeToken(workspaceId: string): string {
-  if (!canMintScopeTokens()) throw new ScopeTokenError('This process cannot sign scope tokens');
+export function callScopeToken(workspaceId: string): string | undefined {
   const context = currentWorkspaceId();
-  if (context && context !== workspaceId) {
-    throw new ScopeTokenError(`The call is in workspace ${workspaceId}, the context is ${context}`);
+  const refusal = !canMintScopeTokens()
+    ? 'This process cannot sign scope tokens'
+    : context && context !== workspaceId
+      ? `The call is in workspace ${workspaceId}, the context is ${context}`
+      : undefined;
+  if (refusal) {
+    // SCOPE-COMPAT: the agent works on the call without a token.
+    scopeCompat('call-without-token', 'transcription-agent', () => new ScopeTokenError(refusal));
+    return undefined;
   }
   return mintScopeToken({ wid: workspaceId, sub: 'job:transcription-agent' });
 }

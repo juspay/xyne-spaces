@@ -56,9 +56,9 @@ export const transcriptionAgent = route('/transcription-agent', {
       grant: z.string(),
       /**
        * Sent as `x-scope-token` with the agent's caption, state and transcript requests for this call,
-       * for as long as the agent works on it (it names the call and does not expire).
+       * for as long as the agent works on it. Absent when none could be signed.
        */
-      scopeToken: z.string(),
+      scopeToken: z.string().optional(),
     }),
   },
 });

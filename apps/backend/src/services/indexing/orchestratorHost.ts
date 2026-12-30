@@ -285,6 +285,9 @@ export async function handOffToOrchestrator(job: Bull.Job<VespaJob>): Promise<vo
     indexJob.backfill = true;
   }
   // The lanes are queues of their own: the job carries a token for its workspace, as a Vespa job does.
-  indexJob.scope = jobScopeToken('orchestrator-lane');
+  const scope = jobScopeToken('orchestrator-lane');
+  if (scope) {
+    indexJob.scope = scope;
+  }
   await orchestrator.intake.add(indexJob);
 }

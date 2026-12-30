@@ -200,7 +200,7 @@ class TranscriptionAgentController {
       });
       const scopeToken = callScopeToken(call.workspaceId);
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, scopeToken } };
+      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, ...(scopeToken && { scopeToken }) } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };

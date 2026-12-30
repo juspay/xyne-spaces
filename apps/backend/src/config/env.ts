@@ -644,9 +644,12 @@ const envSchema = Joi.object({
   // the backend (API) deployment only: workers carry the token their job was queued with, and never get it.
   TOKEN_SIGNING_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
   // The public half of TOKEN_SIGNING_KEY (64 hex, the raw 32-byte Ed25519 public key), for workers: they verify
-  // each job's scope token with it before trusting the workspace it names, and refuse a job whose token fails.
+  // each job's scope token with it before trusting the workspace it names.
   // Not secret. Unused where TOKEN_SIGNING_KEY is set (its public half is derived).
   TOKEN_VERIFY_KEY: Joi.string().allow('').pattern(/^[0-9a-fA-F]{64}$/).default(''),
+  // Off (default): work that reaches a consumer without a usable scope token goes on as it did before tokens, and
+  // is counted (utils/scopeCompat.ts). On: it is refused.
+  SCOPE_TOKEN_ENFORCE: Joi.boolean().default(false),
   ENCRYPTION_SERVICE_URL: Joi.string().uri().default('http://localhost:3012'),
   ENCRYPTION_REQUEST_TIMEOUT_MS: Joi.number().integer().min(1).default(5000),
   // The ingress and egress proxies are deployed. true:
@@ -1630,6 +1633,7 @@ export const config = {
     encryptionServicePublicKeys: envVars.ENCRYPTION_SERVICE_PUBLIC_KEYS as string,
     tokenSigningKey: envVars.TOKEN_SIGNING_KEY as string,
     tokenVerifyKey: envVars.TOKEN_VERIFY_KEY as string,
+    scopeTokenEnforce: envVars.SCOPE_TOKEN_ENFORCE as boolean,
     encryptionServiceUrl: envVars.ENCRYPTION_SERVICE_URL as string,
     transitProxyEnabled: envVars.TRANSIT_PROXY_ENABLED as boolean,
     transcriptSealingEnabled: envVars.TRANSCRIPT_SEALING_ENABLED as boolean,

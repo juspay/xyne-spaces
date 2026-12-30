@@ -27,11 +27,10 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
    * *both* repeatables and fire twice a day. Duplicate schedules are the classic Bull
    * repeatable bug and they are invisible until someone notices double runs.
    *
-   * **The old schedule goes only once the new one is in.** The add is the step that can be refused (a job's
-   * scope token is signed only in the API, inside the workflow's workspace: queues/jobScopeHooks.ts), so the new
-   * repeatable is added first and the other ones are removed after it. A refused add leaves the workflow with the
+   * **The old schedule goes only once the new one is in.** The add is the step that can fail, so the new
+   * repeatable is added first and the other ones are removed after it. A failed add leaves the workflow with the
    * schedule it had. A schedule identical to the new one (same cron and timezone) is the exception: Bull would keep
-   * its pending tick and that tick's data, so it is replaced, after checking that the new tick's token can be signed.
+   * its pending tick and that tick's data, so it is replaced, after checking that the new tick may be queued.
    */
   async schedule(workflowId: string, cronExpression: string, timezone?: string, workspaceId?: string): Promise<void> {
     // The tick carries its workspace: the one passed, else the caller's context. Without either, the worker falls
@@ -46,7 +45,7 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
     const existing = (await queue.getRepeatableJobs()).filter((job) => job.id === workflowId);
     const identical = existing.filter(isNew);
     if (identical.length > 0) {
-      // Throws, before anything is removed, when the tick's token cannot be signed here.
+      // With SCOPE_TOKEN_ENFORCE on, throws before anything is removed when the tick's token cannot be signed here.
       jobScopeToken(queue.name);
       for (const job of identical) {
         await queue.removeRepeatableByKey(job.key);

@@ -35,5 +35,5 @@ export const session = controller(internalApi.transcriptionAgent.session, async 
   reply.header('Cache-Control', 'no-store');
   return answered(
     await transcriptionAgentController.inCallWorkspace(params.callId, { kind: 'session', callId: params.callId, body }),
-  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string; scopeToken: string };
+  ) as { success: true; encrypted: boolean; sessionToken: string; mediaKey: string; sttTarget: string; grant: string; scopeToken?: string };
 });
