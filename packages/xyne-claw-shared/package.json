@@ -29,6 +29,8 @@
     "lint": "eslint src"
   },
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
+    "@jsquash/webp": "1.5.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "@mozilla/readability": "0.6.0",
     "@xyne/brain-core": "workspace:*",
@@ -36,12 +38,15 @@
     "@xyne/kata-sdk": "workspace:*",
     "@xyne/workflow-sdk": "4.0.12",
     "exceljs": "4.4.0",
+    "jpeg-js": "0.4.4",
     "jszip": "3.10.1",
     "linkedom": "0.18.13",
     "mammoth": "1.12.0",
     "marked": "18.0.7",
     "mermaid": "11.16.1",
+    "omggif": "1.0.10",
     "pdfkit": "0.15.2",
+    "pngjs": "7.0.0",
     "pptxgenjs": "4.0.1",
     "sanitize-html": "2.17.7",
     "turndown": "7.2.4",
@@ -52,8 +57,11 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
+    "@types/emscripten": "1.41.6",
     "@types/node": "22.20.1",
+    "@types/omggif": "1.0.5",
     "@types/pdfkit": "0.13.9",
+    "@types/pngjs": "6.0.5",
     "@types/sanitize-html": "2.16.1",
     "@types/turndown": "5.0.6",
     "esbuild": "0.28.1",

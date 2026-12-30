@@ -4,6 +4,7 @@ import { errKind } from "../lib/errors.js";
 import { gcsService } from "./storageService.js";
 import { chatAttachmentRepository } from "../repositories/chatAttachmentRepository.js";
 import { createLogger } from "../logger.js";
+import { queueAgentFileThumbnail } from "../lib/agent-file-thumbnail.js";
 import { currentPrincipal, isPerson } from "../acl/principal.js";
 
 const log = createLogger("chat-attachment-service");
@@ -126,6 +127,7 @@ export async function persistBase64ChatAttachments(
         mimeType: attachment.mimeType,
         size: buffer.length,
       });
+      queueAgentFileThumbnail(row, buffer);
       results.push({ id: row.id, originalFilename: row.originalFilename, mimeType: row.mimeType });
     } catch (err) {
       log.warn(`[callback] failed to persist attachment ${attachments.indexOf(attachment)} of message ${chatMessageId}: ${errKind(err)}`);

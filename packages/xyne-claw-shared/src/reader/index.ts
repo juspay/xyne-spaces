@@ -21,8 +21,9 @@ import type { DerivedZipFile, ZipContents, ZipManifestEntry } from "../attachmen
 import { buildManifestMd } from "../attachments/zip-manifest.js";
 import { createLogger } from "../logger.js";
 import { Places, ReaderBusyError, type Release } from "./places.js";
+import { canRenderThumbnail } from "./thumbnail-types.js";
 
-export { ReaderBusyError };
+export { ReaderBusyError, canRenderThumbnail };
 
 const log = createLogger("reader");
 
@@ -56,6 +57,7 @@ const FILE: Limits = { timeMs: 30_000, memoryMb: 512, heapMb: 384, outputBytes: 
 const PAGE: Limits = { timeMs: 20_000, memoryMb: 448, heapMb: 256, outputBytes: 60 * MB };
 /** Only the text of a page: HTML of up to 25 MB fits. */
 const PAGE_TEXT: Limits = { ...PAGE, heapMb: 320 };
+const THUMBNAIL: Limits = { timeMs: 15_000, memoryMb: 448, heapMb: 256, outputBytes: 2 * MB };
 
 /** A look is one small read of /proc on Linux, a `ps` elsewhere. */
 const WATCH_MS = process.platform === "linux" ? 10 : 50;
@@ -79,6 +81,7 @@ export interface ReaderSetup {
 let setup: ReaderSetup = {};
 let files = new Places({ what: "files", atOnce: 2, waitMs: 30_000 });
 const pages = new Places({ what: "pages", atOnce: 2, waitMs: 40_000, maxWaiting: 6 });
+const thumbnails = new Places({ what: "thumbnails", atOnce: 1, waitMs: 60_000, maxWaiting: 4 });
 
 export function setUpReader(next: ReaderSetup): void {
   setup = next;
@@ -169,6 +172,27 @@ export async function readPage(html: string, opts: { convert: boolean; signal?: 
   }
 }
 
+export async function readThumbnail(mimeType: string, bytes: Buffer, signal?: AbortSignal): Promise<Buffer | null> {
+  if (!canRenderThumbnail(mimeType)) return null;
+  if (setup.unavailable) throw new FileReadError(UNAVAILABLE);
+  let release: Release;
+  try {
+    release = await thumbnails.take(undefined, signal);
+  } catch (err) {
+    throw new FileReadError(err instanceof ReaderBusyError ? err.message : stopped(signal));
+  }
+  try {
+    const { parts, failure } = await run({ kind: "thumbnail", type: mimeType }, bytes, THUMBNAIL, signal);
+    const image = parts.get("thumbnail");
+    if (!image) throw new FileReadError(failure ?? "it may be damaged");
+    if (image.length === 0) return null;
+    if (image[0] !== 0xff || image[1] !== 0xd8 || image[2] !== 0xff) throw new FileReadError("the reader gave back something other than a jpeg");
+    return Buffer.from(image);
+  } finally {
+    release();
+  }
+}
+
 /** The reader's entry file, and node's arguments for it: the bundle in a build, the source with tsx otherwise. */
 function entry(limits: Limits): string[] {
   const heap = `--max-old-space-size=${limits.heapMb}`;
@@ -215,7 +239,7 @@ async function memoryOf(pid: number): Promise<number | undefined> {
  * ended early, if it did. Never throws, and settles only once the process is gone.
  */
 async function run(
-  header: { kind: string; name?: string; convert?: boolean },
+  header: { kind: string; name?: string; convert?: boolean; type?: string },
   bytes: Buffer,
   limits: Limits,
   signal: AbortSignal | undefined,

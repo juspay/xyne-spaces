@@ -2,14 +2,14 @@
 
 /** No place came free: the caller tells the agent to try again. */
 export class ReaderBusyError extends Error {
-  constructor(what: "files" | "pages") {
+  constructor(what: PlaceLimits["what"]) {
     super(`too many ${what} are being read at once, try again in a minute`);
     this.name = "ReaderBusyError";
   }
 }
 
 export interface PlaceLimits {
-  what: "files" | "pages";
+  what: "files" | "pages" | "thumbnails";
   atOnce: number;
   /** The longest a caller waits for a place. */
   waitMs: number;
