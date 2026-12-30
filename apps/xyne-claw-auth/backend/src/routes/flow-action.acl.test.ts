@@ -45,8 +45,8 @@ vi.mock("../db.js", () => ({
     scheduledJob: {
       findUnique: vi.fn(async () => (m.job ? { ...m.job } : null)),
       update: vi.fn(async ({ data }: { data: object }) => Object.assign(m.job!, data)),
-      updateMany: vi.fn(async ({ where, data }: { where: { status: string }; data: object }) => {
-        if (m.job!["status"] !== where.status) return { count: 0 };
+      updateMany: vi.fn(async ({ where, data }: { where: Record<string, unknown>; data: object }) => {
+        if (Object.entries(where).some(([key, value]) => m.job![key] !== value)) return { count: 0 };
         Object.assign(m.job!, data);
         return { count: 1 };
       }),
@@ -315,5 +315,104 @@ describe("a scheduled job's card", async () => {
   it("declined is cancelled", async () => {
     await click("user-b", await card("agent"), "schedule-decline");
     expect(m.job).toMatchObject({ status: "cancelled" });
+  });
+});
+
+describe("a card with another time for a scheduled job", async () => {
+  const { sealCard } = await import("../lib/card-signing.js");
+  const card = (over: Record<string, unknown> = {}) => sealCard<{ data?: Record<string, unknown> }>({
+    data: { actionType: "job-reschedule", scheduledJobId: "job-1", creatorUserId: "user-a", agentSlug: "helper", from: "0 9 * * *", to: "0 10 * * *", ...over },
+  }).data!;
+  const approve = async (data = card(), clicker = "user-a") => {
+    const { status, body } = await click(clicker, data, "reschedule-approve");
+    return { status, ...(body as { type: string; message?: string; finalMessage?: string }) };
+  };
+
+  beforeEach(() => {
+    m.enqueue.mockClear();
+    m.cancel.mockClear();
+    m.job = { id: "job-1", userId: "user-a", orgId: "org-1", agentSlug: "helper", type: "cron", cronExpression: "0 9 * * *", status: "active", bullSchedulerId: "cron-job-1", bullJobId: null, channelId: null, conversationId: null, nextRunAt: null, delayMs: null };
+  });
+
+  it("approved, moves the job", async () => {
+    expect((await approve()).finalMessage).toContain("new time");
+    expect(m.job).toMatchObject({ status: "active", cronExpression: "0 10 * * *" });
+    expect(m.enqueue).toHaveBeenCalledWith("cron-job-1", expect.objectContaining({ scheduledJobId: "job-1", userId: "user-a" }), "0 10 * * *");
+  });
+
+  it("approved, moves a one-time job", async () => {
+    const [from, to] = [new Date(Date.now() + 3_600_000), new Date(Date.now() + 7_200_000)];
+    Object.assign(m.job!, { type: "once", cronExpression: null, nextRunAt: from, bullJobId: "once-job-1", bullSchedulerId: null });
+    // The test's updateMany compares by identity, as the row's own Date is passed back.
+    await approve(card({ from: from.toISOString(), to: to.toISOString() }));
+    expect(m.cancel).toHaveBeenCalledWith("once-job-1");
+    expect(m.enqueue).toHaveBeenCalledOnce();
+    expect(m.job).toMatchObject({ nextRunAt: to, status: "active" });
+  });
+
+  it("declined, or approved by someone else or with other times than signed, leaves the job", async () => {
+    expect((await click("user-a", card(), "reschedule-decline")).body).toMatchObject({ type: "close_screen" });
+    expect((await approve(card(), "user-b")).status).toBe(403);
+    expect((await approve({ ...card(), to: "* * * * *" })).status).toBe(422);
+    const { cardSignature: _none, ...unsigned } = card();
+    expect((await approve(unsigned)).status).toBe(422);
+    expect(m.job).toMatchObject({ cronExpression: "0 9 * * *" });
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once the job has another time, or is cancelled or gone", async () => {
+    m.job!["cronExpression"] = "0 8 * * *";
+    expect((await approve()).finalMessage).toContain("changed after this card");
+    Object.assign(m.job!, { cronExpression: "0 9 * * *", status: "cancelled" });
+    expect((await approve()).finalMessage).toContain("cancelled");
+    m.job = null;
+    expect((await approve()).finalMessage).toContain("no longer exists");
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("doesn't move a one-time job to a time that has passed, or one that has started", async () => {
+    const past = new Date(Date.now() - 1000);
+    const from = new Date(Date.now() + 60_000);
+    Object.assign(m.job!, { type: "once", cronExpression: null, nextRunAt: from });
+    expect((await approve(card({ from: from.toISOString(), to: past.toISOString() }))).finalMessage).toContain("has passed");
+    m.job!["nextRunAt"] = past;
+    expect((await approve(card({ from: past.toISOString(), to: from.toISOString() }))).finalMessage).toContain("old time has come");
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused job paused, with the new time", async () => {
+    m.job!["status"] = "paused";
+    await approve();
+    expect(m.job).toMatchObject({ status: "paused", cronExpression: "0 10 * * *" });
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("isn't reported as moved when the old run can't be taken out of the queue", async () => {
+    const [from, to] = [new Date(Date.now() + 3_600_000), new Date(Date.now() + 7_200_000)];
+    Object.assign(m.job!, { type: "once", cronExpression: null, nextRunAt: from, bullJobId: "once-job-1" });
+    m.cancel.mockRejectedValueOnce(new Error("locked"));
+    expect(await approve(card({ from: from.toISOString(), to: to.toISOString() }))).toMatchObject({ type: "error" });
+    expect(m.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("clicked twice at once, moves and says so both times", async () => {
+    const data = card();
+    for (const answer of await Promise.all([approve(data), approve(data)])) expect(answer.finalMessage).toContain("new time");
+    expect(m.job).toMatchObject({ cronExpression: "0 10 * * *" });
+  });
+
+  it("clicked twice at once, doesn't say it moved when it couldn't be queued", async () => {
+    m.enqueue.mockRejectedValueOnce(new Error("redis")).mockRejectedValueOnce(new Error("redis"));
+    const data = card();
+    for (const answer of await Promise.all([approve(data), approve(data)])) expect(answer).toMatchObject({ type: "error" });
+  });
+
+  it("can be approved again when the new time couldn't be queued", async () => {
+    m.enqueue.mockRejectedValueOnce(new Error("redis"));
+    const data = card();
+    expect(await approve(data)).toMatchObject({ type: "error" });
+    expect((await click("user-a", data, "reschedule-decline")).body).toMatchObject({ type: "error", message: expect.stringContaining("already has the new time") });
+    expect((await approve(data)).finalMessage).toContain("new time");
+    expect(m.enqueue).toHaveBeenCalledTimes(2);
   });
 });

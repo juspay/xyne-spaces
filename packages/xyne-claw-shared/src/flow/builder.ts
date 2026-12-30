@@ -530,6 +530,45 @@ export function buildScheduledJobApprovalFlow(params: ScheduledJobApprovalFlowPa
     .build();
 }
 
+/**
+ * Approval card for another time a running agent asks for on a scheduled job. Nothing changes until
+ * the job's owner approves; then claw-auth moves it, if it still has the old time shown here. The
+ * job's name is sealed, so the card goes by its agent and its old time.
+ */
+export interface JobRescheduleFlowParams {
+  scheduledJobId: string;
+  creatorUserId: string;
+  agentSlug: string;
+  agentName: string;
+  /** The job's time now and the one asked for: a cron, or the ISO time of its one run. */
+  from: string;
+  to: string;
+  /** Both in words, with the time zone. */
+  fromWords: string;
+  toWords: string;
+  paused: boolean;
+}
+
+export function buildJobRescheduleFlow(params: JobRescheduleFlowParams): FlowDefinition {
+  const { scheduledJobId, creatorUserId, agentSlug, agentName, from, to, fromWords, toWords, paused } = params;
+  return new FlowBuilder(`job-reschedule-${crypto.randomUUID()}`)
+    .setTitle('Scheduled job: new time')
+    .addText('intro', `The agent wants to move a scheduled job you have with ${agentName.replace(/[\s*_~`<>|]+/g, ' ').trim()}. Only its time changes.`, { variant: 'muted', size: 'sm' })
+    .addDivider('d1')
+    .addText('summary', [
+      `*Now:* ${fromWords}`,
+      `*New:* ${toWords}`,
+      paused ? 'The job is paused. Changing its time does not start it.' : null,
+    ].filter(Boolean).join('\n'))
+    .addDivider('d2')
+    .addRow('actions', [
+      FlowBuilder.button('approve', '✓  Change the time', { type: 'submit', actionId: 'reschedule-approve', successMessage: 'Changed' }, { variant: 'primary' }),
+      FlowBuilder.button('decline', '✕  Keep the old time', { type: 'submit', actionId: 'reschedule-decline' }, { variant: 'secondary' }),
+    ])
+    .setData({ actionType: 'job-reschedule', scheduledJobId, creatorUserId, agentSlug, from, to })
+    .build();
+}
+
 
 /**
  * User question — radio group with the agent's options + submit button.
