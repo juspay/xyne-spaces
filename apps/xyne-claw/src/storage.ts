@@ -33,6 +33,7 @@ import { indexPrefixFor } from "./debug/keys.js";
 import { createLogger } from "./logger.js";
 import { SEALED_SESSION_EXT } from "./sealed-session.js";
 import { keptAfterClear } from "./session-cleared.js";
+import { errorForLog } from "xyne-claw-shared";
 import { metric } from "./metrics.js";
 
 const log = createLogger("gcs");
@@ -226,7 +227,7 @@ export async function gcsUploadSessionFromDisk(
           if (isMissingFile(err)) {
             stream.destroy();
             vanished += 1;
-            log.warn(`[gcs] skipping vanished session file ${f.path} for ${conversationId}`);
+            log.warn(`[gcs] skipping vanished session file for ${conversationId}`);
             continue;
           }
           stream.destroy();
@@ -244,7 +245,7 @@ export async function gcsUploadSessionFromDisk(
       return true;
     }
     noteIfCredsError(err);
-    log.warn(`[gcs] direct upload failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] direct upload failed for ${conversationId}:`, errorForLog(err));
     return false;
   }
 }
@@ -274,10 +275,7 @@ export async function gcsUploadSessionFile(
   } catch (err) {
     noteIfCredsError(err);
     metric.count("session_file_writethrough_failed");
-    log.warn(
-      `[gcs] write-through failed for ${conversationId}/${relPath}:`,
-      err instanceof Error ? err.message : String(err),
-    );
+    log.warn(`[gcs] write-through failed for ${conversationId} (${data.length} bytes):`, errorForLog(err));
     return false;
   }
 }
@@ -295,7 +293,7 @@ export async function gcsUploadDebugRun(storeKey: string, fileName: string, data
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run upload failed for ${storeKey}/${fileName}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run upload failed for ${storeKey}/${fileName}:`, errorForLog(err));
     return false;
   }
 }
@@ -351,7 +349,7 @@ export async function gcsPutDebugIndex(indexRelPath: string): Promise<boolean> {
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug index write failed for ${indexRelPath}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug index write failed for ${indexRelPath}:`, errorForLog(err));
     return false;
   }
 }
@@ -374,7 +372,7 @@ export async function gcsListDebugIndex(convId: string): Promise<string[] | null
     return files.map((f) => f.name.slice(`${DEBUG_RUN_PREFIX}/`.length)).filter(Boolean);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug index list failed for ${convId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug index list failed for ${convId}:`, errorForLog(err));
     return null;
   }
 }
@@ -411,7 +409,7 @@ export async function gcsDeleteDebugIndex(convId: string, storeKey: string): Pro
     return deleted;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug index delete failed for ${convId}/${storeKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug index delete failed for ${convId}/${storeKey}:`, errorForLog(err));
     return 0;
   }
 }
@@ -435,7 +433,7 @@ export async function gcsDeleteDebugRuns(storeKey: string): Promise<number> {
     return deleted;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run delete failed for ${storeKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run delete failed for ${storeKey}:`, errorForLog(err));
     return 0;
   }
 }
@@ -464,7 +462,7 @@ export async function gcsUploadDebugObject(relPath: string, data: Buffer, conten
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug object upload failed for ${relPath}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug object upload failed for ${relPath}:`, errorForLog(err));
     return false;
   }
 }
@@ -485,7 +483,7 @@ export async function gcsListDebugRuns(storeKey: string): Promise<string[] | nul
     return files.map((f) => f.name.slice(prefix.length)).filter(Boolean);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run list failed for ${storeKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run list failed for ${storeKey}:`, errorForLog(err));
     return null;
   }
 }
@@ -518,7 +516,7 @@ export async function gcsUploadConversationAttachment(
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] attachment upload failed for ${conversationKey}/${relPath}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] attachment upload failed for ${conversationKey} (${data.length} bytes):`, errorForLog(err));
     return false;
   }
 }
@@ -536,7 +534,7 @@ export async function gcsListConversationAttachments(
       .filter((f) => f.relPath.length > 0);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] attachment listing failed for ${conversationKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] attachment listing failed for ${conversationKey}:`, errorForLog(err));
     return null;
   }
 }
@@ -548,7 +546,7 @@ export async function gcsDownloadObject(objectName: string): Promise<Buffer | nu
     return await client.getFileBuffer(objectName);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] object download failed for ${objectName}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] object download failed under ${objectName.slice(0, objectName.lastIndexOf("/"))}:`, errorForLog(err));
     return null;
   }
 }
@@ -561,7 +559,7 @@ export async function gcsDownloadDebugRun(storeKey: string, fileName: string): P
     return await client.getFileBuffer(`${DEBUG_RUN_PREFIX}/${storeKey}/${fileName}`);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] debug-run download failed for ${storeKey}/${fileName}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] debug-run download failed for ${storeKey}/${fileName}:`, errorForLog(err));
     return null;
   }
 }
@@ -579,7 +577,7 @@ export async function gcsUploadResultMarker(idempotencyKey: string, data: Buffer
     return true;
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] result-marker upload failed for ${idempotencyKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] result-marker upload failed for ${idempotencyKey}:`, errorForLog(err));
     return false;
   }
 }
@@ -596,7 +594,7 @@ export async function gcsDownloadResultMarker(idempotencyKey: string): Promise<B
     return await client.getFileBuffer(markerPath);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] result-marker download failed for ${idempotencyKey}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] result-marker download failed for ${idempotencyKey}:`, errorForLog(err));
     return null;
   }
 }
@@ -622,7 +620,7 @@ export async function gcsSessionUpdatedAt(conversationId: string, clearedAt: Pro
     return Math.max(0, ...keptAfterClear(objects, (await clearedAt) ?? 0).map((f) => f.updatedMs));
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] freshness probe failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] freshness probe failed for ${conversationId}:`, errorForLog(err));
     return null;
   }
 }
@@ -650,7 +648,7 @@ export async function gcsListSessionObjects(conversationId: string): Promise<Ses
       .filter((f): f is SessionArchiveObject => f !== null);
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] direct list failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] direct list failed for ${conversationId}:`, errorForLog(err));
     return null;
   }
 }
@@ -687,7 +685,7 @@ export async function gcsDeleteSession(conversationId: string, clearedAt: Date):
           await client.deleteFile(f.name);
         } catch (err) {
           // Keep going so one stuck object doesn't strand the rest of the archive.
-          log.warn(`[gcs] session object delete failed ${f.name}:`, err instanceof Error ? err.message : String(err));
+          log.warn(`[gcs] session object delete failed for ${conversationId}:`, errorForLog(err));
         }
       }
       // Asked again: a delete can also end quietly without having deleted.
@@ -702,7 +700,7 @@ export async function gcsDeleteSession(conversationId: string, clearedAt: Date):
     return left === 0 ? "deleted" : "failed";
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] direct session-archive delete failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] direct session-archive delete failed for ${conversationId}:`, errorForLog(err));
     return "failed";
   }
 }
@@ -713,7 +711,7 @@ export async function gcsDeleteSessionFiles(conversationId: string, paths: strin
   if (!client) return;
   for (const file of paths) {
     await client.deleteFile(objectName(conversationId, file)).catch((err: unknown) => {
-      log.warn(`[gcs] session object delete failed ${conversationId}/${file}:`, err instanceof Error ? err.message : String(err));
+      log.warn(`[gcs] session object delete failed for ${conversationId}:`, errorForLog(err));
     });
   }
 }
@@ -736,7 +734,7 @@ export async function gcsMarkSessionCleared(conversationId: string, at: Date): P
     });
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] cleared-marker upload failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] cleared-marker upload failed for ${conversationId}:`, errorForLog(err));
     return false;
   }
   return true;
@@ -752,7 +750,7 @@ export async function gcsDeleteOlderMarks(conversationId: string, at: Date): Pro
       if (Date.parse(mark.name.slice(prefix.length)) < at.getTime()) await client.deleteFile(mark.name);
     }
   } catch (err) {
-    log.warn(`[gcs] older cleared-markers not deleted for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] older cleared-markers not deleted for ${conversationId}:`, errorForLog(err));
   }
 }
 
@@ -776,7 +774,7 @@ export async function gcsSessionClearedAt(conversationId: string): Promise<numbe
         return marks.reduce((last, f) => Math.max(last, Date.parse(f.name.slice(prefix.length)) || 0), 0);
       } catch (err) {
         // Not counted by noteIfCredsError: the session listing it goes with counts the same failure.
-        log.warn(`[gcs] cleared-marker lookup failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+        log.warn(`[gcs] cleared-marker lookup failed for ${conversationId}:`, errorForLog(err));
         if (attempt === 2) return null;
       }
     }
@@ -866,7 +864,7 @@ export async function gcsRestoreSessionToDisk(
     }
   } catch (err) {
     noteIfCredsError(err);
-    log.warn(`[gcs] direct restore failed for ${conversationId}:`, err instanceof Error ? err.message : String(err));
+    log.warn(`[gcs] direct restore failed for ${conversationId}:`, errorForLog(err));
     return null;
   }
 }

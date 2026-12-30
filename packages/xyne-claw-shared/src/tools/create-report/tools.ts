@@ -27,6 +27,7 @@ import { marked } from "marked";
 import type { ToolDefinition } from "../types.js";
 import { buildHtmlDocument, extractThemeStyles, sanitizeHtmlBody, sanitizeThemeCss } from "./template.js";
 
+import { errorForLog } from "../../log-fields.js";
 import { createLogger } from "../../logger.js";
 const log = createLogger("tools");
 
@@ -277,7 +278,7 @@ export const createHtmlReportTool: ToolDefinition = {
       const base64 = Buffer.from(fullHtml, "utf8").toString("base64");
 
       log.info(
-        `[create-html-report] rendered ${fileName} (${(fullHtml.length / 1024).toFixed(1)}KB ` +
+        `[create-html-report] rendered (${(fullHtml.length / 1024).toFixed(1)}KB ` +
         `from ${detailsMarkdown.length.toLocaleString()}-char markdown, summary ${finalSummary.length} chars)`,
       );
 
@@ -288,7 +289,7 @@ export const createHtmlReportTool: ToolDefinition = {
       return `[ATTACHMENT:${fileName}:${HTML_MIME}]\n${base64}\n\n${finalSummary}`;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      log.error(`[create-html-report] error: ${msg}`);
+      log.error(`[create-html-report] error: ${errorForLog(err)}`);
       return `Error rendering HTML report: ${msg}`;
     }
   },

@@ -12,6 +12,7 @@
  */
 
 import { Agent } from "undici";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { errKind } from "../lib/errors.js";
 import { DIGITAL_TWIN_BANK_ID, getMemoryProvider } from "xyne-claw-shared";
 import { baseRecordId, packRecordsIntoBatches } from "./userMemoryBatcher.js";
@@ -136,7 +137,7 @@ async function distillUserMemoryViaClaw(
       if (!data.success || !Array.isArray(data.candidates)) {
         // claw responded (not a transport failure) — malformed body; don't retry.
         logger.warn("[user-memory-curator-client] malformed response", {
-          error: data.error,
+          error: data.error && errorForLog(data.error),
           userId: req.userId,
           recordsCount: req.records.length,
         });

@@ -9,6 +9,7 @@ import {
   type IngestedAttachments,
   type ResolvedAttachment,
 } from "xyne-claw-shared/attachments";
+import { mimeForLog } from "xyne-claw-shared";
 import { gcsDownloadObject } from "./storage.js";
 
 export type { AttachmentInput, ContextFile, IngestedAttachments, ResolvedAttachment, TextAttachmentFile } from "xyne-claw-shared/attachments";
@@ -34,18 +35,18 @@ export async function hydrateAttachmentRefs(
 ): Promise<ResolvedAttachment[]> {
   const resolved: ResolvedAttachment[] = [];
   let hydratedBytes = 0;
-  for (const a of attachments) {
+  for (const [i, a] of attachments.entries()) {
     if (typeof a.data === "string") {
       resolved.push(a as ResolvedAttachment);
       continue;
     }
     if (!a.gcsRef) {
-      log(`Attachment ${a.fileName} has neither data nor gcsRef — dropped.`);
+      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) has neither data nor gcsRef — dropped.`);
       leftOut.push(a.fileName);
       continue;
     }
     if (hydratedBytes >= MAX_HYDRATED_BYTES) {
-      log(`Attachment ${a.fileName} is past the ${MAX_HYDRATED_BYTES / 1024 / 1024} MB a run's attachments may have together — dropped.`);
+      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) is past the ${MAX_HYDRATED_BYTES / 1024 / 1024} MB a run's attachments may have together — dropped.`);
       leftOut.push(a.fileName);
       continue;
     }
@@ -56,7 +57,7 @@ export async function hydrateAttachmentRefs(
     }
     const buf = await gcsDownloadObject(a.gcsRef);
     if (!buf) {
-      log(`Attachment ${a.fileName} (${a.gcsRef}) could not be fetched from object storage — dropped.`);
+      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}, ${a.gcsRef}) could not be fetched from object storage — dropped.`);
       leftOut.push(a.fileName);
       continue;
     }

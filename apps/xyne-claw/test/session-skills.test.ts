@@ -67,6 +67,24 @@ test("a called agent's id is a short folder name of its own", async () => {
   for (const id of ids) expect(id).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 });
 
+test("a file without a usable path is skipped and the files after it are still written", async () => {
+  const { writeSessionSkills } = await import("../src/session-skills.js");
+  const { logger } = await import("xyne-claw-shared");
+  const write = vi.spyOn(logger, "write").mockReturnValue(true);
+  const dir = await writeSessionSkills("scope-bad-path", [{
+    name: "Foo", content: "do foo",
+    files: [
+      { relativePath: undefined as unknown as string, content: "a", contentType: "text/plain" },
+      { relativePath: "../zebra.txt", content: "b", contentType: "text/plain" },
+      { relativePath: "good.txt", content: "c", contentType: "text/plain" },
+    ],
+  }]);
+  expect(await readFile(join(dir!, "foo", "good.txt"), "utf8")).toBe("c");
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(write.mock.calls)).not.toContain("zebra");
+  write.mockRestore();
+});
+
 test("a stored skill: SKILL.md takes its frontmatter from the row and keeps the body's marker; its files come from the data plane", async () => {
   const { writeSessionSkills } = await import("../src/session-skills.js");
   const body = `⟦text:${T(9)}⟧`;

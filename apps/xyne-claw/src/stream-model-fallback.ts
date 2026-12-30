@@ -8,6 +8,7 @@ import {
   type Model,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "./logger.js";
 import { metric } from "./metrics.js";
 
@@ -63,7 +64,7 @@ export function installStreamModelFallback(
   const switchToFallback = (reason: string): void => {
     if (degraded) return;
     degraded = true;
-    log.warn(`[${opts.label}] ${primary.id} failed before output (${reason.slice(0, 200)}) — falling back to ${fallback.id} for the rest of this session`);
+    log.warn(`[${opts.label}] ${primary.id} failed before output (${errorForLog(reason)}) — falling back to ${fallback.id} for the rest of this session`);
     metric.count("subagent_model_fallback", { from: primary.id, to: fallback.id });
     opts.onFallback?.(reason);
   };
@@ -115,7 +116,7 @@ export function installStreamModelFallback(
     })()
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        log.error(`[${opts.label}] fallback stream failed: ${message}`);
+        log.error(`[${opts.label}] fallback stream failed: ${errorForLog(err)}`);
         out.push({ type: "error", reason: "error", error: errorMessage(fallback, message) });
       })
       .finally(() => out.end());
