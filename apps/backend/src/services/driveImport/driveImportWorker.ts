@@ -66,9 +66,9 @@ export async function claimDriveImport(userId: string, sessionId: string): Promi
   return redisService.set(activeKey(userId), sessionId, PROGRESS_TTL_SECONDS, true);
 }
 
-/** Frees the person's import slot, once their import is done or did not start. */
-export async function releaseDriveImport(userId: string): Promise<void> {
-  await redisService.del(activeKey(userId));
+/** Frees the person's import slot, once their import is done or did not start; only while it is still this import's. */
+export async function releaseDriveImport(userId: string, sessionId: string): Promise<void> {
+  if ((await redisService.get(activeKey(userId))) === sessionId) await redisService.del(activeKey(userId));
 }
 
 export async function writeDriveImportProgress(
@@ -192,13 +192,13 @@ export async function processDriveImportJob(data: DriveImportJobData): Promise<v
     done: false,
     files: files.map(f => ({ name: f.name, status: 'pending' as DriveImportFileStatus })),
   };
-  await writeDriveImportProgress(sessionId, progress);
-
-  // Suppress the "collection complete" notification while we're still creating files
-  // (one-by-one), so it fires once at the very end — not after the first file lands.
-  await markCollectionImportActive(collectionId);
-
   try {
+    await writeDriveImportProgress(sessionId, progress);
+
+    // Suppress the "collection complete" notification while we're still creating files
+    // (one-by-one), so it fires once at the very end — not after the first file lands.
+    await markCollectionImportActive(collectionId);
+
     let token = await getDriveAccessToken(userId);
 
     for (let i = 0; i < files.length; i++) {
@@ -300,9 +300,9 @@ export async function processDriveImportJob(data: DriveImportJobData): Promise<v
       }
     }
   } finally {
+    await releaseDriveImport(userId, sessionId);
     progress.done = true;
     await writeDriveImportProgress(sessionId, progress);
-    await releaseDriveImport(userId);
     // All files exist now — allow the completion notification, and cover the case where
     // the last file already finished ingesting while imports were still marked active.
     await clearCollectionImportActive(collectionId);

@@ -414,14 +414,6 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             if (!(await claimDriveImport(user.id, sessionId))) {
                 throw new ContractError(409, { error: 'A Google Drive import is already running. Wait for it to finish.' });
             }
-            await writeDriveImportProgress(sessionId, {
-                collectionId,
-                userId: user.id,
-                total: workList.length,
-                processed: 0,
-                done: false,
-                files: workList.map(f => ({ name: f.name, status: 'pending' as const })),
-            });
             const jobData = {
                 collectionId,
                 baseParentFolderId,
@@ -431,18 +423,28 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
                 sessionId,
                 duplicateStrategy: validated.duplicateStrategy,
             };
-            if (config.enableDriveImportWorker) {
-                // Dedicated worker (worker.ts) picks the job up and downloads off-process.
-                await enqueueDriveImport(jobData).catch(async (error: unknown) => {
-                    await releaseDriveImport(user.id);
-                    throw error;
+            try {
+                await writeDriveImportProgress(sessionId, {
+                    collectionId,
+                    userId: user.id,
+                    total: workList.length,
+                    processed: 0,
+                    done: false,
+                    files: workList.map(f => ({ name: f.name, status: 'pending' as const })),
                 });
-            } else {
-                // Fallback: no worker running — download in this (API) process. Still
-                // fire-and-forget + Redis progress, so the client polls the same way.
-                void processDriveImportJob(jobData).catch(err =>
-                    logger.error('[DRIVE_IMPORT] In-process import failed', err),
-                );
+                if (config.enableDriveImportWorker) {
+                    // Dedicated worker (worker.ts) picks the job up and downloads off-process.
+                    await enqueueDriveImport(jobData);
+                } else {
+                    // Fallback: no worker running — download in this (API) process. Still
+                    // fire-and-forget + Redis progress, so the client polls the same way.
+                    void processDriveImportJob(jobData).catch(err =>
+                        logger.error('[DRIVE_IMPORT] In-process import failed', err),
+                    );
+                }
+            } catch (error) {
+                await releaseDriveImport(user.id, sessionId);
+                throw error;
             }
 
             reply.status(202);
@@ -817,19 +819,24 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
             // finalize resolves once the archive has been read out, which the framework does only after this returns.
             void (async () => {
                 for (const file of files) {
+                    // The client went away: the framework's pipeline destroyed the archive.
+                    if (archive.destroyed) return;
                     try {
                         const stream = await storageService.createReadStream(file.storageKey);
                         const written = new Promise<void>((resolve) => {
                             const done = () => {
                                 archive.off('entry', done);
                                 archive.off('error', done);
+                                archive.off('close', done);
                                 resolve();
                             };
                             archive.on('entry', done);
                             archive.on('error', done);
+                            archive.on('close', done);
                         });
                         archive.append(stream as unknown as Parameters<typeof archive.append>[0], { name: file.relativePath });
                         await written;
+                        if (archive.destroyed) (stream as { destroy?: () => void }).destroy?.();
                     } catch (error) {
                         logger.error(`Failed to add file ${file.name} to archive:`, error);
                     }
