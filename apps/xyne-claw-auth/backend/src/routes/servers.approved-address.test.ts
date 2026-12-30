@@ -104,6 +104,17 @@ it("saves nothing an admin could never approve", async () => {
   expect(m.steps).toEqual([]);
 });
 
+it("takes a credential header or URL parameter only as a field", async () => {
+  const save = (http: Row, url = edit.url) => call("author", "POST", "/", { ...edit, url, httpConfigTemplate: { ...edit.httpConfigTemplate, ...http } });
+  for (const name of ["Authorization", "X-Api-Key", "x-acme-token", "Client-Secret", "Cookie", "Ocp-Apim-Subscription-Key"]) {
+    expect(await save({ headers: { [name]: "typed" } }), name).toBe(400);
+    expect(await save({ headers: { [name]: "Bearer {{field}}" } }), name).toBe(201);
+  }
+  expect(await save({ url: "https://mcp.acme.example/sse?api_key=typed" })).toBe(400);
+  expect(await save({}, "https://mcp.acme.example/sse?token=typed")).toBe(400);
+  expect(await save({ url: "https://mcp.acme.example/sse?key={{apiKey}}&region=eu", headers: { Accept: "text/event-stream", "X-Auth-Type": "oauth", "Idempotency-Key": "a" } })).toBe(201);
+});
+
 it("saves a definition up to 64 KB, and a new one while the person has under 50 waiting", async () => {
   expect(await call("author", "POST", "/", { ...edit, credentialForm: [{ name: "x".repeat(64 * 1024) }] })).toBe(400);
   m.row = null;

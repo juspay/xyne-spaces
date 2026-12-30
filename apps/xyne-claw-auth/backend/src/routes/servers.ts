@@ -90,11 +90,24 @@ function catalogTemplate(template: unknown) {
   };
 }
 
+/** Header and URL parameter names whose value is a credential. */
+const CREDENTIAL_NAME = /((^|[-_])(auth|authorization|cookie|signature)|token|secret|password|(api|access|private|subscription|functions)[-_]?key|^key)$/i;
+
+/** The header or URL parameter whose credential is typed in instead of naming a `{{field}}` of the credential form. */
+function typedCredential(url: string, headers: unknown): string | undefined {
+  const parameters = [...url.matchAll(/[?&]([^=&#]+)=([^&#]*)/g)].map(([, name, value]) => [name!, value] as const);
+  return [...Object.entries(isRecord(headers) ? headers : {}), ...parameters].find(
+    ([name, value]) => CREDENTIAL_NAME.test(name) && String(value ?? "").trim() !== "" && !/\{\{[^{}]+\}\}/.test(String(value)),
+  )?.[0];
+}
+
 /**
  * A custom connector's config: http only. A stdio connector would spawn a process inside the
  * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
  */
 function validateConnectorConfig(input: {
+  /** The registry row's address, saved beside the template's. */
+  url?: string;
   transport: "stdio" | "http";
   launchConfigTemplate?: Prisma.InputJsonValue | undefined;
   httpConfigTemplate?: Prisma.InputJsonValue | undefined;
@@ -107,6 +120,8 @@ function validateConnectorConfig(input: {
   const url = http["url"];
   if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
   if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
+  const typed = [url, input.url ?? ""].map((u) => typedCredential(u, http["headers"])).find(Boolean);
+  if (typed) return `The value of "${typed}" can't be typed here. Add a credential field for it and write the field's name instead, for example Bearer {{token}}.`;
   return null;
 }
 
@@ -216,6 +231,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     throw badRequest("Reload the connector definition to edit masked values.");
   }
   const validationError = validateConnectorConfig({
+    url,
     transport: transport === "stdio" ? "stdio" : "http",
     launchConfigTemplate,
     httpConfigTemplate,
