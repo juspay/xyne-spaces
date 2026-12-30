@@ -9,9 +9,9 @@ type Loaded = Awaited<ReturnType<typeof loadTokenUserAndOrgMemberData>>;
 type MemberUserRow = NonNullable<Loaded[0]>;
 type MemberOrgRow = NonNullable<Loaded[1]>;
 
-/** Whether the user is out of their workspace: they left it or were deactivated. */
+/** Whether the user is out of their workspace: they left it or are not ACTIVE (`users.status` is text, so any other value counts). */
 export function removedFromWorkspace(user: { leftAt: Date | null; status: string }): boolean {
-  return !!user.leftAt || user.status === UserStatus.INACTIVE;
+  return !!user.leftAt || user.status !== UserStatus.ACTIVE;
 }
 
 /** Whether the org member left the organisation. */

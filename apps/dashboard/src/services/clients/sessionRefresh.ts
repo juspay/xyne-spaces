@@ -36,7 +36,7 @@ const REFRESH_SESSION_PATH = '/auth/refresh-session';
 
 // ── 401 reason ───────────────────────────────────────────────────────────────
 // Mirrors `AuthFailureCode` / `REFRESHABLE_AUTH_FAILURE_CODES` in the backend's
-// middleware/auth.ts. A refresh can only help when the session is still alive and just
+// auth/core/logins/auth.ts. A refresh can only help when the session is still alive and just
 // the JWT is gone: TOKEN_MISSING (the browser dropped the cookie at expiry, the usual
 // case) or TOKEN_EXPIRED. TOKEN_INVALID, SESSION_REVOKED, USER_REMOVED and
 // EMAIL_DOMAIN_NOT_ALLOWED are final.
