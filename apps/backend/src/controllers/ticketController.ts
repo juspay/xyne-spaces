@@ -510,10 +510,12 @@ export class TicketController {
       }: Partial<CreateTicketRequest> & { parentTicketId?: string } = body;
 
       // `flow` and `etaManagement` are written by the server only.
-      const metadata =
-        requestedMetadata && typeof requestedMetadata === 'object' && !Array.isArray(requestedMetadata)
-          ? { ...requestedMetadata, flow: undefined, etaManagement: undefined }
-          : requestedMetadata;
+      let metadata = requestedMetadata;
+      if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+        metadata = { ...metadata };
+        delete metadata.flow;
+        delete metadata.etaManagement;
+      }
 
       let projectId = clientProjectId;
       // Replaced by the source conversation's channel and first message when sourceConversationId is given.

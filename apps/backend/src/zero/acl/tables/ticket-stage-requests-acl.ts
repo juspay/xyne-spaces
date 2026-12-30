@@ -66,9 +66,9 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
     await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
-    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');
     await this.verifyTicketAccess(args.ticketId, tx);
+    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'ticket_stage_requests'>>, tx: Transaction<Schema>): Promise<void> {
@@ -103,7 +103,6 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
     await this.verifyCommentMessageNotForeign(args.reviewerCommentMessageId, tx);
     await assertFormNotForeign(args.formId, this.ctx.workspaceId, tx);
     await this.verifyActorAndStage(args, tx);
-    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
     // On an existing row, require the stored row to belong to the caller's workspace
     // (mirrors canUpdate); on a new row, enforce the caller's workspace.
     const existing = await tx.run(zql.ticket_stage_requests.where('id', args.id).one());
@@ -114,9 +113,11 @@ export class TicketStageRequestsACL extends BaseACL<'ticket_stage_requests'> {
       if (args.ticketId !== existing.ticketId) {
         await this.verifyTicketAccess(args.ticketId, tx);
       }
+      await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
       return;
     }
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'ticket_stage_requests');
     await this.verifyTicketAccess(args.ticketId, tx);
+    await this.verifyStageOnTicketBoard(args.ticketId, args.stageId, tx);
   }
 }
