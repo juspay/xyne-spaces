@@ -142,7 +142,7 @@ export const REPO_CONFIGS: Record<string, RepoSetupConfig> = {
 //
 // Scheduled / automation runs that ask for ANY repo are transparently routed
 // here instead of cloning that repo's heavy golden snapshot (see
-// sandboxRepoSetup in tools.ts). One long-lived shared session backs all such
+// sandboxRepoSetup in tools.ts). One long-lived shared session per org backs all such
 // runs, so there is NO per-claim snapshot clone — which is what caused the
 // GCP per-snapshot RESOURCE_OPERATION_RATE_EXCEEDED storm when many scheduled
 // PR-patrol jobs fired at once.

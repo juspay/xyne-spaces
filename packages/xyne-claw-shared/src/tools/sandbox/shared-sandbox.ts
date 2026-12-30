@@ -2,7 +2,7 @@
  * The shared read-only sandboxes: which one holds a repository, where its folders are, what the
  * agent is told, and how a run waits for a repository to be cloned there.
  *
- * There is one shared sandbox per shared-sandbox profile (SHARED_SANDBOX_PROFILE_KEYS): one for
+ * There is one shared sandbox per org and shared-sandbox profile (SHARED_SANDBOX_PROFILE_KEYS): one for
  * private repositories ("sbx-git") and one for public ones ("sbx-git-public"). A sandbox's signed
  * repo list is all private or all public, so the two can never be one sandbox. Each is described
  * by its PROFILE and by nothing else:

@@ -664,7 +664,7 @@ const goneNote = (session: Session): string =>
 function isSessionOwnedByContext(session: Session, lookupKey: string | undefined, context: { meta?: Record<string, string> } | undefined): boolean {
   // A shared read-only session (sbx-git) is for any conversation of its org.
   const sharedWith = SHARED_SESSIONS.get(session.id);
-  if (sharedWith !== undefined) return sharedWith === context?.meta?.["orgId"];
+  if (sharedWith !== undefined) return sharedWith === context?.meta?.["orgId"]?.trim();
   const owner =
     (lookupKey ? SESSION_OWNER.get(lookupKey) : undefined) ??
     SESSION_OWNER.get(session.id);
@@ -3214,7 +3214,7 @@ const SHARED_SANDBOX_CREATING = new Map<string, Promise<Session>>();
 async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContext, reason?: string): Promise<string> {
   const { SBX_GIT } = await import("./repo-configs.js");
 
-  // Every workspace shares these sandboxes, so a shared sandbox's list may only come from a profile
+  // Every org's shared sandboxes are claimed with the same lists, so a list may only come from a profile
   // with NO workspace owner (one that ships in code, or an admin's row), never from a workspace's
   // own profile that carries the same key. The profiles the runtime gets from claw-auth carry
   // workspaceId on a workspace's own profile and nothing on the others. Until such a profile exists
