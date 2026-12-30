@@ -37,6 +37,7 @@ import { upsertManagedDescription } from './utils/calendarDescription.js';
 import { buildSealedTranscriptDocument } from './utils/transcriptFormat.js';
 import { linkPreviewFromHtml } from './utils/linkPreviewPage.js';
 import { buildKeywordMatches, buildNotificationPreview } from './utils/notificationPreview.js';
+import { stripDlpTokens } from './utils/dlpTokens.js';
 import { hmacSha256Hex } from './utils/hmacSha256Hex.js';
 import { fillWorkflowText } from './utils/workflowText.js';
 import { evaluateWorkflowExpression } from './utils/workflowExpression.js';
@@ -260,7 +261,9 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
   pulseItemSent: inputs => markPulseItemAsSent(text(inputs.content), inputs.itemId, inputs.sentAt),
   pulseMerchant: inputs => updatePulseMerchant(text(inputs.content), inputs.localMerchantId, inputs.update),
   appActionActioned: inputs => markAppActionActioned(text(inputs.content), inputs.actionId, inputs.actionedAt),
-  notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: text(inputs.content) }),
+  // A preview is shown on a lock screen and sent through a push provider: DLP tokens become
+  // placeholders here, before the preview is cut (a cut can split a token).
+  notificationPreview: inputs => buildNotificationPreview({ ...inputs, content: stripDlpTokens(text(inputs.content)) }),
   keywordMatches: inputs => JSON.stringify(buildKeywordMatches({ ...inputs, content: text(inputs.content) })),
   slackMrkdwn: ({ html }) => htmlToSlackMrkdwn(text(html)),
   replyQuote: ({ body, unreadableBody, quoted, from, dateLabel }) =>

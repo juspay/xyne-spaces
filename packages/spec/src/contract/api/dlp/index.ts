@@ -1,5 +1,4 @@
 import { route } from '../../../core/api-route.js';
-import { unreadableString } from '../../../core/unreadable-string.js';
 import { z } from 'zod';
 
 // ── DLP (/dlp): reveal a hidden PII value, manage who may reveal, read the reveal log. ──
@@ -123,6 +122,59 @@ const sharePerson: z.ZodType<DlpSharePersonShape, DlpSharePersonShape> = z.objec
   sharedAt: dateish.optional(),
 });
 
+// An entry holds either `piiType` and `value`, or `error`. `value` is not the value: it is
+// ciphertext the encryption service sealed to the caller's own session key. The backend cannot
+// open it and passes it on as it got it; the client opens it with its session key.
+const revealResult = z.object({
+  token: z.string(),
+  piiType: z.string().optional(),
+  value: z.string().optional(),
+  error: z.literal('not_authorized').optional(),
+});
+
+export interface DlpRequestAccessAnswerShape {
+  outcome: 'created' | 'pending' | 'not_possible' | 'preview';
+  request?: { id: string; status: string; createdAt: Dateish } | undefined;
+  context?: { type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string } | undefined;
+}
+const requestAccessAnswer: z.ZodType<DlpRequestAccessAnswerShape, DlpRequestAccessAnswerShape> = z.object({
+  outcome: z.enum(['created', 'pending', 'not_possible', 'preview']),
+  request: z.object({ id: z.string(), status: z.string(), createdAt: dateish }).optional(),
+  context: z.object({ type: z.enum(['CONVERSATION', 'CHANNEL', 'BOARD', 'WORKSPACE']), id: z.string() }).optional(),
+});
+
+export interface DlpStatusShape {
+  mode: 'off' | 'audit' | 'enforce';
+  counts: Record<string, number>;
+  oldestPendingSeconds: number;
+  sweepLagSeconds: number;
+}
+const statusAnswer: z.ZodType<DlpStatusShape, DlpStatusShape> = z.object({
+  mode: z.enum(['off', 'audit', 'enforce']),
+  /** Rows per scan status: PENDING, SCANNING, CLEAN, TOKENIZED, AUDITED, SKIPPED, FAILED. */
+  counts: z.record(z.string(), z.number()),
+  oldestPendingSeconds: z.number(),
+  /** How far behind the sweeper's check for rows with no scan state is. Rows older than that have all been checked. */
+  sweepLagSeconds: z.number(),
+});
+
+export interface DlpSettingsShape {
+  mode: 'off' | 'audit' | 'enforce';
+  allowEmailDomains: string[];
+  defaultCountry: string;
+  redactCards: boolean;
+}
+/**
+ * The per-workspace DLP settings: the mode, the email domains whose addresses are not hidden, the
+ * country a phone number without a country code is read in, and whether card numbers are removed.
+ */
+const settings: z.ZodType<DlpSettingsShape, DlpSettingsShape> = z.object({
+  mode: z.enum(['off', 'audit', 'enforce']),
+  allowEmailDomains: z.array(z.string()),
+  defaultCountry: z.string(),
+  redactCards: z.boolean(),
+});
+
 /** A request by a user who can open a row but cannot see a hidden value in it (section 7.8). */
 const accessRequest: z.ZodType<DlpAccessRequestShape, DlpAccessRequestShape> = z.object({
   id: z.string(),
@@ -154,6 +206,90 @@ const accessRequest: z.ZodType<DlpAccessRequestShape, DlpAccessRequestShape> = z
 const shareGrant = z.object({ id: z.string(), userId: z.string(), createdBy: z.string(), createdAt: dateish });
 
 /** `/dlp`. Key order is the mount order. */
+// The request shapes of the routes below, each under an interface: an inline shape is written out
+// in full inside the API tree's type, and the tree is at the size the compiler will write (TS7056).
+// An interface is written by its name. (A `type X = z.infer<…>` alias is not: it is expanded.)
+const revealTokensBodyShape = z.object({
+  entityType: DLP_ENTITY_TYPE,
+  entityId: z.string().min(1),
+  /** Full token strings, as they appear in the stored text. */
+  tokens: z.array(z.string().min(1).max(256)).min(1).max(20),
+});
+export interface DlpRevealTokensBody extends z.infer<typeof revealTokensBodyShape> {}
+const revealTokensBody: z.ZodType<DlpRevealTokensBody, DlpRevealTokensBody> = revealTokensBodyShape;
+
+const listGrantsQueryShape = z.object({
+  scopeType: scopeType.optional(),
+  scopeId: z.string().optional(),
+  userId: z.string().optional(),
+  includeRevoked: z.enum(['true', 'false']).optional(),
+});
+export interface DlpListGrantsQuery extends z.infer<typeof listGrantsQueryShape> {}
+const listGrantsQuery: z.ZodType<DlpListGrantsQuery, DlpListGrantsQuery> = listGrantsQueryShape;
+
+const createGrantBodyShape = z.object({
+  subjectType: z.enum(['USER', 'GROUP']),
+  userId: z.string().min(1).optional(),
+  userGroupId: z.string().min(1).optional(),
+  scopeType,
+  scopeId: z.string().min(1),
+  piiType,
+  expiresAt: expiry,
+});
+export interface DlpCreateGrantBody extends z.infer<typeof createGrantBodyShape> {}
+const createGrantBody: z.ZodType<DlpCreateGrantBody, DlpCreateGrantBody> = createGrantBodyShape;
+
+const listConversationShareQueryShape = z.object({ conversationId: z.string().min(1) });
+export interface DlpListConversationShareQuery extends z.infer<typeof listConversationShareQueryShape> {}
+const listConversationShareQuery: z.ZodType<DlpListConversationShareQuery, DlpListConversationShareQuery> = listConversationShareQueryShape;
+
+const shareConversationBodyShape = z.object({ conversationId: z.string().min(1), userIds: z.array(z.string().min(1)).min(1).max(20) });
+export interface DlpShareConversationBody extends z.infer<typeof shareConversationBodyShape> {}
+const shareConversationBody: z.ZodType<DlpShareConversationBody, DlpShareConversationBody> = shareConversationBodyShape;
+
+const requestAccessBodyShape = z.object({
+  entityType: DLP_ENTITY_TYPE,
+  entityId: z.string().min(1),
+  token: z.string().min(1).max(256),
+  reason: z.string().trim().max(500).optional(),
+  preview: z.boolean().optional(),
+});
+export interface DlpRequestAccessBody extends z.infer<typeof requestAccessBodyShape> {}
+const requestAccessBody: z.ZodType<DlpRequestAccessBody, DlpRequestAccessBody> = requestAccessBodyShape;
+
+const listAccessRequestsQueryShape = z.object({
+  status: z.enum(['PENDING', 'APPROVED', 'DENIED', 'CANCELLED']).optional(),
+  requesterId: z.string().optional(),
+  cursor: z.string().optional(),
+  limit: z.string().optional(),
+});
+export interface DlpListAccessRequestsQuery extends z.infer<typeof listAccessRequestsQueryShape> {}
+const listAccessRequestsQuery: z.ZodType<DlpListAccessRequestsQuery, DlpListAccessRequestsQuery> = listAccessRequestsQueryShape;
+
+const approveAccessRequestBodyShape = z.object({ scopeType, scopeId: z.string().min(1), piiType, expiresAt: expiry });
+export interface DlpApproveAccessRequestBody extends z.infer<typeof approveAccessRequestBodyShape> {}
+const approveAccessRequestBody: z.ZodType<DlpApproveAccessRequestBody, DlpApproveAccessRequestBody> = approveAccessRequestBodyShape;
+
+const denyAccessRequestBodyShape = z.object({ note: z.string().trim().max(500).optional() });
+export interface DlpDenyAccessRequestBody extends z.infer<typeof denyAccessRequestBodyShape> {}
+const denyAccessRequestBody: z.ZodType<DlpDenyAccessRequestBody, DlpDenyAccessRequestBody> = denyAccessRequestBodyShape;
+
+const listAuditQueryShape = z.object({
+  from: z.string().optional(),
+  to: z.string().optional(),
+  actorUserId: z.string().optional(),
+  entityId: z.string().optional(),
+  decision: z.enum(['ALLOWED', 'DENIED']).optional(),
+  cursor: z.string().optional(),
+  limit: z.string().optional(),
+});
+export interface DlpListAuditQuery extends z.infer<typeof listAuditQueryShape> {}
+const listAuditQuery: z.ZodType<DlpListAuditQuery, DlpListAuditQuery> = listAuditQueryShape;
+
+const updateSettingsBodyShape = z.object({ mode: z.enum(['off', 'audit', 'enforce']), allowEmailDomains: z.array(z.string().min(1).max(253)).max(50), defaultCountry: z.string().regex(/^[A-Z]{2}$/), redactCards: z.boolean() });
+export interface DlpUpdateSettingsBody extends z.infer<typeof updateSettingsBodyShape> {}
+const updateSettingsBody: z.ZodType<DlpUpdateSettingsBody, DlpUpdateSettingsBody> = updateSettingsBodyShape;
+
 export const dlp = route('/dlp', {
   /**
    * The values of up to 20 tokens of one entity. Each token is answered on its own: its value, or
@@ -163,51 +299,21 @@ export const dlp = route('/dlp', {
   revealTokens: {
     method: 'POST',
     path: '/reveal',
-    body: z.object({
-      entityType: DLP_ENTITY_TYPE,
-      entityId: z.string().min(1),
-      /** Full token strings, as they appear in the stored text. */
-      tokens: z.array(z.string().min(1).max(256)).min(1).max(20),
-    }),
-    // One object shape, not a union of two: the answer step finds `unreadableString()` fields
-    // through objects, arrays and `.optional()` only, and refuses to send one it cannot find.
-    // An entry holds either `piiType` and `value`, or `error`.
-    response: z.object({
-      results: z.array(
-        z.object({
-          token: z.string(),
-          piiType: z.string().optional(),
-          value: unreadableString().optional(),
-          error: z.literal('not_authorized').optional(),
-        }),
-      ),
-    }),
+    body: revealTokensBody,
+    response: z.object({ results: z.array(revealResult) }),
   },
 
   listGrants: {
     method: 'GET',
     path: '/grants',
-    query: z.object({
-      scopeType: scopeType.optional(),
-      scopeId: z.string().optional(),
-      userId: z.string().optional(),
-      includeRevoked: z.enum(['true', 'false']).optional(),
-    }),
+    query: listGrantsQuery,
     response: z.object({ grants: z.array(grant) }),
   },
   /** 409 `{ code: 'GRANT_EXISTS' }` when an identical active grant exists; 400 `{ code: 'INVALID_EXPIRY' }` for an end date that is not in the future. */
   createGrant: {
     method: 'POST',
     path: '/grants',
-    body: z.object({
-      subjectType: z.enum(['USER', 'GROUP']),
-      userId: z.string().min(1).optional(),
-      userGroupId: z.string().min(1).optional(),
-      scopeType,
-      scopeId: z.string().min(1),
-      piiType,
-      expiresAt: expiry,
-    }),
+    body: createGrantBody,
     response: z.object({ grant }),
   },
   /** Sets revokedAt, revokedBy and revokeReason = MANUAL; the row is never deleted. */
@@ -217,7 +323,7 @@ export const dlp = route('/dlp', {
   listConversationShare: {
     method: 'GET',
     path: '/conversation-grants',
-    query: z.object({ conversationId: z.string().min(1) }),
+    query: listConversationShareQuery,
     response: z.object({
       canShare: z.boolean(),
       people: z.array(sharePerson),
@@ -231,7 +337,7 @@ export const dlp = route('/dlp', {
   shareConversation: {
     method: 'POST',
     path: '/conversation-grants',
-    body: z.object({ conversationId: z.string().min(1), userIds: z.array(z.string().min(1)).min(1).max(20) }),
+    body: shareConversationBody,
     response: z.object({ grants: z.array(shareGrant) }),
   },
   /** The sharer, or a DLP admin. */
@@ -254,29 +360,14 @@ export const dlp = route('/dlp', {
   requestAccess: {
     method: 'POST',
     path: '/access-requests',
-    body: z.object({
-      entityType: DLP_ENTITY_TYPE,
-      entityId: z.string().min(1),
-      token: z.string().min(1).max(256),
-      reason: z.string().trim().max(500).optional(),
-      preview: z.boolean().optional(),
-    }),
-    response: z.object({
-      outcome: z.enum(['created', 'pending', 'not_possible', 'preview']),
-      request: z.object({ id: z.string(), status: z.string(), createdAt: dateish }).optional(),
-      context: z.object({ type: z.enum(['CONVERSATION', 'CHANNEL', 'BOARD', 'WORKSPACE']), id: z.string() }).optional(),
-    }),
+    body: requestAccessBody,
+    response: requestAccessAnswer,
   },
   /** DLP admins. Newest first. `pendingCount` is for the whole workspace, whatever the filter. */
   listAccessRequests: {
     method: 'GET',
     path: '/access-requests',
-    query: z.object({
-      status: z.enum(['PENDING', 'APPROVED', 'DENIED', 'CANCELLED']).optional(),
-      requesterId: z.string().optional(),
-      cursor: z.string().optional(),
-      limit: z.string().optional(),
-    }),
+    query: listAccessRequestsQuery,
     response: z.object({ requests: z.array(accessRequest), nextCursor: z.string().optional(), pendingCount: z.number() }),
   },
   /**
@@ -290,7 +381,7 @@ export const dlp = route('/dlp', {
     method: 'POST',
     path: '/access-requests/:id/approve',
     params: id,
-    body: z.object({ scopeType, scopeId: z.string().min(1), piiType, expiresAt: expiry }),
+    body: approveAccessRequestBody,
     response: z.object({ request: accessRequest, grant }),
   },
   /** DLP admins. 409 `{ code: 'ALREADY_DECIDED' }`. */
@@ -298,7 +389,7 @@ export const dlp = route('/dlp', {
     method: 'POST',
     path: '/access-requests/:id/deny',
     params: id,
-    body: z.object({ note: z.string().trim().max(500).optional() }),
+    body: denyAccessRequestBody,
     response: z.object({ request: accessRequest }),
   },
   /** The requester, while it is pending. 409 `{ code: 'ALREADY_DECIDED' }`. */
@@ -307,28 +398,30 @@ export const dlp = route('/dlp', {
   listAudit: {
     method: 'GET',
     path: '/audit',
-    query: z.object({
-      from: z.string().optional(),
-      to: z.string().optional(),
-      actorUserId: z.string().optional(),
-      entityId: z.string().optional(),
-      decision: z.enum(['ALLOWED', 'DENIED']).optional(),
-      cursor: z.string().optional(),
-      limit: z.string().optional(),
-    }),
+    query: listAuditQuery,
     response: z.object({
       rows: z.array(auditRow),
       nextCursor: z.string().optional(),
     }),
   },
 
+  /** DLP admins. The workspace's DLP settings; a workspace that never set them has `mode: 'off'`. */
+  getSettings: { method: 'GET', path: '/settings', response: settings },
+  /**
+   * DLP admins. Sets the mode and the email domains that are not hidden; the change is recorded in
+   * the audit log. 409 `{ code: 'ENCRYPTION_REQUIRED' }` for `audit` or `enforce` where encryption
+   * is off; 400 `{ code: 'INVALID_DOMAIN' }`. Every field is sent: the row is written whole.
+   */
+  updateSettings: {
+    method: 'PUT',
+    path: '/settings',
+    body: updateSettingsBody,
+    response: settings,
+  },
+
   status: {
     method: 'GET',
     path: '/status',
-    response: z.object({
-      mode: z.enum(['off', 'audit', 'enforce']),
-      counts: z.record(z.string(), z.number()),
-      oldestPendingSeconds: z.number(),
-    }),
+    response: statusAnswer,
   },
 });

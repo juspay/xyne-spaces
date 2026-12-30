@@ -5874,6 +5874,41 @@ model BrainPage {
 // Server-only (non_zero): never synced to devices. Enum-like columns are text, validated in
 // services/dlp/types.ts (this repo adds no database enums).
 
+// DLP settings of one workspace. A workspace with no row has DLP off. Written only through the
+// DLP settings route (a DLP admin), which records the change in the audit log. Everything else
+// about DLP is a constant in code.
+model DlpWorkspaceSettings {
+  id                String   @id @default(uuid())
+  workspaceId       String   @unique
+  mode              String   @default("off") // off | audit | enforce
+  allowEmailDomains String[] @default([]) // email addresses of these domains are not hidden
+  defaultCountry    String   @default("IN") // the country a phone number without a country code is read in (two letters)
+  redactCards       Boolean  @default(true) // a card number is removed, keeping its last four digits
+  updatedBy         String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@map("dlp_workspace_settings")
+  @@schema("non_zero")
+}
+
+// How far the sweeper has checked a scanned table of one workspace for rows with no scan state.
+// The sweeper reads on from here, oldest first, so no row is ever skipped: not by a time window
+// and not by a row limit. `afterId` is the last row read at `verifiedUpTo`, when a run stopped
+// in the middle of a page.
+model DlpSweepCursor {
+  id           String   @id @default(uuid())
+  workspaceId  String
+  entityType   String
+  verifiedUpTo DateTime
+  afterId      String?
+  updatedAt    DateTime @updatedAt
+
+  @@unique([workspaceId, entityType])
+  @@map("dlp_sweep_cursors")
+  @@schema("non_zero")
+}
+
 // One row per scanned column of one row (a registry entity): whether it has been scanned, what
 // was found, and what to retry. The backend cannot look inside sealed text, so this table is the
 // only record of "scanned".
@@ -5889,6 +5924,7 @@ model DlpFieldState {
   hasTokens   Boolean   @default(false) // the field holds at least one token; kept while status is PENDING
   found       Json? // { found: [{ type, count }], suspected: [{ type, count }], partial?: true }, never values
   tokenCount  Int       @default(0)
+  ruleVersion String? // the DLP service's rule-set version of the last scan
   attempts    Int       @default(0)
   lastError   String? // error code only
   nextRetryAt DateTime?

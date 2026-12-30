@@ -25,8 +25,8 @@ const DLP_RESTORE_EVENTS: ReadonlySet<string> = new Set([AppEventType.DESK_REPLY
 
 /**
  * The restore option for an event, or undefined when it goes out with placeholders: not one of
- * the three events, no workspace or conversation on it, or the workspace has not allowed
- * APP_WEBHOOK (dlp.egressRestore) or is not enforcing, or the event has no acting user. Only
+ * the three events, no workspace or conversation on it, the workspace is not enforcing, or the
+ * event has no acting user. Only
  * tokens created in the event's own conversation are restored, and only the PII types the acting
  * user may see there.
  *
@@ -46,7 +46,7 @@ async function dlpRestoreForEvent(
     if (!actorUserId) {
         return undefined;
     }
-    const restore = await dlpRestoreFor(payload.workspaceId, 'APP_WEBHOOK', payload.conversationId, actorUserId);
+    const restore = await dlpRestoreFor(payload.workspaceId, payload.conversationId, actorUserId);
     return restore && payload.workspaceId ? { restore, workspaceId: payload.workspaceId, actorUserId } : undefined;
 }
 

@@ -1,7 +1,6 @@
 import Bull from 'bull';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { dlpConfigured, dlpModeOf } from '@/services/dlp/dlpConfig';
 import { DLP_PRIORITY, type DlpScanJob, type DlpScanReason, type EntityRef } from '@/services/dlp/types';
 
 export const DLP_SCAN_QUEUE = 'dlp-scan';
@@ -74,35 +73,7 @@ class DlpScanQueue {
     return this.queue;
   }
 
-  /**
-   * Asks for one column of one row to be scanned. Returns at once when DLP is not configured or
-   * the workspace's mode is off, and never throws into the caller: a save must not fail or wait
-   * because of DLP. A row that is missed here is picked up by the sweeper.
-   */
-  async enqueue(ref: EntityRef, reason: DlpScanReason): Promise<void> {
-    try {
-      if (!dlpConfigured() || !ref.workspaceId || !ref.entityId || !this.queue) {
-        return;
-      }
-      if ((await dlpModeOf(ref.workspaceId)) === 'off') {
-        return;
-      }
-      await this.add(ref, reason);
-    } catch (error) {
-      logger.warn('[DLP-SCAN-QUEUE] enqueue failed; the sweeper will pick the row up', {
-        entityType: ref.entityType,
-        entityId: ref.entityId,
-        error: error instanceof Error ? error.message : 'unknown',
-      });
-    }
-  }
-
-  /** Several columns of the same or different rows; same guarantees as enqueue. */
-  async enqueueMany(refs: EntityRef[], reason: DlpScanReason): Promise<void> {
-    await Promise.all(refs.map(ref => this.enqueue(ref, reason)));
-  }
-
-  /** The add itself, without the mode check: the sweeper and the backfill have already made it. */
+  /** One job. The caller has already checked that DLP is on for the workspace. Throws when the queue is not ready. */
   async add(ref: EntityRef, reason: DlpScanReason): Promise<void> {
     const queue = this.getQueue();
     const data: DlpScanJob = { entityType: ref.entityType, entityId: ref.entityId, workspaceId: ref.workspaceId, reason, enqueuedAt: Date.now() };

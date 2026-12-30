@@ -24,7 +24,7 @@ import {
   type AuditOperation,
 } from '../../audit';
 import { logger } from '@/utils/logger';
-import { enqueueDlpForZeroWrite } from '@/services/dlp/enqueueHooks';
+import { dlpWriteOfZeroOp, type DlpWrite } from '@/services/dlp/enqueueHooks';
 
 /**
  * Wraps a Zero transaction with ACL checks and Vespa/side-effect job collection.
@@ -39,6 +39,7 @@ import { enqueueDlpForZeroWrite } from '@/services/dlp/enqueueHooks';
  * @param vespaJobs - Accumulator for collecting Vespa indexing jobs
  * @param sideEffectJobs - Accumulator for collecting side effect jobs
  * @param mutatorName - Name of the mutator being executed (for encryption context)
+ * @param dlpWrites - Accumulator for the writes of columns DLP scans
  * @param auditJobs - Per-save audit accumulator; every audited table write of the
  *   mutator execution is diffed into it and flushed as audit log rows by the caller
  * @returns Proxied transaction with ACL and job collection applied
@@ -50,6 +51,7 @@ export function wrapTransactionWithACL(
   sideEffectJobs: SideEffectJobsAccumulator,
   mutatorName?: string,
   auditJobs?: AuditJobsAccumulator,
+  dlpWrites?: DlpWrite[],
 ): Transaction<Schema> {
   if (!ctx) {
     throw new Error('QueryContext is required for ACL wrapping');
@@ -63,7 +65,7 @@ export function wrapTransactionWithACL(
   return new Proxy(storageTx, {
     get(target, prop: string | symbol, receiver) {
       if (prop === 'mutate') {
-        return wrapMutateWithACL(target.mutate, ctx, storageTx, vespaJobs, sideEffectJobs, auditJobs);
+        return wrapMutateWithACL(target.mutate, ctx, storageTx, vespaJobs, sideEffectJobs, auditJobs, dlpWrites);
       }
       const value = Reflect.get(target, prop, receiver);
       if (typeof value === 'function') {
@@ -86,6 +88,7 @@ function wrapMutateWithACL(
   vespaJobs: VespaJobsAccumulator,
   sideEffectJobs: SideEffectJobsAccumulator,
   auditJobs?: AuditJobsAccumulator,
+  dlpWrites?: DlpWrite[],
 ): Transaction<Schema>['mutate'] {
   return new Proxy(mutate, {
     get(target, tableName: string | symbol, receiver) {
@@ -169,9 +172,12 @@ function wrapMutateWithACL(
             if (['insert', 'update', 'upsert', 'delete'].includes(vespaOperation)) {
               collectVespaJobs(tableName as TableName, vespaOperation, args, tx, ctx, vespaJobs);
             }
-            // DLP: a write of a scanned column enqueues a scan job by ids. Delayed, so the worker
-            // reads the row after this mutation commits; never throws, never waits.
-            enqueueDlpForZeroWrite(tableName, vespaOperation, args, ctx.workspaceId);
+            // DLP: a write of a scanned column is collected, by ids, like the jobs above. The
+            // caller flushes the list once the mutation has succeeded (flushDlpWrites).
+            const dlpWrite = dlpWrites ? dlpWriteOfZeroOp(tableName, vespaOperation, args, ctx.workspaceId) : null;
+            if (dlpWrite) {
+              dlpWrites?.push(dlpWrite);
+            }
             sideEffectJobs.push(...stagedSideEffectJobs);
             if (auditJobs && stagedAuditJobs) {
               auditJobs.jobs.push(...stagedAuditJobs.jobs);

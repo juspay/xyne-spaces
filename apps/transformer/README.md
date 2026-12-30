@@ -16,24 +16,17 @@ it is decrypted once at startup (`src/kmsSecrets.ts`), and startup fails if it i
 
 ## DLP: text that leaves the system
 
-`POST /dlp-egress-batch { workspaceId, mode, conversationId?, items: [{ text }] }` →
-`{ results: [{ text, restored, placeholders }], degraded }`. enc-rust calls it from `seal-event`
+`POST /dlp-egress-batch { mode, items: [{ text }], values? }` →
+`{ results: [{ text, restored, placeholders }], degraded: false }`. The encryption service calls it
 on the plain strings of an outbound request. `placeholder` mode turns every DLP token into
-`[TYPE]`; `restore` mode (replies to the customer) asks the DLP service for the values of the
-tokens whose origin channel is `conversationId` and puts them back. A compose item may carry the
-same `dlp: { workspaceId, mode, conversationId? }`: its input texts are rewritten before the
+`[TYPE]`. `restore` mode (a reply to the customer) puts in the real values the caller sends in
+`values` (token to value): the encryption service has already decided which tokens may be restored
+and fetched them from the DLP service. A token that is not in `values` becomes its placeholder.
+A value is HTML-escaped when the text it is put into is HTML. A `/compose-batch` item
+takes the same `dlp: { mode, values? }`: its input texts are rewritten before the
 template runs (mail bodies), and the response adds `dlp: [<counts per item or null>]`.
 
-This is the service's only outbound call (`POST <DLP_SERVICE_URL>/v1/detokenize`) and the only
-request that carries a workspace id. When the DLP service fails or is slow, every token goes out as
-a placeholder and `degraded` is true; a send is never blocked. Tokens and values are never logged.
-
-Env: `DLP_SERVICE_URL` (empty: restore mode always degrades to placeholders),
-`DLP_S2S_KEY_TRANSFORMER` (required with the URL; the DLP service accepts it on `/v1/detokenize`
-only). In the cluster it is a KMS-encrypted file like `TRANSFORMER_S2S_KEY`
-(`/etc/secrets/kms/DLP_S2S_KEY_TRANSFORMER`), never plain env. The lookup has a fixed 3-second limit. The DLP service's network policy must allow the
-transformer; the transformer itself stays reachable from enc-rust only.
-Image: `xyne-transformer` (`make push-transformer`; Jenkins `BUILD_TRANSFORMER`, off by default).
+This service calls nobody and holds no DLP key: it does not reach the DLP service.
 
 ## Deploy checklist
 

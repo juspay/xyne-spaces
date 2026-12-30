@@ -398,10 +398,13 @@ export class App {
     await vespaBackfillQueue.initialize();
 
     // DLP scan queue (producer): every write of a scanned column enqueues a job by ids. The
-    // worker process drains it. Not initialized when DLP is not configured.
-    if (config.dlp.serviceUrl) {
+    // worker process drains it. Not initialized where encryption is off: DLP needs it.
+    if (config.enc.enableDbEncryption) {
       const { dlpScanQueue } = await import('@/queues/dlpScanQueue');
       await dlpScanQueue.initialize();
+      // From here a Prisma write of a scanned column is recorded and queued (Zero mutations call the sink themselves).
+      const [{ setDlpWriteSink }, { flushDlpWrites }] = await Promise.all([import('@/services/dlp/enqueueHooks'), import('@/services/dlp/writeSink')]);
+      setDlpWriteSink(flushDlpWrites);
     }
 
     const { initWorkflows } = await import('@/workflowsV2/runtime');

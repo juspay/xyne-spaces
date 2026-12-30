@@ -10,6 +10,7 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { UnreadableString } from '@xyne/spec';
+import { stripDlpTokens } from '@xyne/transform/utils/dlpTokens';
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import type { AutomationContext } from '../types/context';
 
@@ -192,7 +193,9 @@ export class TriggerWebhookStep extends BaseActionStep<
     };
 
     if (method !== 'GET' && body !== undefined) {
-      init.body = encoding === 'FORM' ? toWebhookFormBody(body as string) : (body as string);
+      // The body leaves the system as text: DLP tokens in it go out as placeholders.
+      const outgoing = stripDlpTokens(body as string);
+      init.body = encoding === 'FORM' ? toWebhookFormBody(outgoing) : outgoing;
     }
 
     const controller = new AbortController();

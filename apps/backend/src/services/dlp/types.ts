@@ -1,5 +1,14 @@
 // DLP (PII tokenization): names shared by the queue, the worker, the orchestrator and the API.
 // The enum-like database columns of the three DLP tables are text; these are their values.
+// This file imports nothing that reads the database: the database client's write hook loads it.
+import { config } from '@/config/env';
+
+/**
+ * Whether DLP can work in this deployment at all. DLP needs encryption: the encryption service is
+ * the only caller of the DLP service, and a row is tokenized from its stored ciphertext. With
+ * encryption off nothing is scanned, queued or revealed, whatever a settings row says.
+ */
+export const dlpConfigured = (): boolean => config.enc.enableDbEncryption === true;
 
 export const DLP_ENTITY_TYPES = ['message', 'ticket', 'ticket_title', 'email', 'email_subject', 'form_value', 'ticket_activity'] as const;
 export type DlpEntityType = (typeof DLP_ENTITY_TYPES)[number];
@@ -32,7 +41,8 @@ export interface DlpScanJob extends EntityRef {
   enqueuedAt: number;
 }
 
-export type DlpMode = 'off' | 'audit' | 'enforce';
+export const DLP_MODES = ['off', 'audit', 'enforce'] as const;
+export type DlpMode = (typeof DLP_MODES)[number];
 export type ValueMode = 'dek' | 'raw';
 
 export const DLP_PII_GRANT_TYPES = ['PAN', 'AADHAAR', 'PHONE', 'EMAIL', 'UPI', 'ALL'] as const;
@@ -50,16 +60,6 @@ export const DLP_DEFAULT_REVEAL_ROLES = [
   'ASSIGNED_GROUP',
 ] as const;
 export type DlpDefaultRevealRole = (typeof DLP_DEFAULT_REVEAL_ROLES)[number];
-/**
- * Where a hidden value may leave as itself (dlp.egressRestore). APP_WEBHOOK: the three events an app
- * needs the real text for (a desk reply it delivers, a changed form field, an inbound email).
- *
- * Known limit: a Slack desk reply is not in this list and carries placeholders. It is sent sealed
- * as a plain `request`, which never restores (a request can go to any URL). It restores again
- * once the encryption service has a Slack-only target type for it.
- */
-export const DLP_EGRESS_RESTORE_KINDS = ['MAIL', 'SOCIAL', 'APP_WEBHOOK'] as const;
-export type DlpEgressRestoreKind = (typeof DLP_EGRESS_RESTORE_KINDS)[number];
 
 /**
  * `pii_reveal_grants.activeKey`: who, where and which type, set while a grant is active and

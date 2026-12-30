@@ -55,6 +55,8 @@ import { emailClassificationWorker } from '@/workers/emailClassificationWorker';
 import { emailClassificationQueue } from '@/queues/emailClassificationQueue';
 import { dlpScanWorker } from '@/workers/dlpScanWorker';
 import { dlpScanQueue } from '@/queues/dlpScanQueue';
+import { setDlpWriteSink } from '@/services/dlp/enqueueHooks';
+import { flushDlpWrites } from '@/services/dlp/writeSink';
 import { assignmentDrainQueue } from '@/queues/assignmentDrainQueue';
 import { autoDraftWorker } from '@/workers/autoDraftWorker';
 // Disabled (LLM)
@@ -393,8 +395,9 @@ class WorkerService {
 
       // DLP: this process also writes rows (email ingest, automations), so it always needs the
       // producer side; the scan worker itself runs only where ENABLE_DLP_WORKER is set.
-      if (appConfig.dlp.serviceUrl) {
+      if (appConfig.enc.enableDbEncryption) {
         await dlpScanQueue.initialize();
+        setDlpWriteSink(flushDlpWrites);
       }
       if (appConfig.dlp.enableWorker) {
         logger.info('Starting DLP scan worker...');

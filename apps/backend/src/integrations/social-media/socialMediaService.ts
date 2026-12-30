@@ -123,9 +123,9 @@ class SocialMediaService {
     });
 
     // A reply to the customer: a hidden value of this conversation that the sender may see goes out as itself
-    // when the workspace allows it (dlp.egressRestore), any other DLP token as its placeholder.
+    // when the workspace enforces DLP, any other DLP token as its placeholder.
     // An UnreadableString body is sent through sendExternal, which sends placeholders.
-    const restore = await dlpRestoreFor(params.workspaceId, 'SOCIAL', params.conversationId, params.userId);
+    const restore = await dlpRestoreFor(params.workspaceId, params.conversationId, params.userId);
     const outbound =
       typeof body === 'string'
         ? await applyDlpForEgress(body, dlpEgressOptions(params.workspaceId, restore), 'social')

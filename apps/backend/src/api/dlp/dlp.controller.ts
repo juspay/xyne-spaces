@@ -11,9 +11,9 @@ import { ContractError, controller } from '@/framework/api';
 import { resourceAccess } from '@/framework/dashboardAccess';
 import { onRateLimitBlocked } from '@/middleware/rateLimiters';
 import { approveAccessRequest, cancelAccessRequest, denyAccessRequest, listAccessRequests, requestAccess } from '@/services/dlp/accessRequestService';
-import { dlpStatusCounts } from '@/bypassAcl/dlpServices';
-import { dlpConfigured, dlpModeOf } from '@/services/dlp/dlpConfig';
-import { DlpServiceError } from '@/services/dlp/dlpClient';
+import { dlpStatusCounts, dlpSweepLagSeconds } from '@/bypassAcl/dlpServices';
+import { DlpSettingsError, dlpConfigured, dlpModeOf, dlpSettingsOf, writeDlpSettings } from '@/services/dlp/dlpConfig';
+import { DlpServiceError } from '@/services/dlp/dlpErrors';
 import {
   authorizeTokens,
   conversationShareState,
@@ -24,7 +24,7 @@ import {
   shareConversation,
   unshareConversation,
 } from '@/services/dlp/grantService';
-import { DlpTransitError, revealTokens } from '@/services/dlp/orchestrator';
+import { revealTokens } from '@/services/dlp/orchestrator';
 import { listRevealAudit, recordRateLimited, recordRevealAttempts, recordRevealRejected } from '@/services/dlp/revealAuditService';
 import { DLP_ENTITY_TYPES, type DlpEntityType, type EntityRef } from '@/services/dlp/types';
 import { logger } from '@/utils/logger';
@@ -41,6 +41,9 @@ const callerOf = (user: { id: string; workspaceId?: string | null } | undefined)
 
 /** Turns a grant service refusal into its HTTP answer; anything else is rethrown. */
 const refuse = (error: unknown): never => {
+  if (error instanceof DlpSettingsError) {
+    throw new ContractError(error.status, { error: error.message, code: error.code });
+  }
   if (error instanceof DlpGrantError) {
     throw new ContractError(error.status, { error: error.message, code: error.code, ...error.extra });
   }
@@ -124,6 +127,11 @@ export const dlpRevealTokens = controller(api.dlp.revealTokens, { workspaceScope
   }
   const ref: EntityRef = { entityType: input.body.entityType, entityId: input.body.entityId, workspaceId: caller.workspaceId };
   const tokens = [...new Set(input.body.tokens)];
+  const authToken = 'authToken' in input.transitCaller ? input.transitCaller.authToken : undefined;
+  if (!authToken) {
+    // A value is sealed to the caller's session key, so the caller must be a logged-in session.
+    throw new ContractError(403, { error: 'Reveal needs a signed-in session', code: 'SESSION_REQUIRED' });
+  }
 
   // Decide, then record every attempt before any value is fetched.
   const decisions = await authorizeTokens(caller, ref, tokens);
@@ -134,11 +142,12 @@ export const dlpRevealTokens = controller(api.dlp.revealTokens, { workspaceScope
   const values = new Map<string, Awaited<ReturnType<typeof revealTokens>>[number]>();
   if (allowed.length > 0) {
     try {
-      for (const result of await revealTokens(ref, allowed)) {
+      // The caller's own session token: the encryption service seals each value to that login's key.
+      for (const result of await revealTokens(ref, allowed, authToken)) {
         values.set(result.token, result);
       }
     } catch (error) {
-      if (error instanceof DlpServiceError || error instanceof DlpTransitError) {
+      if (error instanceof DlpServiceError) {
         logger.error('[DLP] reveal failed', { entityType: ref.entityType, entityId: ref.entityId, code: error.code });
         throw new ContractError(503, { error: 'DLP is not available', code: 'DLP_UNAVAILABLE' });
       }
@@ -219,10 +228,23 @@ export const dlpListAudit = controller(api.dlp.listAudit, { workspaceScoped: tru
   return page;
 });
 
+export const dlpGetSettings = controller(api.dlp.getSettings, { workspaceScoped: true, checks: dlpAdmin }, async input =>
+  dlpSettingsOf(callerOf(input.user).workspaceId),
+);
+
+/** The one writer of the settings row. The audit log records the change (zero/audit/config.ts). */
+export const dlpUpdateSettings = controller(api.dlp.updateSettings, { workspaceScoped: true, checks: dlpAdmin }, async input =>
+  writeDlpSettings(callerOf(input.user), input.body).catch(refuse),
+);
+
 export const dlpStatus = controller(api.dlp.status, { workspaceScoped: true, checks: dlpAdmin }, async input => {
   const caller = callerOf(input.user);
-  const [mode, state] = await Promise.all([dlpModeOf(caller.workspaceId), dlpStatusCounts(caller.workspaceId)]);
-  return { mode, ...state };
+  const [mode, state, sweepLagSeconds] = await Promise.all([
+    dlpModeOf(caller.workspaceId),
+    dlpStatusCounts(caller.workspaceId),
+    dlpSweepLagSeconds(caller.workspaceId),
+  ]);
+  return { mode, ...state, sweepLagSeconds };
 });
 
 // ── access requests (section 7.8) ────────────────────────────────────────────────────────────

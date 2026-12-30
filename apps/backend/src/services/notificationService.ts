@@ -298,9 +298,14 @@ class NotificationService {
         ...data,
         title: stripDlpTokens(data.title),
         message: stripDlpTokens(data.message),
-        ...(typeof data.metadata?.newTitle === 'string'
-          ? { metadata: { ...data.metadata, newTitle: stripDlpTokens(data.metadata.newTitle) } }
-          : {}),
+        // The titles a notification carries beside its text (a renamed ticket, a sub-ticket).
+        ...(data.metadata && {
+          metadata: {
+            ...data.metadata,
+            ...(typeof data.metadata.newTitle === 'string' && { newTitle: stripDlpTokens(data.metadata.newTitle) }),
+            ...(typeof data.metadata.subticketTitle === 'string' && { subticketTitle: stripDlpTokens(data.metadata.subticketTitle) }),
+          },
+        }),
       };
       logger.info(`[NOTIFICATION-SERVICE] createNotification called`, {
         userId,

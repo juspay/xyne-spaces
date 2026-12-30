@@ -517,6 +517,20 @@ export const AUDIT_TABLE_CONFIG: Record<string, AuditTableConfig> = {
     ignoreFields: ['userId', 'userGroupId', 'workspaceId', 'channelId', 'activeKey'],
   },
 
+  // DLP settings of the workspace: every change of the mode or of the email domain list, under
+  // the workspace's DLP scope. Written by Prisma only (the DLP settings route).
+  dlp_workspace_settings: {
+    resolveScope: async row => ({ entityType: AuditEntityType.DLP, entityId: rowString(row, 'workspaceId') }),
+    resolveTargetName: async () => 'Data protection settings',
+    prewarm: async (beforeRow, afterRow, res) => {
+      await res.warmUsers([afterRow?.updatedBy, beforeRow?.updatedBy].filter(Boolean).map(String));
+    },
+    fieldFormatters: {
+      updatedBy: (value, res) => (value ? res.userName(String(value)) : null),
+    },
+    ignoreFields: ['workspaceId'],
+  },
+
   // DLP access requests: every request made and every decision on it (approve, deny, cancel, and
   // the automatic cancel after 30 days), under the workspace's DLP scope. Written by Prisma only.
   pii_access_requests: {

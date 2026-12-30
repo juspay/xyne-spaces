@@ -8,22 +8,16 @@
 //                          user and its PII types: there is no "no user" and no "all types".
 //
 // Sends through the egress gateway are handled inside the encryption service (`seal-event` and
-// the mail compose templates, which call the transformer). This file is the same logic for the
-// direct path: a send when the gateway is off, a sender that does not use sendExternal, and reply
-// subjects. Nothing here logs a text, a token or a value.
+// the mail compose templates): it alone gets values from the DLP service, so it alone restores.
+// This file is the direct path: a send when the gateway is off, a sender that does not use
+// sendExternal. The backend holds no value, so here every token becomes its placeholder; a
+// restore that was asked for is reported as degraded. Nothing here logs a text or a token.
 // This file is imported by the encryption modules (services/encryption), so it must stay light:
 // it reads nothing from the database. Deciding whether a reply may carry real values, and the
 // reveal log row for it, are in customerReply.ts.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import {
-  rewriteDlpForEgress,
-  rewriteDlpInValue,
-  type DlpDetokenize,
-  type DlpEgressMode,
-} from '@xyne/transform/utils/dlpTokens';
+import { rewriteDlpInValue, rewriteDlpTokens, type DlpEgressMode } from '@xyne/transform/utils/dlpTokens';
 import { logger } from '@/utils/logger';
-import { dlpClient } from './dlpClient';
-import { dlpConfigured } from './dlpConfig';
 import { dlpMetrics } from './dlpMetrics';
 
 /** What a customer-reply sender passes to ask for real values. Anything else gets placeholders. */
@@ -55,29 +49,6 @@ export const dlpEgressOptions = (workspaceId: string | null | undefined, restore
     ? { workspaceId, mode: 'restore', conversationId: restore.conversationId, piiTypes: restore.piiTypes }
     : { workspaceId: workspaceId ?? '', mode: 'placeholder' };
 
-const DETOKENIZE_TIMEOUT_MS = 3000;
-
-/** The lookup for restore mode, with the backend's key; undefined when there is nothing to ask. */
-function detokenizer(opts: DlpEgressOptions): DlpDetokenize | undefined {
-  const { workspaceId, conversationId, piiTypes } = opts;
-  if (opts.mode !== 'restore' || !conversationId || !piiTypes || piiTypes.length === 0 || !dlpConfigured()) {
-    return undefined;
-  }
-  return async tokens => {
-    const started = Date.now();
-    let status = 'ok';
-    try {
-      const { results } = await dlpClient.detokenize({ workspaceId, tokens, conversationId, piiTypes }, DETOKENIZE_TIMEOUT_MS);
-      return new Map(results.flatMap(result => ('value' in result ? [[result.token, result.value] as const] : [])));
-    } catch (error) {
-      status = 'error';
-      throw error;
-    } finally {
-      dlpMetrics.serviceRequest('/v1/detokenize', status, Date.now() - started);
-    }
-  };
-}
-
 const note = (opts: DlpEgressOptions, counts: DlpEgressCounts, destination: string): void => {
   if (counts.restored === 0 && counts.placeholders === 0) {
     return;
@@ -88,20 +59,22 @@ const note = (opts: DlpEgressOptions, counts: DlpEgressCounts, destination: stri
   }
 };
 
-/** One text as it leaves: placeholders, or real values for a customer reply. Never throws. */
+/** One text as it leaves on the direct path: every token as its placeholder. Never throws. */
 export async function applyDlpForEgress(text: string, opts: DlpEgressOptions, destination = 'direct'): Promise<{ text: string } & DlpEgressCounts> {
   if (typeof text !== 'string' || !text.includes('dlp1')) {
     return { text, restored: 0, placeholders: 0, degraded: false };
   }
-  const { results, degraded } = await rewriteDlpForEgress([text], opts.mode, detokenizer(opts));
-  const out = { text: results[0].text, restored: results[0].restored, placeholders: results[0].placeholders, degraded };
+  const result = rewriteDlpTokens(text);
+  // A restore was asked for and tokens were there: they went out as placeholders.
+  const out = { text: result.text, restored: 0, placeholders: result.placeholders, degraded: opts.mode === 'restore' && result.placeholders > 0 };
   note(opts, out, destination);
   return out;
 }
 
-/** The same for every string inside a request body (JSON-like), with one lookup for all of them. */
+/** The same for every string inside a request body (JSON-like). */
 export async function applyDlpToBody<T>(body: T, opts: DlpEgressOptions, destination = 'direct'): Promise<{ body: T } & DlpEgressCounts> {
-  const { value, ...counts } = await rewriteDlpInValue(body, opts.mode, detokenizer(opts));
+  const { value, placeholders } = rewriteDlpInValue(body, 'placeholder');
+  const counts = { restored: 0, placeholders, degraded: opts.mode === 'restore' && placeholders > 0 };
   note(opts, counts, destination);
   return { body: value, ...counts };
 }

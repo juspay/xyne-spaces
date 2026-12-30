@@ -3,16 +3,16 @@
 // the text itself is in egress.ts, which reads nothing from the database.
 import { DLP_PII_TYPES } from '@xyne/transform/utils/dlpTokens';
 import { logger } from '@/utils/logger';
-import { dlpConfigOf, dlpConfigured } from './dlpConfig';
+import { dlpConfigured, dlpSettingsOf } from './dlpConfig';
 import { replyScope, type DlpEgressCounts, type DlpEgressSubject, type DlpRestore, type ReplyScope } from './egress';
 import { revealableTypesInConversation } from './grantService';
 import { recordEgressRestore } from './revealAuditService';
-import type { DlpEgressRestoreKind } from './types';
 
 /**
  * The restore option for a reply to the customer of `conversationId`, or undefined when the reply
- * must carry placeholders: DLP is not enforcing in the workspace, this kind of reply is not in
- * `dlp.egressRestore`, there is no conversation, or the acting user may see none of its values.
+ * must carry placeholders: DLP is not enforcing in the workspace, there is no conversation, or
+ * the acting user may see none of its values. Which sends ask for a restore at all is decided by
+ * which senders call this: mail replies, social replies and the three app events.
  *
  * `actorUserId` is the user the reply is sent for, and it is always named. A person: only the PII
  * types they may see in the conversation are restored, so sending a reply is never a way to read
@@ -22,7 +22,6 @@ import type { DlpEgressRestoreKind } from './types';
  */
 export async function dlpRestoreFor(
   workspaceId: string | null | undefined,
-  kind: DlpEgressRestoreKind,
   conversationId: string | null | undefined,
   actorUserId: string,
 ): Promise<DlpRestore | undefined> {
@@ -30,8 +29,7 @@ export async function dlpRestoreFor(
     return undefined;
   }
   try {
-    const cfg = await dlpConfigOf(workspaceId);
-    if (cfg.mode !== 'enforce' || !cfg.egressRestore.includes(kind)) {
+    if ((await dlpSettingsOf(workspaceId)).mode !== 'enforce') {
       return undefined;
     }
     const types = await revealableTypesInConversation(actorUserId, conversationId, workspaceId);
@@ -83,10 +81,10 @@ export async function auditDlpEgress(
  * placeholders unless it passes `dlp` itself. Keep `run` to the provider call.
  */
 export async function beginCustomerReplyDlp(
-  reply: DlpEgressSubject & { kind: DlpEgressRestoreKind; conversationId: string | null | undefined },
+  reply: DlpEgressSubject & { conversationId: string | null | undefined },
 ): Promise<{ run: <T>(send: () => Promise<T>) => Promise<T>; finish: () => Promise<void> }> {
-  const { kind, conversationId, ...subject } = reply;
-  const restore = await dlpRestoreFor(subject.workspaceId, kind, conversationId, subject.actorUserId);
+  const { conversationId, ...subject } = reply;
+  const restore = await dlpRestoreFor(subject.workspaceId, conversationId, subject.actorUserId);
   const scope: ReplyScope = { workspaceId: subject.workspaceId, ...(restore && { restore }), totals: { restored: 0, placeholders: 0, degraded: false } };
   return {
     run: async send => {
@@ -103,7 +101,7 @@ export async function beginCustomerReplyDlp(
 
 /** beginCustomerReplyDlp for a reply that is one call. */
 export async function withCustomerReplyDlp<T>(
-  reply: DlpEgressSubject & { kind: DlpEgressRestoreKind; conversationId: string | null | undefined },
+  reply: DlpEgressSubject & { conversationId: string | null | undefined },
   send: () => Promise<T>,
 ): Promise<T> {
   const scope = await beginCustomerReplyDlp(reply);

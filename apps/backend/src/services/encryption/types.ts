@@ -425,13 +425,10 @@ export type TransitCaller = {
    * recipient of index documents (`vespa-gateway` row of service_keys; `transformResponse`, and
    * `transformRequest` with operation vespaGateway.twins for the twins it seals back), or the
    * workflow worker (its sealed writes only: `transformRequest` with the workflow.seal rule).
-   * Or the DLP service (PROXY_DLP_CLIENT_KEYS): a row's text goes to it with `transformResponse`
-   * and its tokenized text or revealed values come back with `transformRequest`
-   * (operations dlp.tokenizeResult and dlp.revealResult).
    * The encryption service then uses its apps server keys and the key pinned for this role and
    * version, and refuses an `authToken` alongside it.
    */
-  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw' | 'vespa-gateway' | 'workflow' | 'dlp'; version: number };
+  proxyClient?: { role: 'ingress' | 'egress' | 'recording' | 'transcription' | 'voice-agent' | 'claw' | 'vespa-gateway' | 'workflow'; version: number };
   authToken?: string;
   /**
    * Accept `authToken` past its expiry (signature still checked): a websocket's handshake
@@ -713,6 +710,82 @@ export type TransitEncryptResult<T> = {
   body: T;
 };
 
+// ── DLP (PII tokenization) ──────────────────────────────────────────────────────────────────
+// The backend never calls the DLP service: the encryption service is its only caller. These four
+// calls hand it stored ciphertext (or text a person typed) and get back ciphertext, counts or
+// yes/no. No value and no text of a row comes back readable.
+
+type DlpCounts = Array<{ type: string; count: number }>;
+
+export type DlpTokenizeRowInput = {
+  workspaceId: string;
+  /** The saved row the text belongs to: every new token names it. */
+  origin: {
+    entityType: string;
+    entityId: string;
+    authorType: 'USER' | 'EXTERNAL' | 'SYSTEM' | 'UNKNOWN';
+    authorRef: string | null;
+    context: { type: 'CONVERSATION' | 'CHANNEL' | 'BOARD' | 'WORKSPACE'; id: string };
+  };
+  format: 'html' | 'text';
+  /** `audit`: detect and count only, nothing is changed. */
+  mode: 'audit' | 'enforce';
+  /** The row's scanned strings as stored (workspace ciphertext). `key` names one inside a JSON column. */
+  fields: Array<{ key: string | null; value: string }>;
+  allowEmailDomains: string[];
+  /** The country a phone number without a country code is read in: two upper-case letters. */
+  defaultCountry: string;
+  /** Whether a card number is removed, keeping its last four digits. */
+  redactCards: boolean;
+  /** Nearby words for the detectors (a form field's name). */
+  contextText?: string;
+  /** Ask for the text fingerprint of the first field's original value (a form value). */
+  fingerprint?: boolean;
+};
+export type DlpTokenizeRowResult = {
+  /** One entry per field, in order; `value` (workspace ciphertext) only when the field changed. */
+  fields: Array<{ key: string | null; changed: boolean; value?: string }>;
+  found: DlpCounts;
+  suspected: DlpCounts;
+  redacted: DlpCounts;
+  existingTokens: number;
+  invalidTokens: number;
+  replacedNodes: number;
+  fingerprint?: string | null;
+  partial?: true;
+  /** The DLP service's rule-set version the row was scanned with. */
+  ruleVersion: string;
+  /** The plain text of a field is over the size limit: nothing was scanned. */
+  skipped?: 'too_large';
+};
+
+export type DlpRevealInput = {
+  workspaceId: string;
+  /** The revealing user's own auth token: each value is sealed to that login's session key. */
+  authToken: string;
+  format: 'html' | 'text';
+  /** The row's stored strings (workspace ciphertext). */
+  fields: string[];
+  tokens: string[];
+};
+export type DlpRevealResult = {
+  results: Array<{ token: string; piiType: string; value: string } | { token: string; error: 'not_present' | 'unknown_token' }>;
+};
+
+export type DlpVerifyResult = {
+  results: Array<{ token: string; valid: true; piiType: string; origin: { entityType: string; entityId: string } } | { token: string; valid: false }>;
+};
+
+export type DlpDetectInput = {
+  workspaceId: string;
+  /** Plain text a person typed (an access request's reason, a filter value). */
+  texts: string[];
+  contextText?: string;
+  allowEmailDomains: string[];
+  defaultCountry: string;
+  redactCards: boolean;
+};
+
 export interface EncryptionProvider {
   getClientConfig(): Promise<ClientEncryptionConfig>;
   getEncryptedFieldsConfig(): Promise<Record<string, EncryptedFieldConfig>>;
@@ -820,6 +893,17 @@ export interface EncryptionProvider {
    * encrypted (or `unchanged`). The backend never sees the plaintext. One result per item, in order.
    */
   compose(input: ComposeInput): Promise<ComposeItemResult[]>;
+  /**
+   * DLP for one saved row: the encryption service opens the row's stored strings, has the DLP
+   * service tokenize them, and returns the changed ones sealed again under the workspace key.
+   */
+  dlpTokenizeRow(input: DlpTokenizeRowInput): Promise<DlpTokenizeRowResult>;
+  /** The values of tokens the backend has authorized, each sealed to the revealing login's session key. */
+  dlpReveal(input: DlpRevealInput): Promise<DlpRevealResult>;
+  /** Whether each token is genuine for the workspace, with its PII type and origin row. Never a value. */
+  dlpVerify(input: { workspaceId: string; tokens: string[] }): Promise<DlpVerifyResult>;
+  /** Whether each typed text holds personal data: a dry run, nothing is stored. */
+  dlpDetect(input: DlpDetectInput): Promise<{ found: boolean[] }>;
   /** Which of each user's keywords the message contains; users with no match are left out. */
   matchKeywords(input: MatchKeywordsInput): Promise<Record<string, string[]>>;
   /** Which of `needles` a stored text contains (`POST /internal/encryption/server/match-text`), in their order. */

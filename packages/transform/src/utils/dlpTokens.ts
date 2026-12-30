@@ -341,49 +341,21 @@ export function stripDlpTokens(text: string): string {
 // ── outbound (DLP spec sections 11.3 and 11.5) ──────────────────────────────────────────────
 
 export type DlpEgressMode = 'placeholder' | 'restore';
-/** Asks the DLP service for the values of `tokens`; a token it does not return keeps its placeholder. */
-export type DlpDetokenize = (tokens: string[]) => Promise<ReadonlyMap<string, string>>;
-export interface DlpEgressResult {
-  results: DlpRewriteResult[];
-  /** Restore was asked for but the values could not be fetched: every token went out as a placeholder. */
-  degraded: boolean;
-}
-/** Tokens per detokenize call. */
-export const DLP_DETOKENIZE_CHUNK = 200;
 
 /**
- * Texts as they leave the system. `placeholder`: every token becomes `[TYPE]`. `restore`: the
- * unique tokens of all texts are looked up through `detokenize` (in chunks), and a token with a
- * value becomes the value. When the lookup fails nothing is thrown: the texts go out with
- * placeholders and `degraded` is true, so a send is never blocked. The lookup is the caller's;
- * this function does no I/O of its own.
+ * Texts as they leave the system. Every token becomes its placeholder, except, in `restore`, a
+ * token that is a key of `values`: it becomes that value, escaped for `destination`. This
+ * function looks nothing up: the caller holds the values it is allowed to put in (the encryption
+ * service gets them from the DLP service).
  */
-export async function rewriteDlpForEgress(
+export function rewriteDlpTexts(
   texts: readonly string[],
   mode: DlpEgressMode,
-  detokenize?: DlpDetokenize,
+  values?: ReadonlyMap<string, string>,
   destination?: DlpDestination,
-): Promise<DlpEgressResult> {
-  const tokens = mode === 'restore' ? [...new Set(texts.flatMap(text => findDlpTokens(text).map(found => found.token)))] : [];
-  const values = new Map<string, string>();
-  let degraded = false;
-  if (tokens.length > 0) {
-    if (!detokenize) {
-      degraded = true;
-    } else {
-      try {
-        for (let at = 0; at < tokens.length; at += DLP_DETOKENIZE_CHUNK) {
-          for (const [token, value] of await detokenize(tokens.slice(at, at + DLP_DETOKENIZE_CHUNK))) {
-            values.set(token, value);
-          }
-        }
-      } catch {
-        values.clear();
-        degraded = true;
-      }
-    }
-  }
-  return { results: texts.map(text => rewriteDlpTokens(text, values, destination)), degraded };
+): DlpRewriteResult[] {
+  const known = mode === 'restore' ? values : undefined;
+  return texts.map(text => rewriteDlpTokens(text, known, destination));
 }
 
 /** Every string inside a JSON-like value (objects and arrays, any depth), in a fixed order. */
@@ -406,22 +378,22 @@ export function replaceStringLeaves<T>(value: T, next: readonly string[]): T {
   return walk(value) as T;
 }
 
-/** rewriteDlpForEgress over every string inside a JSON-like value; the totals are summed. */
-export async function rewriteDlpInValue<T>(
+/** rewriteDlpTexts over every string inside a JSON-like value; the totals are summed. */
+export function rewriteDlpInValue<T>(
   value: T,
   mode: DlpEgressMode,
-  detokenize?: DlpDetokenize,
-): Promise<{ value: T; restored: number; placeholders: number; degraded: boolean }> {
+  values?: ReadonlyMap<string, string>,
+  destination?: DlpDestination,
+): { value: T; restored: number; placeholders: number } {
   const leaves = collectStringLeaves(value);
   if (!leaves.some(leaf => leaf.includes('dlp1'))) {
-    return { value, restored: 0, placeholders: 0, degraded: false };
+    return { value, restored: 0, placeholders: 0 };
   }
-  const { results, degraded } = await rewriteDlpForEgress(leaves, mode, detokenize);
+  const results = rewriteDlpTexts(leaves, mode, values, destination);
   return {
     value: replaceStringLeaves(value, results.map(result => result.text)),
     restored: results.reduce((sum, result) => sum + result.restored, 0),
     placeholders: results.reduce((sum, result) => sum + result.placeholders, 0),
-    degraded,
   };
 }
 

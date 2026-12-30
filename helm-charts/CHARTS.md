@@ -164,10 +164,9 @@ Redis process every job twice.
   on exactly one install. The scheduler only starts inside a Vespa worker
   (`ENABLE_VESPA_WORKER: "true"`).
 - `ENABLE_DLP_WORKER` (PII tokenization) scans rows on the `dlp-scan` queue and runs its sweeper.
-  It needs `DLP_SERVICE_URL` under `env` and `DLP_S2S_KEY` as a secret. The backend API needs these
-  two settings as well, to enqueue and to reveal; each caller of the DLP service has its own key
-  value, never a shared one. The DLP service itself is built from the private repo and is not
-  a chart here.
+  Neither it nor the backend API holds a URL or a key of the DLP service: only the encryption service
+  calls it. The DLP service itself is built from the
+  private repo and is not a chart here.
 - More role flags exist in `apps/backend/src/worker.ts` (`ENABLE_PROACTIVE_NUDGE_WORKER`, `ENABLE_STITCH_WORKER`, ETA deadline, team intelligence, AI
   provisioning, drive import, social media sync, Slack migration); add them under `env` when
   needed.

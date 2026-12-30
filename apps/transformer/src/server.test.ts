@@ -1,19 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createServer } from 'node:http';
 import { setBrainHashKey } from '@xyne/transform';
 import { createTransformerServer, loadConfig } from './server.js';
 
 setBrainHashKey('0a'.repeat(32));
 
-const NO_DLP = { url: '', s2sKey: '' };
-
 async function withServer(
   run: (call: (path: string, body?: unknown, key?: string) => Promise<{ status: number; json: any }>) => Promise<void>,
-  dlp = NO_DLP,
 ) {
-  const server = createTransformerServer({ port: 0, s2sKey: 'k', dlp });
+  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async (path: string, body?: unknown, key = 'k') => {
@@ -56,16 +52,14 @@ test('only /health answers without the key; nothing else is served', () =>
 test('the key and a valid port are required', () => {
   assert.throws(() => loadConfig({}), /TRANSFORMER_S2S_KEY/);
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', TRANSFORMER_PORT: 'x' }), /TRANSFORMER_PORT/);
-  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k', dlp: { url: '', s2sKey: '' } });
-  assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', DLP_SERVICE_URL: 'http://dlp:3010' }), /DLP_S2S_KEY_TRANSFORMER/);
-  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k', DLP_SERVICE_URL: 'http://dlp:3010/', DLP_S2S_KEY_TRANSFORMER: 't' }).dlp, { url: 'http://dlp:3010', s2sKey: 't' });
+  assert.deepEqual(loadConfig({ TRANSFORMER_S2S_KEY: 'k' }), { port: 3014, s2sKey: 'k' });
   // The Brain's key may be missing, but not wrong.
   assert.equal(loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: '0a'.repeat(32) }).brainHashKey, '0a'.repeat(32));
   assert.throws(() => loadConfig({ TRANSFORMER_S2S_KEY: 'k', BRAIN_HASH_KEY: 'short' }), /BRAIN_HASH_KEY/);
 });
 
 test('extract-file with a brain profile answers the page structure plain and its text for sealing', async () => {
-  const server = createTransformerServer({ port: 0, s2sKey: 'k', brainHashKey: '0a'.repeat(32), dlp: NO_DLP });
+  const server = createTransformerServer({ port: 0, s2sKey: 'k', brainHashKey: '0a'.repeat(32) });
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const send = (profile: string, name: string, text: string) =>
@@ -103,7 +97,7 @@ for (const [what, limits, reason] of [
 ] as const) {
   test(`a file that ${what} fails alone: the ones behind it are parsed`, async (t) => {
     const logged = t.mock.method(console, 'error', () => undefined);
-    const server = createTransformerServer({ port: 0, s2sKey: 'k', dlp: NO_DLP }, limits);
+    const server = createTransformerServer({ port: 0, s2sKey: 'k' }, limits);
     await new Promise<void>((resolve) => server.listen(0, resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const send = (body: Buffer | string) =>
@@ -127,115 +121,66 @@ const MINE = token('msg_9', 'a');
 const OTHER = token('msg_2', 'b');
 const span = (t: string) => `<span data-dlp-token="${t}" data-dlp-type="PHONE">[PHONE]</span>`;
 
-/** A stand-in DLP service: answers values for `known` tokens, or fails with `status`. */
-async function withDlp(known: Record<string, string>, status: number, run: (dlp: typeof NO_DLP, seen: any[]) => Promise<void>) {
-  const seen: any[] = [];
-  const dlp = createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => (raw += chunk));
-    req.on('end', () => {
-      const body = JSON.parse(raw);
-      seen.push({ url: req.url, key: req.headers['x-s2s-key'], body });
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ results: body.tokens.map((t: string) => (known[t] ? { token: t, piiType: 'PHONE', value: known[t] } : { token: t, error: 'origin_mismatch' })) }));
+test('dlp-egress-batch placeholder mode: no token leaves', () =>
+  withServer(async (call) => {
+    const { status, json } = await call('/dlp-egress-batch', {
+      mode: 'placeholder',
+      items: [{ text: `call ${span(MINE)} or ⟦${OTHER}⟧, card ⟦dlp1-redacted.CARD.1234⟧` }, { text: 'nothing here' }],
     });
-  });
-  await new Promise<void>((resolve) => dlp.listen(0, resolve));
-  try {
-    await run({ url: `http://127.0.0.1:${(dlp.address() as AddressInfo).port}`, s2sKey: 'tk' }, seen);
-  } finally {
-    dlp.close();
-  }
-}
+    assert.equal(status, 200);
+    assert.deepEqual(json, {
+      results: [
+        { text: 'call [PHONE] or [PHONE], card [CARD ending 1234]', restored: 0, placeholders: 3 },
+        { text: 'nothing here', restored: 0, placeholders: 0 },
+      ],
+      degraded: false,
+    });
+  }));
 
-test('dlp-egress-batch placeholder mode: no token leaves and the DLP service is not called', () =>
-  withDlp({ [MINE]: '+91 98765 43210' }, 200, (dlp, seen) =>
-    withServer(async (call) => {
-      const { status, json } = await call('/dlp-egress-batch', {
-        workspaceId: 'ws_1',
-        mode: 'placeholder',
-        items: [{ text: `call ${span(MINE)} or ⟦${OTHER}⟧, card ⟦dlp1-redacted.CARD.1234⟧` }, { text: 'nothing here' }],
-      });
-      assert.equal(status, 200);
-      assert.deepEqual(json, {
-        results: [
-          { text: 'call [PHONE] or [PHONE], card [CARD ending 1234]', restored: 0, placeholders: 3 },
-          { text: 'nothing here', restored: 0, placeholders: 0 },
-        ],
-        degraded: false,
-      });
-      assert.equal(seen.length, 0);
-    }, dlp)));
+test('dlp-egress-batch restore mode: a token the caller sent a value for gets it, any other a placeholder', () =>
+  withServer(async (call) => {
+    const { json } = await call('/dlp-egress-batch', {
+      mode: 'restore',
+      values: { [MINE]: '<98765>' },
+      items: [{ text: `<p>${span(MINE)} and ${span(OTHER)}</p>` }, { text: `plain ⟦${MINE}⟧` }],
+    });
+    assert.deepEqual(json.results, [
+      { text: '<p>&lt;98765&gt; and [PHONE]</p>', restored: 1, placeholders: 1 },
+      { text: 'plain <98765>', restored: 1, placeholders: 0 },
+    ]);
+    assert.equal(json.degraded, false);
+  }));
 
-test('dlp-egress-batch restore mode: a token of the same conversation gets its value, another conversation\'s a placeholder', () =>
-  withDlp({ [MINE]: '<98765>' }, 200, (dlp, seen) =>
-    withServer(async (call) => {
-      const { json } = await call('/dlp-egress-batch', {
-        workspaceId: 'ws_1',
-        mode: 'restore',
-        conversationId: 'conv_9',
-        piiTypes: ['PHONE'],
-        items: [{ text: `<p>${span(MINE)} and ${span(OTHER)}</p>` }, { text: `plain ⟦${MINE}⟧` }],
-      });
-      assert.deepEqual(json.results, [
-        { text: '<p>&lt;98765&gt; and [PHONE]</p>', restored: 1, placeholders: 1 },
-        { text: 'plain <98765>', restored: 1, placeholders: 0 },
-      ]);
-      assert.equal(json.degraded, false);
-      // One call for the unique tokens, with the transformer's own key.
-      assert.equal(seen.length, 1);
-      assert.equal(seen[0].url, '/v1/detokenize');
-      assert.equal(seen[0].key, 'tk');
-      assert.deepEqual(seen[0].body, { workspaceId: 'ws_1', tokens: [MINE, OTHER], conversationId: 'conv_9', piiTypes: ['PHONE'] });
-    }, dlp)));
-
-test('dlp-egress-batch restore mode: DLP down or not configured gives placeholders and degraded, never an error', async () => {
-  await withDlp({}, 500, (dlp) =>
-    withServer(async (call) => {
-      const { status, json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'], items: [{ text: `⟦${MINE}⟧` }] });
-      assert.equal(status, 200);
-      assert.deepEqual(json, { results: [{ text: '[PHONE]', restored: 0, placeholders: 1 }], degraded: true });
-    }, dlp));
-  await withServer(async (call) => {
-    const { json } = await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'], items: [{ text: `⟦${MINE}⟧` }, { text: 'no token' }] });
-    assert.deepEqual(json, { results: [{ text: '[PHONE]', restored: 0, placeholders: 1 }, { text: 'no token', restored: 0, placeholders: 0 }], degraded: true });
-  });
-});
+test('dlp-egress-batch restore mode: with no values every token is a placeholder; a value is escaped for the text it lands in', () =>
+  withServer(async (call) => {
+    const none = await call('/dlp-egress-batch', { mode: 'restore', items: [{ text: `⟦${MINE}⟧` }] });
+    assert.deepEqual(none.json, { results: [{ text: '[PHONE]', restored: 0, placeholders: 1 }], degraded: false });
+    const { json } = await call('/dlp-egress-batch', { mode: 'restore', values: { [MINE]: 'a<b>&c' }, items: [{ text: `x ⟦${MINE}⟧` }, { text: `<p>x ⟦${MINE}⟧</p>` }] });
+    assert.equal(json.results[0].text, 'x a<b>&c');
+    assert.equal(json.results[1].text, '<p>x a&lt;b&gt;&amp;c</p>');
+  }));
 
 test('dlp-egress-batch refuses a bad request', () =>
   withServer(async (call) => {
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', items: [] })).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', items: [] })).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: '', mode: 'restore', conversationId: 'conv_9', items: [] })).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: '', mode: 'placeholder', items: [] })).status, 200);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'placeholder', items: [{ text: 1 }] })).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'placeholder', items: [] }, 'wrong')).status, 401);
+    assert.equal((await call('/dlp-egress-batch', { items: [] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', values: {}, items: [] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'restore', values: [], items: [] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'restore', values: { [MINE]: 1 }, items: [] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', items: [] })).status, 200);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', items: [{ text: 1 }] })).status, 400);
+    assert.equal((await call('/dlp-egress-batch', { mode: 'placeholder', items: [] }, 'wrong')).status, 401);
   }));
 
 test('compose-batch with dlp rewrites the mail parts before the message is built', () =>
-  withDlp({ [MINE]: '98765' }, 200, (dlp) =>
-    withServer(async (call) => {
-      const item = (extra: object) => ({ template: 'mailText', inputs: { parts: [`Hi ⟦${MINE}⟧ / ⟦${OTHER}⟧`] }, ...extra });
-      const { status, json } = await call('/compose-batch', {
-        items: [
-          item({ dlp: { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'] } }),
-          item({ dlp: { workspaceId: 'ws_1', mode: 'placeholder' } }),
-          item({}),
-        ],
-      });
-      assert.equal(status, 200);
-      assert.equal(json.results[0], 'Hi 98765 / [PHONE]');
-      assert.equal(json.results[1], 'Hi [PHONE] / [PHONE]');
-      assert.ok(json.results[2].includes('dlp1.'), 'an item without dlp is built as it is');
-      assert.deepEqual(json.dlp, [{ restored: 1, placeholders: 1, degraded: false }, { restored: 0, placeholders: 2, degraded: false }, null]);
-    }, dlp)));
-
-test('a restore without its conversation or its PII types is refused; "every type" must be listed', () =>
   withServer(async (call) => {
-    const item = (dlp: object) => ({ items: [{ template: 'mailText', inputs: { parts: ['x'] }, dlp }] });
-    assert.equal((await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'restore', piiTypes: ['PHONE'] }))).status, 400);
-    assert.equal((await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9' }))).status, 400);
-    assert.equal((await call('/dlp-egress-batch', { workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', items: [{ text: 'x' }] })).status, 400);
-    assert.equal((await call('/compose-batch', item({ workspaceId: 'ws_1', mode: 'restore', conversationId: 'conv_9', piiTypes: ['PHONE'] }))).status, 200);
+    const item = (extra: object) => ({ template: 'mailText', inputs: { parts: [`Hi ⟦${MINE}⟧ / ⟦${OTHER}⟧`] }, ...extra });
+    const { status, json } = await call('/compose-batch', {
+      items: [item({ dlp: { mode: 'restore', values: { [MINE]: '98765' } } }), item({ dlp: { mode: 'placeholder' } }), item({})],
+    });
+    assert.equal(status, 200);
+    assert.equal(json.results[0], 'Hi 98765 / [PHONE]');
+    assert.equal(json.results[1], 'Hi [PHONE] / [PHONE]');
+    assert.ok(json.results[2].includes('dlp1.'), 'an item without dlp is built as it is');
+    assert.deepEqual(json.dlp, [{ restored: 1, placeholders: 1, degraded: false }, { restored: 0, placeholders: 2, degraded: false }, null]);
+    assert.equal((await call('/compose-batch', { items: [item({ dlp: { mode: 'placeholder', values: {} } })] })).status, 400);
   }));
-

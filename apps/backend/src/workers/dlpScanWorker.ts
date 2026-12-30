@@ -5,6 +5,7 @@ import {
   listDlpStatesToRetry,
   listDlpWorkspaceIds,
   listUnscannedDlpRows,
+  markDlpPending,
   setDlpFieldState,
 } from '@/bypassAcl/dlpServices';
 import { DLP_BACKFILL_JOB, DLP_SCAN_JOB, DLP_SWEEP_JOB, dlpScanQueue, type DlpBackfillStepJob, type DlpQueueJob } from '@/queues/dlpScanQueue';
@@ -33,7 +34,7 @@ export class DlpScanWorker {
       return;
     }
     if (!dlpConfigured()) {
-      logger.warn('[DLP-WORKER] ENABLE_DLP_WORKER is set but DLP_SERVICE_URL is empty; not starting');
+      logger.warn('[DLP-WORKER] ENABLE_DLP_WORKER is set but encryption is off, and DLP needs it; not starting');
       return;
     }
     await dlpScanQueue.initialize();
@@ -101,13 +102,16 @@ export class DlpScanWorker {
           await dlpScanQueue.add({ entityType, entityId, workspaceId }, 'sweep');
           enqueued += 1;
         };
-        // 1. Rows with no state: a create path that did not enqueue.
+        // 1. Rows with no state: written past the write hooks. Read on from the saved cursor.
         for (const entityType of DLP_ENTITY_TYPES) {
-          for (const entityId of await listUnscannedDlpRows(entityType, workspaceId, now)) {
+          const unscanned = await listUnscannedDlpRows(entityType, workspaceId, now);
+          // On record first, so a job lost from here on is picked up again by age.
+          await markDlpPending(unscanned.map(entityId => ({ entityType, entityId, workspaceId })));
+          for (const entityId of unscanned) {
             await add(entityType, entityId);
           }
         }
-        // 2. Failed rows whose retry time has come, and rows stuck in SCANNING or PENDING.
+        // 2. Failed rows whose retry time has come, PENDING rows whose job did not run, rows stuck in SCANNING.
         const { failed, stuck } = await listDlpStatesToRetry(workspaceId, now);
         for (const row of [...failed, ...stuck]) {
           await setDlpFieldState({ ...row, workspaceId }, { status: DlpScanStatus.PENDING });

@@ -10,7 +10,8 @@ import { db } from '@/database/client';
 import { buildTicketActionUrl, notificationService } from '@/services/notificationService';
 import { filterGlobalUsers } from '@/services/notificationFilterService';
 import { logger } from '@/utils/logger';
-import { DlpServiceError } from './dlpClient';
+import { getEncryptionProvider } from '@/services/encryption';
+import { DlpServiceError, dlpErrorOf } from './dlpErrors';
 import { authorizeTokens, createGrant, DlpGrantError, entityContextOf, grantById, grantWouldCover, type Caller, type GrantScopeType } from './grantService';
 import { textHoldsPii } from './orchestrator';
 import { decodeCursor, encodeCursor } from './revealAuditService';
@@ -67,6 +68,19 @@ export interface AccessRequestAnswer {
   context?: { type: AccessRequestContextType; id: string };
 }
 
+/** Whether the DLP service knows `token` as a token of this workspace, with the type and origin row its text claims. Throws DLP_UNAVAILABLE when it cannot be asked. */
+async function isGenuineToken(workspaceId: string, token: string, parsed: { type: string; originType: string; originId: string }): Promise<boolean> {
+  let results: Awaited<ReturnType<ReturnType<typeof getEncryptionProvider>['dlpVerify']>>['results'];
+  try {
+    ({ results } = await getEncryptionProvider().dlpVerify({ workspaceId, tokens: [token] }));
+  } catch (error) {
+    logger.error(`${TAG} token could not be verified`, { workspaceId, code: dlpErrorOf(error).code });
+    throw new DlpGrantError(503, 'DLP_UNAVAILABLE', 'DLP is not available');
+  }
+  const [check] = results;
+  return !!check && check.valid && check.piiType === parsed.type && check.origin.entityType === parsed.originType && check.origin.entityId === parsed.originId;
+}
+
 export const REASON_MIN = 10;
 export const REASON_MAX = 500;
 /** requester:contextType:contextId:piiType: unique while a request is pending. */
@@ -87,6 +101,11 @@ export async function requestAccess(caller: Caller, ref: EntityRef, token: strin
   }
   const [decision] = await authorizeTokens(caller, ref, [token]);
   if (!isRequestable(decision)) {
+    return { outcome: 'not_possible' };
+  }
+  // The token must be genuine: the DLP service checks its signature and its stored row, through
+  // the encryption service, and says which row and type it really is. No value is read.
+  if (!(await isGenuineToken(caller.workspaceId, token, parsed))) {
     return { outcome: 'not_possible' };
   }
   // The place asked for is where the token's own row belongs: that row decides who may see the value.
@@ -112,7 +131,7 @@ export async function requestAccess(caller: Caller, ref: EntityRef, token: strin
   // When that cannot be checked nothing is created.
   let reasonHasPii: boolean;
   try {
-    reasonHasPii = await textHoldsPii(workspaceId, caller.id, text);
+    reasonHasPii = await textHoldsPii(workspaceId, text);
   } catch (error) {
     if (error instanceof DlpServiceError) {
       throw new DlpGrantError(503, 'DLP_UNAVAILABLE', 'DLP is not available');

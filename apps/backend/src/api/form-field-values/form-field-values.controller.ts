@@ -163,12 +163,12 @@ export const fingerprintFormFieldValues = controller(
       throw new ContractError(400, { error: 'Only text fields have fingerprints' });
     }
 
-    const hidden = await wouldHideTexts(workspaceId, userId, { id: fieldId, name: field.fieldName ?? undefined }, values);
+    const hidden = await wouldHideTexts(workspaceId, { name: field.fieldName ?? undefined }, values);
     const pii = hidden.filter(Boolean).length;
-    if (pii > 0) {
-      // Recorded before the answer goes out; if it cannot be recorded the answer is not given.
-      await recordFingerprintProbe({ workspaceId, actorUserId: userId, fieldId }, { asked: values.length, pii });
-    }
+    // Every call is recorded, whether or not a value was PII: the route turns typed text into the
+    // hash stored values are matched by. Recorded before the answer goes out; if it cannot be
+    // recorded the answer is not given.
+    await recordFingerprintProbe({ workspaceId, actorUserId: userId, fieldId }, { asked: values.length, pii });
     return {
       results: values.map((value, index) => ({
         fingerprint: toFingerprintFilterValue(formEntityValueTextHash(value)),

@@ -13,6 +13,9 @@ let instruments: {
   serviceDuration: Histogram;
   egress: Counter;
   grantsRevoked: Counter;
+  enqueueFailed: Counter;
+  pendingRecordFailed: Counter;
+  grantsRevokedBySweeper: Counter;
 } | null = null;
 
 function get(): NonNullable<typeof instruments> {
@@ -27,6 +30,9 @@ function get(): NonNullable<typeof instruments> {
       serviceDuration: meter.createHistogram('dlp_service_request_duration_ms', { description: 'DLP service call time', unit: 'ms' }),
       egress: meter.createCounter('dlp_egress_total', { description: 'Outbound texts handled, by mode and outcome' }),
       grantsRevoked: meter.createCounter('dlp_grants_revoked_total', { description: 'Reveal grants revoked, by reason' }),
+      enqueueFailed: meter.createCounter('dlp_enqueue_failed_total', { description: 'Scan jobs that could not be queued; the sweeper picks the rows up' }),
+      grantsRevokedBySweeper: meter.createCounter('dlp_grants_revoked_by_sweeper_total', { description: 'Grants the hourly sweep had to revoke because the live revoke of a removal did not: alert when above 0' }),
+      pendingRecordFailed: meter.createCounter('dlp_pending_record_failed_total', { description: 'Writes of a scanned column whose PENDING record could not be written' }),
     };
   }
   return instruments;
@@ -43,4 +49,7 @@ export const dlpMetrics = {
   serviceRequest: (route: string, status: string, ms: number): void => get().serviceDuration.record(ms, { route, status }),
   egress: (mode: string, targetType: string, outcome: string): void => get().egress.add(1, { mode, target_type: targetType, outcome }),
   grantsRevoked: (reason: string, count: number): void => get().grantsRevoked.add(count, { reason }),
+  enqueueFailed: (reason: string): void => get().enqueueFailed.add(1, { reason }),
+  pendingRecordFailed: (): void => get().pendingRecordFailed.add(1),
+  grantsRevokedBySweeper: (reason: string, count: number): void => get().grantsRevokedBySweeper.add(count, { reason }),
 };

@@ -337,14 +337,13 @@ export class EmailController {
       let result: { threadId: string; messageId?: string };
 
       // A reply to the customer: hidden values that belong to this channel may go out as
-      // themselves (dlp.egressRestore); everything else in the mail goes out as placeholders.
+      // themselves; everything else in the mail goes out as placeholders.
       const replyDlp = await beginCustomerReplyDlp({
         workspaceId: conversation.workspaceId,
         actorUserId: userId,
         entityType: 'conversation',
         entityId: conversationId,
         destination: 'mail',
-        kind: 'MAIL',
         conversationId,
       });
 

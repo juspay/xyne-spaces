@@ -2,6 +2,34 @@
 -- Server-only tables (schema non_zero). Enum-like columns are text.
 
 -- CreateTable
+CREATE TABLE "non_zero"."dlp_workspace_settings" (
+    "id" TEXT NOT NULL,
+    "workspaceId" TEXT NOT NULL,
+    "mode" TEXT NOT NULL DEFAULT 'off',
+    "allowEmailDomains" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "defaultCountry" TEXT NOT NULL DEFAULT 'IN',
+    "redactCards" BOOLEAN NOT NULL DEFAULT true,
+    "updatedBy" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "dlp_workspace_settings_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "dlp_workspace_settings_mode_check" CHECK ("mode" IN ('off', 'audit', 'enforce'))
+);
+
+-- CreateTable
+CREATE TABLE "non_zero"."dlp_sweep_cursors" (
+    "id" TEXT NOT NULL,
+    "workspaceId" TEXT NOT NULL,
+    "entityType" TEXT NOT NULL,
+    "verifiedUpTo" TIMESTAMP(3) NOT NULL,
+    "afterId" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "dlp_sweep_cursors_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "non_zero"."dlp_field_state" (
     "id" TEXT NOT NULL,
     "workspaceId" TEXT NOT NULL,
@@ -14,6 +42,7 @@ CREATE TABLE "non_zero"."dlp_field_state" (
     "hasTokens" BOOLEAN NOT NULL DEFAULT false,
     "found" JSONB,
     "tokenCount" INTEGER NOT NULL DEFAULT 0,
+    "ruleVersion" TEXT,
     "attempts" INTEGER NOT NULL DEFAULT 0,
     "lastError" TEXT,
     "nextRetryAt" TIMESTAMP(3),
@@ -86,6 +115,10 @@ CREATE INDEX "dlp_field_state_workspaceId_scannedAt_idx" ON "non_zero"."dlp_fiel
 
 -- CreateIndex (reveal: a user's active grants)
 CREATE INDEX "pii_reveal_grants_workspaceId_userId_revokedAt_idx" ON "non_zero"."pii_reveal_grants"("workspaceId", "userId", "revokedAt");
+-- CreateIndex (one sweep cursor per scanned table of a workspace)
+CREATE UNIQUE INDEX "dlp_sweep_cursors_workspaceId_entityType_key" ON "non_zero"."dlp_sweep_cursors"("workspaceId", "entityType");
+-- CreateIndex (one settings row per workspace)
+CREATE UNIQUE INDEX "dlp_workspace_settings_workspaceId_key" ON "non_zero"."dlp_workspace_settings"("workspaceId");
 -- CreateIndex (two identical grants cannot both be active)
 CREATE UNIQUE INDEX "pii_reveal_grants_activeKey_key" ON "non_zero"."pii_reveal_grants"("activeKey");
 -- CreateIndex (reveal: active grants of the user's groups)

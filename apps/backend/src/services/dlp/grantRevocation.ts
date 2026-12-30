@@ -2,6 +2,11 @@
 // place, every active grant of theirs that depends on that place is revoked: in the same database
 // transaction for a REST removal, and by a side effect right after the commit for a Zero
 // mutation. No event ever creates a grant, and adding the user back does not restore one.
+//
+// The guarantee is the hourly sweep (revokeGrantsOfInactiveUsers), not the live paths: the live
+// revoke makes a removal take effect at once, and the sweep makes sure it happens even when a
+// live path is missing or fails. Until either runs the grant gives nothing anyway, because the
+// reveal rule checks first that the user may reveal at all and can open the place.
 import type { DbTx } from '@/database/db';
 import { expireDlpAccessRequests, expireDlpGrants, revokeDlpGrantsOfInactiveUsers, revokeDlpGrantsOfRemovedChannelMembers } from '@/bypassAcl/dlpServices';
 import { db } from '@/database/client';
@@ -58,6 +63,16 @@ export async function revokeGrantsOnRemoval(tx: Pick<DbTx, 'piiRevealGrant'>, ev
 }
 
 /**
+ * A grant the sweep revoked is one a live path should have revoked when the user was removed and
+ * did not: a removal path without the revoke call, or a revoke that failed three times. It is
+ * counted on its own and logged, so an alert can say that a live path is missing its revoke.
+ */
+function missedByLivePath(workspaceId: string, reason: RevokeReason, count: number): void {
+  dlpMetrics.grantsRevokedBySweeper(reason, count);
+  logger.warn('[dlp] the hourly sweep revoked grants a live removal did not', { workspaceId, reason, count });
+}
+
+/**
  * The hourly pass. It revokes grants past their end date (reason EXPIRED; the reveal rule has
  * ignored them since that moment) and cancels access requests left pending for 30 days. Then the
  * safety net: active grants whose user is no longer active in the workspace or has a role that
@@ -72,10 +87,12 @@ export async function revokeGrantsOfInactiveUsers(workspaceId: string): Promise<
   const left = await revokeDlpGrantsOfInactiveUsers(workspaceId);
   if (left > 0) {
     dlpMetrics.grantsRevoked('REMOVED_FROM_WORKSPACE', left);
+    missedByLivePath(workspaceId, 'REMOVED_FROM_WORKSPACE', left);
   }
   const removed = await revokeDlpGrantsOfRemovedChannelMembers(workspaceId);
   if (removed > 0) {
     dlpMetrics.grantsRevoked('REMOVED_FROM_CHANNEL', removed);
+    missedByLivePath(workspaceId, 'REMOVED_FROM_CHANNEL', removed);
   }
   return expired + left + removed;
 }

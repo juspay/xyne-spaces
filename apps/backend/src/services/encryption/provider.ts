@@ -8,6 +8,12 @@ import type {
   VerifyTransitKeyResult,
   ComposeInput,
   ComposeItemResult,
+  DlpDetectInput,
+  DlpRevealInput,
+  DlpRevealResult,
+  DlpTokenizeRowInput,
+  DlpTokenizeRowResult,
+  DlpVerifyResult,
   DeriveFactsInput,
   EncryptBatchItem,
   EncryptedFieldConfig,
@@ -147,6 +153,20 @@ const provider: EncryptionProvider = {
 
   async compose(_input: ComposeInput): Promise<ComposeItemResult[]> {
     return unsupported('compose');
+  },
+
+  // DLP needs encryption: this build has none, so these are never reached (dlpConfigured() is false).
+  async dlpTokenizeRow(_input: DlpTokenizeRowInput): Promise<DlpTokenizeRowResult> {
+    return unsupported('dlpTokenizeRow');
+  },
+  async dlpReveal(_input: DlpRevealInput): Promise<DlpRevealResult> {
+    return unsupported('dlpReveal');
+  },
+  async dlpVerify(_input: { workspaceId: string; tokens: string[] }): Promise<DlpVerifyResult> {
+    return unsupported('dlpVerify');
+  },
+  async dlpDetect(_input: DlpDetectInput): Promise<{ found: boolean[] }> {
+    return unsupported('dlpDetect');
   },
 
   async matchKeywords(_input: MatchKeywordsInput): Promise<Record<string, string[]>> {

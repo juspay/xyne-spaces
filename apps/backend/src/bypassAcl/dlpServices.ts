@@ -34,6 +34,26 @@ const ACTOR = 'dlp-worker';
 
 export type DlpAuthor = { authorType: 'USER' | 'EXTERNAL' | 'SYSTEM' | 'UNKNOWN'; authorRef: string | null };
 
+// ── settings ────────────────────────────────────────────────────────────────────────────────
+
+export interface DlpSettingsRow {
+  mode: string;
+  allowEmailDomains: string[];
+  defaultCountry: string;
+  redactCards: boolean;
+}
+
+/**
+ * The workspace's DLP settings row, or null when it has none (DLP is then off). Read by the write
+ * hooks, the worker and the outbound path, which run with no user. A failed read throws: the
+ * caller must not take a default for it.
+ */
+export function readDlpWorkspaceSettings(workspaceId: string): Promise<DlpSettingsRow | null> {
+  return asService(['DlpWorkspaceSettings'], 'dlp: read the settings of the workspace', ACTOR, workspaceId, async () => {
+    return await db.dlpWorkspaceSettings.findUnique({ where: { workspaceId }, select: { mode: true, allowEmailDomains: true, defaultCountry: true, redactCards: true } });
+  });
+}
+
 /** One scanned string of an entity. `key` names it inside a JSON column; null for a plain column. */
 export interface DlpTextPart {
   key: string | null;
@@ -398,6 +418,8 @@ export interface DlpFieldStateChange {
   hasTokens?: boolean;
   tokenCount?: number;
   found?: DlpFoundCounts;
+  /** The DLP service's rule-set version the column was last scanned with. */
+  ruleVersion?: string;
   /** An error code only, never a message that could carry content. Null clears it. */
   lastError?: string | null;
   nextRetryAt?: Date | null;
@@ -418,6 +440,7 @@ export function setDlpFieldState(ref: EntityRef, change: DlpFieldStateChange): P
     ...(change.hasTokens !== undefined && { hasTokens: change.hasTokens }),
     ...(change.tokenCount !== undefined && { tokenCount: change.tokenCount }),
     ...(change.found !== undefined && { found: change.found as unknown as Prisma.InputJsonObject }),
+    ...(change.ruleVersion !== undefined && { ruleVersion: change.ruleVersion }),
     ...(change.lastError !== undefined && { lastError: change.lastError }),
     ...(change.nextRetryAt !== undefined && { nextRetryAt: change.nextRetryAt }),
     ...(change.scanned && { scannedAt: new Date() }),
@@ -439,6 +462,34 @@ export function setDlpFieldState(ref: EntityRef, change: DlpFieldStateChange): P
         ...(change.resetAttempts && { attempts: 0 }),
       },
     });
+  });
+}
+
+/**
+ * Records that a column was written and is waiting for its scan: its state row becomes PENDING
+ * (made if there is none). Called right after a write, before its queue job is added (see
+ * services/dlp/writeSink.ts), so the row is on record even when the job is lost; the sweeper
+ * picks PENDING rows by age.
+ */
+export function markDlpPending(refs: readonly EntityRef[]): Promise<void> {
+  if (refs.length === 0) {
+    return Promise.resolve();
+  }
+  return asService(['DlpFieldState'], 'dlp write hook: a scanned column was written and waits for its scan', ACTOR, refs[0].workspaceId, async () => {
+    for (const ref of refs) {
+      await db.dlpFieldState.upsert({
+        where: stateKey(ref),
+        create: { workspaceId: ref.workspaceId, entityType: ref.entityType, entityId: ref.entityId, column: DLP_REGISTRY[ref.entityType].column, status: DlpScanStatus.PENDING },
+        update: { status: DlpScanStatus.PENDING, lastError: null, nextRetryAt: null },
+      });
+    }
+  });
+}
+
+/** The row is gone: its scan state goes too, so the sweeper does not keep picking it. */
+export function deleteDlpFieldState(ref: EntityRef): Promise<void> {
+  return asService(['DlpFieldState'], 'dlp worker: the scanned row no longer exists', ACTOR, ref.workspaceId, async () => {
+    await db.dlpFieldState.deleteMany({ where: { workspaceId: ref.workspaceId, entityType: ref.entityType, entityId: ref.entityId, column: DLP_REGISTRY[ref.entityType].column } });
   });
 }
 
@@ -580,23 +631,55 @@ export function listDlpRowsToScan(
 }
 
 /**
- * Sweeper: rows created between 24 hours and 2 minutes ago that have no scan state; at most 500.
- * Newest first: the pages it reads are capped, and in a busy workspace the rows most likely to
- * have missed their scan are the recent ones, which an oldest-first read would never reach.
+ * Sweeper: rows with no scan state, read on from where the last run stopped (dlp_sweep_cursors),
+ * oldest first, up to 2 minutes ago. There is no time window and no row ceiling: a run reads a
+ * bounded number of pages and saves how far it got, and the next run continues from there, so a
+ * busy workspace is caught up over several runs and nothing is skipped. The first run of a
+ * workspace starts 24 hours back; older rows are the backfill's.
+ *
+ * With the write hooks recording PENDING, the rows found here are those written past the hooks
+ * (createMany without ids, raw SQL).
  */
 export async function listUnscannedDlpRows(entityType: DlpEntityType, workspaceId: string, now = new Date()): Promise<string[]> {
-  const range = { from: new Date(now.getTime() - SWEEP_WINDOW_MS), to: new Date(now.getTime() - SWEEP_MIN_AGE_MS) };
+  const to = new Date(now.getTime() - SWEEP_MIN_AGE_MS);
+  const saved = await asService(['DlpSweepCursor'], 'dlp sweeper: where the last run stopped', ACTOR, workspaceId, async () => {
+    return await db.dlpSweepCursor.findUnique({ where: { workspaceId_entityType: { workspaceId, entityType } }, select: { verifiedUpTo: true, afterId: true } });
+  });
+  const from = saved?.verifiedUpTo ?? new Date(now.getTime() - SWEEP_WINDOW_MS);
+  if (from >= to) {
+    return [];
+  }
   const found: string[] = [];
-  let after: DlpRowPage['cursor'] = null;
-  for (let page = 0; page < SWEEP_MAX_PAGES && found.length < SWEEP_LIMIT; page++) {
-    const result: DlpRowPage = await listDlpRowsToScan(entityType, workspaceId, { ...range, after, newestFirst: true });
+  let after: DlpRowPage['cursor'] = saved?.afterId ? { createdAt: saved.verifiedUpTo.toISOString(), id: saved.afterId } : null;
+  // `from` is exclusive in the pager: step back a millisecond so a row created exactly at the saved time is read.
+  const range = { from: new Date(from.getTime() - 1), to };
+  let reached: { verifiedUpTo: Date; afterId: string | null } = { verifiedUpTo: from, afterId: saved?.afterId ?? null };
+  for (let page = 0; page < SWEEP_MAX_PAGES; page++) {
+    const result: DlpRowPage = await listDlpRowsToScan(entityType, workspaceId, { ...range, after });
     found.push(...result.ids);
     after = result.cursor;
     if (!after) {
+      reached = { verifiedUpTo: to, afterId: null };
       break;
     }
+    reached = { verifiedUpTo: new Date(after.createdAt), afterId: after.id };
   }
-  return found.slice(0, SWEEP_LIMIT);
+  await asService(['DlpSweepCursor'], 'dlp sweeper: save how far this run got', ACTOR, workspaceId, async () => {
+    await db.dlpSweepCursor.upsert({
+      where: { workspaceId_entityType: { workspaceId, entityType } },
+      create: { workspaceId, entityType, ...reached },
+      update: reached,
+    });
+  });
+  return found;
+}
+
+/** How far behind the sweeper's check for unscanned rows is, in seconds: the oldest cursor of the workspace. 0 before its first run. */
+export function dlpSweepLagSeconds(workspaceId: string, now = new Date()): Promise<number> {
+  return asService(['DlpSweepCursor'], 'dlp status: how far behind the sweeper is', ACTOR, workspaceId, async () => {
+    const oldest = await db.dlpSweepCursor.findFirst({ where: { workspaceId }, orderBy: { verifiedUpTo: 'asc' }, select: { verifiedUpTo: true } });
+    return oldest ? Math.max(0, Math.floor((now.getTime() - oldest.verifiedUpTo.getTime()) / 1000)) : 0;
+  });
 }
 
 export interface DlpStateRef {
@@ -606,20 +689,25 @@ export interface DlpStateRef {
 }
 
 /**
- * Sweeper: state rows to retry. Failed rows whose retry time has come, and rows stuck in
- * SCANNING (the worker died) or PENDING (the job was lost) for more than 10 minutes.
+ * Sweeper: state rows to retry, oldest first. Failed rows whose retry time has come; PENDING rows
+ * older than 2 minutes (the write hook recorded them and their job did not run: lost, or never
+ * added); and rows stuck in SCANNING for more than 10 minutes (the worker died). No time window:
+ * a PENDING row is picked however old it is.
  */
 export function listDlpStatesToRetry(workspaceId: string, now = new Date()): Promise<{ failed: DlpStateRef[]; stuck: DlpStateRef[] }> {
   return asService(['DlpFieldState'], 'dlp sweeper: list failed and stuck scan states', ACTOR, workspaceId, async () => {
     const select = { entityType: true, entityId: true, attempts: true } as const;
     const [failed, stuck] = await Promise.all([
-      db.dlpFieldState.findMany({ where: { workspaceId, status: DlpScanStatus.FAILED, nextRetryAt: { lte: now } }, take: SWEEP_LIMIT, select }),
+      db.dlpFieldState.findMany({ where: { workspaceId, status: DlpScanStatus.FAILED, nextRetryAt: { lte: now } }, orderBy: { nextRetryAt: 'asc' }, take: SWEEP_LIMIT, select }),
       db.dlpFieldState.findMany({
         where: {
           workspaceId,
-          status: { in: [DlpScanStatus.SCANNING, DlpScanStatus.PENDING] },
-          updatedAt: { lt: new Date(now.getTime() - STUCK_AFTER_MS) },
+          OR: [
+            { status: DlpScanStatus.PENDING, updatedAt: { lt: new Date(now.getTime() - SWEEP_MIN_AGE_MS) } },
+            { status: DlpScanStatus.SCANNING, updatedAt: { lt: new Date(now.getTime() - STUCK_AFTER_MS) } },
+          ],
         },
+        orderBy: { updatedAt: 'asc' },
         take: SWEEP_LIMIT,
         select,
       }),

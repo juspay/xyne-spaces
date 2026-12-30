@@ -3,13 +3,13 @@
 // (its TRANSFORMER_URL), and extracts a decrypted file's text chunks for indexing (@xyne/file-extract:
 // the pure parsers only, no OCR). No DB, no persistence, and request text is never logged.
 //
-// One outbound call: for text that leaves the system (`/dlp-egress-batch`, and a compose item with
-// `dlp`), DLP tokens become placeholders, or, for a reply to the customer, their real values,
-// fetched from the DLP service (`POST /v1/detokenize`, DLP_SERVICE_URL). Tokens and values are never logged.
+// For text that leaves the system (`/dlp-egress-batch`, and a compose item with `dlp`), DLP tokens
+// become placeholders, or, for a reply to the customer, the real values the caller sends with the
+// request. This service calls nobody and looks nothing up. Tokens and values are never logged.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { forgetParsedGmailMessage, runComposeTemplate, runExtractors } from '@xyne/transform';
-import { rewriteDlpForEgress, rewriteDlpInValue, type DlpDetokenize, type DlpEgressMode } from '@xyne/transform/utils/dlpTokens';
+import { rewriteDlpInValue, rewriteDlpTexts, type DlpEgressMode } from '@xyne/transform/utils/dlpTokens';
 import { EXTRACTORS, isComposeTemplateName, type ExtractorName, type ExtractorParams } from '@xyne/spec';
 import { FileParseError, FileParser, type ParseLimits } from './fileParser.js';
 import type { KmsSecrets } from './kmsSecrets.js';
@@ -24,16 +24,12 @@ export type TransformerConfig = {
    * Brain's requests fail; nothing else needs it.
    */
   brainHashKey?: string;
-  /** The DLP service, for restoring values in customer replies. Without a URL every token goes out as a placeholder. */
-  dlp: { url: string; s2sKey: string };
 };
 
 /** Same 10 MB cap as the encryption service's JSON bodies. */
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 /** A file sent to /extract-file: above the encryption service's 100 MB indexing limit. */
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
-/** How long the DLP service may take to return values; after that the send goes out with placeholders. */
-const DLP_DETOKENIZE_TIMEOUT_MS = 3000;
 
 /** `secrets`: what loadKmsSecrets() decrypted; it wins over env (plaintext env is for local runs). */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSecrets = {}): TransformerConfig {
@@ -46,66 +42,34 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, secrets: KmsSec
   if (!s2sKey) throw new Error('TRANSFORMER_S2S_KEY is required');
   const brainHashKey = secrets.BRAIN_HASH_KEY ?? env.BRAIN_HASH_KEY ?? '';
   if (brainHashKey && !/^[0-9a-f]{64}$/i.test(brainHashKey)) throw new Error('BRAIN_HASH_KEY must be 64 hex characters');
-  const dlpUrl = (env.DLP_SERVICE_URL ?? '').trim().replace(/\/+$/, '');
-  // With KMS secrets on, the key comes only from its decrypted file: never from plain env.
-  const kmsOn = Boolean(env.SECRETS_KMS_KEY_NAME?.trim());
-  const dlpKey = (kmsOn ? secrets.DLP_S2S_KEY_TRANSFORMER : (secrets.DLP_S2S_KEY_TRANSFORMER ?? env.DLP_S2S_KEY_TRANSFORMER)) ?? '';
-  if (dlpUrl && !dlpKey) throw new Error('DLP_S2S_KEY_TRANSFORMER is required when DLP_SERVICE_URL is set');
-  return { port, s2sKey, ...(brainHashKey ? { brainHashKey } : {}), dlp: { url: dlpUrl, s2sKey: dlpKey } };
+  return { port, s2sKey, ...(brainHashKey ? { brainHashKey } : {}) };
 }
 
-type DlpEgress = { workspaceId: string; mode: DlpEgressMode; conversationId?: string; piiTypes?: string[] };
+/** The most token-to-value pairs one request may carry. */
+const MAX_DLP_VALUES = 2000;
+
+type DlpEgress = { mode: DlpEgressMode; values?: ReadonlyMap<string, string> };
 
 /**
- * `{ workspaceId, mode, conversationId?, piiTypes? }` of a request or a compose item, or the 400's
- * message. A restore names its conversation and its PII types: a missing list is refused, never
- * read as "every type".
+ * `{ mode, values? }` of a request or a compose item, or the 400's message. `values`: token to
+ * real value, for `restore`. The caller (the encryption service) has already decided which tokens
+ * may be restored and fetched their values; a token that is not a key of `values` becomes its
+ * placeholder. A value is escaped for the text it is put into: HTML-escaped when that text is HTML.
  */
 function parseDlpEgress(raw: unknown): DlpEgress | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'dlp must be an object';
-  const { workspaceId, mode, conversationId, piiTypes } = raw as Record<string, unknown>;
-  if (typeof workspaceId !== 'string') return 'workspaceId must be a string';
+  const { mode, values } = raw as Record<string, unknown>;
   if (mode !== 'placeholder' && mode !== 'restore') return 'mode must be "placeholder" or "restore"';
-  if (piiTypes !== undefined && (!Array.isArray(piiTypes) || piiTypes.some((type) => typeof type !== 'string'))) return 'piiTypes must be a list of strings';
-  // Placeholders need no workspace (a request with no sealed value may not name one); a restore does.
-  if (mode === 'restore' && (!workspaceId || typeof conversationId !== 'string' || !conversationId)) return 'restore mode needs workspaceId and conversationId';
-  if (mode === 'restore' && !Array.isArray(piiTypes)) return 'restore mode needs piiTypes';
-  return {
-    workspaceId,
-    mode,
-    ...(typeof conversationId === 'string' && conversationId ? { conversationId } : {}),
-    ...(Array.isArray(piiTypes) ? { piiTypes: piiTypes as string[] } : {}),
-  };
-}
-
-/**
- * The lookup for restore mode: the values of tokens created in the rows of `conversationId`, of
- * the PII types in `piiTypes` (the DLP service applies both rules).
- * Undefined when the DLP service is not configured (the caller then sends placeholders and
- * reports `degraded`). Any failure throws; rewriteDlpForEgress turns that into placeholders.
- */
-function detokenizer(config: TransformerConfig, dlp: DlpEgress): DlpDetokenize | undefined {
-  if (dlp.mode !== 'restore' || !config.dlp.url) return undefined;
-  return async (tokens) => {
-    const res = await fetch(`${config.dlp.url}/v1/detokenize`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-s2s-key': config.dlp.s2sKey },
-      body: JSON.stringify({
-        workspaceId: dlp.workspaceId,
-        tokens,
-        conversationId: dlp.conversationId,
-        piiTypes: dlp.piiTypes ?? [],
-      }),
-      signal: AbortSignal.timeout(DLP_DETOKENIZE_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`detokenize ${res.status}`);
-    const { results } = (await res.json()) as { results?: Array<{ token?: unknown; value?: unknown }> };
-    const values = new Map<string, string>();
-    for (const result of results ?? []) {
-      if (typeof result.token === 'string' && typeof result.value === 'string') values.set(result.token, result.value);
-    }
-    return values;
-  };
+  if (values !== undefined && mode !== 'restore') return 'values are accepted only with mode "restore"';
+  let known: Map<string, string> | undefined;
+  if (values !== undefined) {
+    if (typeof values !== 'object' || values === null || Array.isArray(values)) return 'values must be an object of token to value';
+    const entries = Object.entries(values as Record<string, unknown>);
+    if (entries.length > MAX_DLP_VALUES) return `values holds more than ${MAX_DLP_VALUES} tokens`;
+    if (!entries.every((entry): entry is [string, string] => typeof entry[1] === 'string')) return 'values must be an object of token to value';
+    known = new Map(entries);
+  }
+  return { mode, ...(known ? { values: known } : {}) };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
@@ -303,9 +267,9 @@ async function handle(config: TransformerConfig, parser: FileParser, req: Incomi
             sendJson(res, 400, { error: 'Bad request', message: `items[${index}]: ${egress}`, index });
             return;
           }
-          const rewritten = await rewriteDlpInValue(inputs, egress.mode, detokenizer(config, egress));
+          const rewritten = rewriteDlpInValue(inputs, egress.mode, egress.values);
           inputs = rewritten.value;
-          dlpCounts.push({ restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: rewritten.degraded });
+          dlpCounts.push({ restored: rewritten.restored, placeholders: rewritten.placeholders, degraded: false });
         }
         try {
           results.push(await runComposeTemplate(template, inputs));
@@ -347,11 +311,8 @@ async function handle(config: TransformerConfig, parser: FileParser, req: Incomi
       return;
     }
     const texts = body.items.map((item) => item.text);
-    const { results, degraded } = await rewriteDlpForEgress(texts, egress.mode, detokenizer(config, egress));
-    if (degraded) {
-      console.error(JSON.stringify({ level: 'warn', message: 'dlp restore degraded to placeholders', workspaceId: egress.workspaceId, items: texts.length }));
-    }
-    sendJson(res, 200, { results, degraded });
+    // `degraded` is always false here: whether the values could be fetched is the caller's to say.
+    sendJson(res, 200, { results: rewriteDlpTexts(texts, egress.mode, egress.values), degraded: false });
     return;
   }
 

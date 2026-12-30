@@ -139,7 +139,9 @@ export {
   dlpRevealTokens,
   dlpRevokeGrant,
   dlpShareConversation,
+  dlpGetSettings,
   dlpStatus,
+  dlpUpdateSettings,
   dlpUnshareConversation,
 } from '@/api/dlp/dlp.controller';
 export { BoardConfigCopyController } from '@/controllers/boardConfigCopyController';

@@ -418,6 +418,10 @@ export class ACLFactory {
       return new ClawUserBindingsACL(ctx, prisma)
     case 'auditLogChange':
       return new BaseQueryACL(ctx, prisma)
+    case 'dlpWorkspaceSettings':
+      return new BaseQueryACL(ctx, prisma)
+    case 'dlpSweepCursor':
+      return new BaseQueryACL(ctx, prisma)
     case 'dlpFieldState':
       return new BaseQueryACL(ctx, prisma)
     case 'piiRevealGrant':

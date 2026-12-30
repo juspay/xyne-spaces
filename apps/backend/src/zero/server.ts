@@ -28,6 +28,8 @@ import { NAMESPACE } from '@/vespa/vespaConfig';
 import { VespaOperationType } from './vespa-injection/core/mapper';
 import { wrapTransactionWithACL } from './acl';
 import { createZeroAuditJobs, flushAuditTrail } from './audit';
+import type { DlpWrite } from '@/services/dlp/enqueueHooks';
+import { flushDlpWrites } from '@/services/dlp/writeSink';
 import type { AuditJobsAccumulator } from './audit';
 import { prepareEncryptedMutations, runEncryptedMutation, type MutationEncryptionContext } from './encryptedMutation';
 import { runWithMutatorName } from './zeroMetrics';
@@ -306,6 +308,7 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
         const mutationVespaJobs = createVespaJobsAccumulator();
         const mutationSideEffectJobs = createSideEffectJobsAccumulator();
         let mutationAuditJobs: AuditJobsAccumulator | undefined = undefined;
+        const mutationDlpWrites: DlpWrite[] = [];
 
         return transact(async (tx, mutatorName, args) => {
           capturedMutatorName = mutatorName;
@@ -322,6 +325,7 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
             mutationSideEffectJobs,
             mutatorName,
             mutationAuditJobs,
+            mutationDlpWrites,
           );
           const mutator = mustGetMutator(mutators, mutatorName);
           return runEncryptedMutation(args, prepared, async (mutationArgs, derived) => {
@@ -352,6 +356,10 @@ export async function handleMutate(request: Request, enc?: MutationEncryptionCon
                 });
               }
             }
+            // DLP: the scanned columns this mutation wrote are recorded as waiting for their scan
+            // and their scan is queued. Like the audit flush, this is its own commit, after the
+            // mutation has succeeded; it never throws.
+            await flushDlpWrites(mutationDlpWrites);
             asyncTasks.push(...mutationAsyncTasks);
             awaitedPostCommitTasks.push(...mutationAwaitedPostCommitTasks);
             vespaJobs.push(...mutationVespaJobs);
@@ -770,6 +778,7 @@ export async function runCatalogMutation(
   const awaitedPostCommitTasks: (() => Promise<void>)[] = [];
   const vespaJobs: VespaJobsAccumulator = createVespaJobsAccumulator();
   const sideEffectJobs: SideEffectJobsAccumulator = createSideEffectJobsAccumulator();
+  const dlpWrites: DlpWrite[] = [];
   const mutators = createMutators(authData, asyncTasks, awaitedPostCommitTasks);
   const mutator = mustGetCatalogMutator(mutators, name);
 
@@ -780,7 +789,7 @@ export async function runCatalogMutation(
 
   await dbProvider.transaction(async (tx) => {
     const auditJobs = await createZeroAuditJobs(tx, ctx.userID);
-    const wrappedTx = wrapTransactionWithACL(tx, ctx, vespaJobs, sideEffectJobs, name, auditJobs);
+    const wrappedTx = wrapTransactionWithACL(tx, ctx, vespaJobs, sideEffectJobs, name, auditJobs, dlpWrites);
     // Args are validated by the mutator's own zod schema; the cast only satisfies
     // Zero's ReadonlyJSONValue parameter type.
     await runEncryptedMutation(preparedArgs, prepared, async (mutationArgs, derived) => {
@@ -801,6 +810,8 @@ export async function runCatalogMutation(
     }
   });
 
+  // DLP: the scanned columns the mutation wrote, recorded after its transaction has committed.
+  await flushDlpWrites(dlpWrites);
   await Promise.allSettled(awaitedPostCommitTasks.map(task => task()));
   void Promise.allSettled(asyncTasks.map(task => task()));
 

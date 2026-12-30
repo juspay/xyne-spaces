@@ -2107,7 +2107,6 @@ export class EmailService {
         entityType: ticket ? 'ticket' : 'conversation',
         entityId: ticket?.id ?? params.conversationId,
         destination: 'mail',
-        kind: 'MAIL',
         conversationId: params.conversationId,
       },
       () => sendMailReply({

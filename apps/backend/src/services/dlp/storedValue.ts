@@ -1,10 +1,9 @@
 // The stored value of a scanned column, exactly as it sits in the database: storage ciphertext
-// (`ENC:v1|<dekId>|…`) in an encrypted workspace, plain text otherwise. The DLP worker carries it
-// to the encryption service (DEK mode) or to the DLP service (RAW mode); it never logs it.
-import { createHmac } from 'crypto';
+// (`ENC:v1|<dekId>|…`) in an encrypted workspace, plain text otherwise. The DLP worker carries
+// ciphertext to the encryption service and never logs it; a plain value is not scanned.
+import { createHash } from 'crypto';
 import { isCiphertextValue, isTransitCiphertextValue } from '@xyne/shared';
 import { UnreadableString, openForEncryptionService } from '@xyne/spec';
-import { config } from '@/config/env';
 import type { ValueMode } from './types';
 
 /** A sealed column is read as a box; this is the one place the DLP code opens it. */
@@ -24,10 +23,10 @@ export function modeOf(stored: string): ValueMode {
 }
 
 /**
- * Keyed hash of a stored value: hex(HMAC-SHA256(FORM_FIELD_TEXT_HASH_KEY, "dlp-state" 0x00 v)).
- * Keyed because a plain hash of a short RAW value (a phone number in a form field) could be
- * reversed by trying every number.
+ * Hash of a stored value, to tell whether a column changed since its last scan: hex SHA-256.
+ * No key is needed: DLP scans stored ciphertext only, and a hash of ciphertext says nothing
+ * about the text. A value that is stored plain is not scanned, and its hash is never stored.
  */
 export function stateHash(stored: string): string {
-  return createHmac('sha256', Buffer.from(config.formFieldTextHashKey, 'hex')).update('dlp-state').update(Buffer.from([0])).update(stored, 'utf8').digest('hex');
+  return createHash('sha256').update(stored, 'utf8').digest('hex');
 }

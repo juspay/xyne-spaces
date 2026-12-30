@@ -42,7 +42,9 @@ import {
   dlpRevealTokens,
   dlpRevokeGrant,
   dlpShareConversation,
+  dlpGetSettings,
   dlpStatus,
+  dlpUpdateSettings,
   dlpUnshareConversation,
   authCallback,
   authPermissions,
@@ -1966,6 +1968,8 @@ export const routes = implement(api, {
     denyAccessRequest: dlpDenyAccessRequest,
     cancelAccessRequest: dlpCancelAccessRequest,
     listAudit: dlpListAudit,
+    getSettings: dlpGetSettings,
+    updateSettings: dlpUpdateSettings,
     status: dlpStatus,
   },
   transit: {

@@ -51,6 +51,7 @@ const MODEL_TO_TABLE: Record<string, string> = {
   ClassificationMapping: 'classification_mappings',
   PiiRevealGrant: 'pii_reveal_grants',
   PiiAccessRequest: 'pii_access_requests',
+  DlpWorkspaceSettings: 'dlp_workspace_settings',
 };
 
 const AUDITED_PRISMA_OPERATIONS = new Set([
