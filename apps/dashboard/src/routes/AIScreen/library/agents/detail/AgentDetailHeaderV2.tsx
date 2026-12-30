@@ -125,7 +125,7 @@ export function AgentDetailHeaderV2({
   const showModerate = isAgentAdmin && (isGlobal || !isOwner);
   const showPublish = isOwner && !isGlobal;
 
-  const hasMenu = canEdit || isOwner;
+  const hasMenu = isOwner || isAgentAdmin;
 
   return (
     <div className='flex w-full items-center justify-between gap-4'>
@@ -221,7 +221,7 @@ export function AgentDetailHeaderV2({
             }
             className='w-52 rounded-xl border border-border bg-popover p-1 shadow-md'
           >
-            {canEdit && (
+            {(isOwner || isAgentAdmin) && (
               <MenuItem
                 label={agent.enabled ? 'Pause agent' : 'Enable agent'}
                 onClick={() => {

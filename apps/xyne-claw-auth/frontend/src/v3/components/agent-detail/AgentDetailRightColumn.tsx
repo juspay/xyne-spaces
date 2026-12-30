@@ -422,7 +422,7 @@ export function AgentDetailRightColumn({
             <PrivacyTab
               agent={agent}
               userId={userId}
-              canEdit={permissions.canEdit}
+              canEdit={permissions.role === "owner"}
               onAgentUpdated={onAgentUpdated}
             />
           )}

@@ -900,6 +900,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
 
     // ACL: check edit permissions based on scope
     const requesterId = getRequesterId(req);
+    let ownerOrAdmin = false;
     if (requesterId) {
       const admin = await isAgentAdmin(requesterId, existing.orgId);
       const isOwner = existing.ownerUserId === requesterId;
@@ -917,6 +918,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
           return;
         }
       }
+      ownerOrAdmin = admin || isOwner;
     }
 
     const { slug: nextSlug, name, description, systemPrompt, promptNote, enabled, color, modelId, config, skills, knowledgeBase, kbScope, delegationTier } = req.body as {
@@ -950,6 +952,28 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       const normalizedPrivacy = normalizeAgentPrivacy(config["privacy"]);
       if (normalizedPrivacy) config["privacy"] = normalizedPrivacy;
       else delete config["privacy"];
+    }
+    const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
+    const afterPrivacy = parseAgentPrivacy(config ?? null);
+    const privacyChanged =
+      config !== undefined &&
+      (beforePrivacy.mode !== afterPrivacy.mode ||
+        [...beforePrivacy.whitelist].sort().join(",") !== [...afterPrivacy.whitelist].sort().join(","));
+
+    // Contributors edit how the agent works. Its handle, whether it is on and who may use it are its owner's.
+    if (!ownerOrAdmin) {
+      const ownersOnly =
+        nextSlug !== undefined && nextSlug.trim().toLowerCase() !== existing.slug ? "change its handle"
+        : enabled !== undefined && enabled !== existing.enabled ? "turn it on or off"
+        : privacyChanged ? "change who may use it"
+        : undefined;
+      if (ownersOnly) {
+        res.status(403).json({
+          success: false,
+          error: `Only the agent's owner or an admin can ${ownersOnly}. If you didn't, it changed since you opened this page: reload and save again.`,
+        });
+        return;
+      }
     }
 
     // A built-in agent takes its model settings only; the rest is the code's (lib/built-in-agents.ts).
@@ -1137,12 +1161,6 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
     if (enabled !== undefined && enabled !== existing.enabled) changedFields.push("enabled");
     if (delegationTier !== undefined && delegationTier !== existing.delegationTier) changedFields.push("delegationTier");
     if (promptChanged) changedFields.push("prompt");
-    const beforePrivacy = parseAgentPrivacy(existing.config as Record<string, unknown> | null);
-    const afterPrivacy = parseAgentPrivacy(config ?? null);
-    const privacyChanged =
-      config !== undefined &&
-      (beforePrivacy.mode !== afterPrivacy.mode ||
-        [...beforePrivacy.whitelist].sort().join(",") !== [...afterPrivacy.whitelist].sort().join(","));
     if (privacyChanged) changedFields.push("privacy");
     if (changedFields.length > 0) {
       await writeAuditLog({
