@@ -31,8 +31,10 @@ import {
   resolveSkillUpdateRequest,
 } from '@/services/claw/clawAdminService';
 import { getClawAgentDetail } from '@/services/claw/clawAuthAgentsService';
+import { getSkillForReview } from '@/services/claw/clawSkillsService';
 import { PromptDiff } from '@/components/flowUI/nodes/agent/UpdateAgentCard';
 import { connectorDefinition as connectorTemplates } from '../../../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
+import { visibleText } from '../../../../../../../packages/xyne-claw-shared/src/flow/job-approval';
 import { hasAnyMarker } from '../../../../../../../packages/xyne-claw-shared/src/text-refs';
 import { ClawSealedText } from '@/components/ClawDeviceApproval/ClawDeviceApproval';
 import type {
@@ -249,6 +251,61 @@ const SkillUpdateDetail = ({
   </DetailShell>
 );
 
+type SkillForReview = Awaited<ReturnType<typeof getSkillForReview>>;
+
+const skillReviewKey = (slug: string): readonly unknown[] => ['claw', 'skill-review', slug];
+
+/** A skill asked to go global, whole: approving covers the version shown here. */
+const SkillReviewDetail = ({ slug }: { slug: string }): ReactElement => {
+  const { data, isPending } = useQuery({
+    queryKey: skillReviewKey(slug),
+    queryFn: () => getSkillForReview(slug),
+  });
+
+  if (!data) {
+    return (
+      <DetailShell>
+        {isPending ? (
+          <Skeleton className='h-3 w-2/3' />
+        ) : (
+          <span className='text-xs text-muted-foreground'>Couldn’t load this skill.</span>
+        )}
+      </DetailShell>
+    );
+  }
+
+  const { skill, files } = data;
+  const texts = [
+    { name: 'SKILL.md', content: skill.content },
+    ...files.map(f => ({
+      name: `${f.relativePath} · ${f.contentType ?? 'text'}, ${f.sizeBytes} bytes`,
+      content: f.content,
+    })),
+  ];
+  return (
+    <DetailShell>
+      <span className='text-xs text-muted-foreground'>
+        {visibleText(`${skill.slug}${skill.owner ? ` · owned by ${skill.owner.email}` : ''}`)}
+      </span>
+      {skill.description && (
+        <span className='whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+          {visibleText(skill.description)}
+        </span>
+      )}
+      {texts.map(({ name, content }) => (
+        <div key={name} className='flex flex-col gap-0.5'>
+          <span className='text-xs font-medium text-foreground'>{visibleText(name)}</span>
+          <ClawSealedText value={content}>
+            <pre className='max-h-72 overflow-auto whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground'>
+              {visibleText(content.replace(/\r\n/g, '\n'))}
+            </pre>
+          </ClawSealedText>
+        </div>
+      ))}
+    </DetailShell>
+  );
+};
+
 const ExistingAgentDetail = ({ slug }: { slug: string }): ReactElement => {
   const { data, isPending, isError } = useQuery({
     queryKey: clawAgentDetailKey(slug),
@@ -396,15 +453,28 @@ export function RequestsTab({
   };
 
   const approveSkill = useMutation({
-    mutationFn: (request: AgentRequestItem) =>
-      request.requestType === 'skill_update'
-        ? resolveSkillUpdateRequest(userId, request.id, 'approve', request.proposedTextKey)
-        : approveAgentRequest(userId, request.id),
+    mutationFn: async (request: AgentRequestItem) => {
+      if (request.requestType === 'skill_update') {
+        return resolveSkillUpdateRequest(userId, request.id, 'approve', request.proposedTextKey);
+      }
+      const shown = queryClient.getQueryData<SkillForReview>(
+        skillReviewKey(request.skillSlug ?? ''),
+      );
+      if (!shown || hasAnyMarker(shown)) throw new Error('View the skill’s details first, then approve it');
+      return approveAgentRequest(userId, request.id, {
+        updatedAt: shown.skill.updatedAt,
+        fileIds: shown.files.map(f => f.id),
+      });
+    },
     onSuccess: () => {
       toast.success('Skill approved');
       refreshAgents();
     },
-    onError: error => toast.error(clawErrorText(error, 'Approve failed')),
+    onError: (error, request) => {
+      toast.error(clawErrorText(error, 'Approve failed'));
+      // It may have changed since it was loaded: show it as it is now.
+      void queryClient.invalidateQueries({ queryKey: skillReviewKey(request.skillSlug ?? '') });
+    },
   });
 
   const approveAndSetup = useMutation({
@@ -504,7 +574,9 @@ export function RequestsTab({
             ? { detail: <ProposedAgentDetail proposed={proposed} /> }
             : !isDraft && !isSkill && slug
               ? { detail: <ExistingAgentDetail slug={slug} /> }
-              : {}),
+              : isSkill && request.skillSlug
+                ? { detail: <SkillReviewDetail slug={request.skillSlug} /> }
+                : {}),
         isDraft,
         onView:
           !isSkill && !isDraft && slug

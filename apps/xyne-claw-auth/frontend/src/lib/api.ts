@@ -677,6 +677,9 @@ export async function checkAgentName(name: string, slug: string): Promise<{ slug
   return data.data;
 }
 
+/** An agent with its prompt opened: the one stored text of its row. */
+const withPromptOpened = async (agent: Agent): Promise<Agent> => (await openStoredFields([agent], ["systemPrompt"]))[0]!;
+
 export async function createAgent(
   payload: { slug: string; name: string; description?: string; systemPrompt: string; color?: string; ownerUserId?: string; skills?: string[]; knowledgeBase?: Array<{ collectionId: string; fileId?: string | null }>; kbScope?: "COLLECTIONS" | "USER" },
 ): Promise<Agent> {
@@ -684,7 +687,7 @@ export async function createAgent(
     `${AUTH_API_URL}/api/v1/agents`,
     { method: "POST", body: JSON.stringify(await sealedCreate(payload, { systemPrompt: ["agent-prompt", {}] })) },
   );
-  return openStoredTexts(data.data);
+  return withPromptOpened(data.data);
 }
 
 export async function deleteAgent(slug: string, userId: string): Promise<void> {
@@ -698,7 +701,7 @@ export async function getAgentDetail(slug: string): Promise<Agent> {
   const data = await request<{ success: boolean; data: Agent }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`,
   );
-  return openStoredTexts(data.data);
+  return withPromptOpened(data.data);
 }
 
 export type DelegationIdentityMode = "user" | "callee_app";
@@ -922,7 +925,7 @@ export async function updateAgent(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}`,
     { method: "PUT", body: JSON.stringify(body) },
   );
-  return openStoredTexts(data.data);
+  return withPromptOpened(data.data);
 }
 
 /** Starts rewriting the card Spaces routes unprompted questions by; it lands on the agent's config. */
@@ -938,7 +941,7 @@ export async function updateAgentDesignSystem(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/design-system`,
     { method: "PATCH", body: JSON.stringify({ designSystem }) },
   );
-  return openStoredTexts(data.data);
+  return withPromptOpened(data.data);
 }
 
 // ── Prompt versioning ────────────────────────────────────────────────
@@ -974,7 +977,7 @@ export async function activatePromptVersion(slug: string, version: number): Prom
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/prompt-versions/${version}/activate`,
     { method: "POST", body: JSON.stringify({ deviceSignature }) },
   );
-  return openStoredTexts(data.data);
+  return withPromptOpened(data.data);
 }
 
 // ── Agent-level provider credentials (shared keys) ───────────────────
@@ -2173,7 +2176,20 @@ export async function listPendingRequests(userId: string, orgScope?: AdminOrgSco
 }
 
 /** Approve a request; `reviewed` is the skill version the admin looked at. */
-export async function approveRequest(requestId: string, userId: string, reviewed?: { updatedAt: string; fileIds: string[] }): Promise<void> {
+/** The agent version an admin read: its row's `updatedAt` and the ids of what is attached to it. The server refuses (409) another one. */
+export interface AgentReviewed {
+  updatedAt: string;
+  partIds: string[];
+}
+
+/** An agent as an admin reviews it, with its own connections. */
+export async function getAgentForReview(slug: string, userId: string): Promise<{ agent: Agent; connections: AgentMcpConnectionMeta[]; reviewed: AgentReviewed }> {
+  const [agent, connections] = await Promise.all([getAgentDetail(slug), listAgentMcpConnections(slug, userId)]);
+  const parts = [...agent.tools, ...(agent.skills ?? []), ...(agent.collections ?? []), ...connections];
+  return { agent, connections, reviewed: { updatedAt: agent.updatedAt, partIds: parts.map((x) => x.id) } };
+}
+
+export async function approveRequest(requestId: string, userId: string, reviewed?: { updatedAt: string; fileIds: string[] } | AgentReviewed): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/requests/${encodeURIComponent(requestId)}/approve`,
     { method: "POST", headers: { "x-user-id": userId }, ...(reviewed ? { body: JSON.stringify({ reviewed }) } : {}) },
@@ -2187,10 +2203,10 @@ export async function rejectRequest(requestId: string, userId: string, note?: st
   );
 }
 
-export async function promoteAgent(slug: string, userId: string): Promise<void> {
+export async function promoteAgent(slug: string, userId: string, reviewed: AgentReviewed): Promise<void> {
   await request<{ success: boolean }>(
     `${AUTH_API_URL}/api/v1/agents/${encodeURIComponent(slug)}/promote`,
-    { method: "POST", headers: { "x-user-id": userId } },
+    { method: "POST", headers: { "x-user-id": userId }, body: JSON.stringify({ reviewed }) },
   );
 }
 

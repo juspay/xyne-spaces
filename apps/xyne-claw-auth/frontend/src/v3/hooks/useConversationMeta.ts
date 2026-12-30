@@ -54,7 +54,7 @@ function writeMeta(userId: string, meta: ConversationMetaMap): void {
 
 /** Remove the custom titles kept in this browser for `userId` (at log out); pins stay. */
 export function forgetCustomTitles(userId: string): void {
-  const pinned = Object.entries(readMeta(userId)).filter(([, m]) => m.pinned);
+  const pinned = Object.entries(readMeta(userId)).filter(([, m]) => m?.pinned);
   writeMeta(userId, Object.fromEntries(pinned.map(([id]) => [id, { pinned: true }])));
 }
 

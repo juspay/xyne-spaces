@@ -842,7 +842,8 @@ export async function resolveSkillUpdateRequest(
   try {
     // The plane refuses a proposal made on a version that is no longer active (drift).
     const base = Number(/^v:(\d+)$/.exec(request.baseContentHash ?? "")?.[1]) || undefined;
-    await activateText(actor, { id: proposal.id, version: proposal.version, base, deviceSignature });
+    const activated = { id: proposal.id, version: proposal.version, base, deviceSignature };
+    await skillRepository.savingTexts(skill.id, () => activateText(actor, activated));
     // The column keeps the unpinned marker: the activated version is what every run reads.
     await skillRepository.update(skill.slug, skill.orgId, { content: textMarker(proposal.id) });
   } catch (err) {

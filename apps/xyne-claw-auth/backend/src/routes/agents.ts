@@ -35,7 +35,8 @@ import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { grantRequests } from "../lib/agent-grants.js";
-import { isReviewedVersion, SkillReviewed } from "../lib/skill-review.js";
+import { AgentReviewed, isReviewedAgent, isReviewedVersion, SkillReviewed } from "../lib/skill-review.js";
+import { hasAnyMarker } from "xyne-claw-shared/text-refs";
 import { CONFIG } from "../config.js";
 import { encrypt, decrypt } from "../crypto.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
@@ -104,6 +105,29 @@ const ownRequest: Check = async (p, id) =>
 
 function logAgentScopedMiss(req: Request, routeName: string, slug: string | undefined, orgId?: string | null): void {
   log.warn(`[${routeName}] agent org-scoped miss slug=${slug ?? "none"} orgId=${orgId ?? getOrgId(req) ?? "none"} userId=${getRequesterId(req) ?? "none"}`);
+}
+
+/** A new agent's handle: what a link, a path and a card can show as it is. */
+const NEW_HANDLE = /^[\w-]{1,80}$/;
+
+/** Only an agent's prompt is a stored text; its other fields are plain. */
+const MARKED_FIELD = "name, description and config must be plain text";
+
+/**
+ * Refuses (409) an agent that isn't the one the admin looked at, when the page sends what it showed:
+ * `reviewed` is its `updatedAt` and the ids of its tools, skills, collections and connections.
+ */
+async function checkReviewedAgent(sent: unknown, agentId: string): Promise<void> {
+  if (sent === undefined) return;
+  const reviewed = AgentReviewed.safeParse(sent);
+  if (!reviewed.success) throw badRequest("reviewed must be { updatedAt, partIds }");
+  const id = { select: { id: true } } as const;
+  const agent = await prisma.agent.findUnique({
+    where: { id: agentId },
+    select: { updatedAt: true, tools: id, skills: id, collections: id, mcpConnections: { where: { mcpServer: { type: { notIn: [...SPACES_SERVERS] } } }, ...id } },
+  });
+  const parts = agent ? [...agent.tools, ...agent.skills, ...agent.collections, ...agent.mcpConnections].map((x) => x.id) : [];
+  if (!agent || !isReviewedAgent(reviewed.data, agent, parts)) throw conflict("The agent changed since you opened it. Review it again.");
 }
 
 type AttachedSkill = Parameters<typeof canReadSkill>[1] & { content: string; files?: unknown };
@@ -656,6 +680,10 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
   if (!name || typeof name !== "string" || name.trim().length === 0) {
     throw badRequest("name is required");
   }
+  if (!NEW_HANDLE.test(slug.trim())) {
+    throw badRequest("Invalid handle. Use up to 80 letters (a-z), digits, hyphens or underscores.", "INVALID_SLUG");
+  }
+  if (hasAnyMarker([name, description, config])) throw badRequest(MARKED_FIELD);
 
   const promptInput = TextInput.safeParse(typeof systemPrompt === "string" ? systemPrompt.trim() : systemPrompt);
   if (!promptInput.success || promptInput.data === "") {
@@ -936,6 +964,11 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       delegationTier?: string;
     };
 
+    if (hasAnyMarker([name, description, config])) {
+      res.status(400).json({ success: false, error: MARKED_FIELD });
+      return;
+    }
+
     // Full-replace: the config the frontend sends is already the complete
     // desired state — every caller spreads the existing config, then adds or
     // `delete`s keys — so we persist it verbatim. Do NOT merge against
@@ -1087,7 +1120,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: edit } }), async (re
       // The note's source is checked before the put: a refused note leaves the prompt as it was.
       const noteInput = promptNote === undefined || promptNote === "" ? undefined : TextInput.safeParse(promptNote);
       const noteSource = noteInput?.success ? textSource(req, noteInput.data).source : undefined;
-      const put = await storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base });
+      const put = await agentRepository.savingPrompt(existing.id, () => storeText(actor, "agent-prompt", { orgId: existing.orgId, agentId: existing.id }, source, { base }));
       promptChanged = put.changed;
       if (put.changed) {
         const note = noteSource ? (await storeText(actor, "prompt-note", { orgId: existing.orgId, agentId: existing.id, version: put.version }, noteSource)).marker : null;
@@ -1206,7 +1239,7 @@ router.post(
     if (!(await agentRepository.listPromptVersions(agent.id)).some((v) => v.version === version)) {
       throw notFound(`Version ${version} not found for this agent`);
     }
-    await activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature });
+    await agentRepository.savingPrompt(agent.id, () => activateText({ orgId: agent.orgId, userId: getRequesterId(req)! }, { id: text.id, version, deviceSignature }));
     await withRetry(() => agentRepository.activatePromptVersion(agent.id, version), "prompt version pointer");
     const updated = await agentRepository.findBySlugWithRelations(req.params.slug, getOrgId(req));
     ok(res, updated && await agentForViewer(req, updated));
@@ -1982,6 +2015,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
     } else {
       const agent = request.agentId ? await agentRepository.findById(request.agentId) : null;
       if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
+      await checkReviewedAgent((req.body as { reviewed?: unknown } | undefined)?.reviewed, agent.id);
 
       if (request.requestType === "push_to_spaces") {
         // Approved — admin will use Create App / Install / Configure Webhook buttons separately
@@ -2000,6 +2034,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 
     res.json({ success: true });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] approve request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2417,6 +2452,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
       res.status(400).json({ success: false, error: "Agent is already global" });
       return;
     }
+    await checkReviewedAgent((req.body as { reviewed?: unknown } | undefined)?.reviewed, agent.id);
 
     const updated = await agentRepository.update(req.params.slug, agent.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
@@ -2431,6 +2467,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
     res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }

@@ -5,9 +5,9 @@ import { agentInLink } from "./agentInLink.ts";
 const named = (search) => agentInLink(new URLSearchParams(search));
 
 test("a link names an agent by its handle", () => {
-  assert.equal(named("?agent=on-call_2"), "on-call_2");
+  for (const handle of ["on-call_2", "data.bot", "日本語", "my agent", "a/b"]) assert.equal(named(`?agent=${encodeURIComponent(handle)}`), handle);
 });
 
-test("anything else in the link names no agent", () => {
-  for (const search of ["", "?agent=", "?agent=..", "?agent=a%2Fb", "?agent=a%3Fb", "?agent=a%0A"]) assert.equal(named(search), null, search);
+test("an empty or a dot handle names no agent", () => {
+  for (const search of ["", "?agent=", "?agent=%20", "?agent=.", "?agent=.."]) assert.equal(named(search), null, search);
 });

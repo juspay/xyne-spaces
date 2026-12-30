@@ -3,8 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { Shield, Trash2, UserPlus, ArrowUpCircle, ArrowDownCircle, ChevronLeft, CheckCircle, XCircle, Loader2, Plug, Image as ImageIcon, Key, Save, ChevronDown, ChevronRight, Eye } from "lucide-react";
 import {
   listAdminRoles, checkIsOrgAdmin, listAuditLogsPaged, listAgents,
-  promoteAgent, demoteAgent, deleteAgent,
-  listPendingRequests, approveRequest, rejectRequest,
+  demoteAgent, deleteAgent,
+  listPendingRequests, rejectRequest,
   registerAgentInSpaces, listSpacesRegistrations, uploadAgentPicture, getAgentDetail,
   listAgentUsageStats,
   listAdminScheduledJobs, deleteScheduledJob,
@@ -20,6 +20,7 @@ import {
 import { runTaskText, type Agent, type AgentLight, type McpServer, type CredentialField } from "../lib/types";
 import { isCurrentUser } from "../lib/identity";
 import { reviewOf } from "../lib/agentReview";
+import { asShown } from "../lib/asShown";
 import { SealedText } from "../v3/components/DevicesCard";
 
 interface Props {
@@ -313,10 +314,9 @@ export function AdminPage({ userId }: Props) {
     }
   };
 
-  const handlePromote = async (slug: string) => {
-    if (!confirm(`Promote "${slug}" to global?`)) return;
-    try { await promoteAgent(slug, userId); load(); } catch (err) { console.error("[admin] promote error:", err); }
-  };
+  // The v3 admin page shows the whole agent or skill before it is promoted or approved.
+  const handlePromote = (slug: string) => navigate(`/v3/admin?promote=${encodeURIComponent(slug)}`);
+  const handleReviewRequest = (id: string) => navigate(`/v3/admin?request=${encodeURIComponent(id)}`);
 
   const handleDemote = async (slug: string) => {
     if (!confirm(`Demote "${slug}" to personal?`)) return;
@@ -334,7 +334,7 @@ export function AdminPage({ userId }: Props) {
     setViewingAgent(null);
     try {
       const agent = await getAgentDetail(slug);
-      setViewingAgent(agent);
+      setViewingAgent(asShown(agent));
     } catch (err) {
       console.error("[admin] view agent error:", err);
     } finally {
@@ -355,25 +355,6 @@ export function AdminPage({ userId }: Props) {
   const rowPictureInputRef = useRef<HTMLInputElement | null>(null);
   const [rowUploadSlug, setRowUploadSlug] = useState<string | null>(null);
   const [rowUploadError, setRowUploadError] = useState<string | null>(null);
-
-  const startSpacesFlow = useCallback(async (requestId: string, agentSlug: string) => {
-    // First approve the request
-    try {
-      await approveRequest(requestId, userId);
-    } catch (err) {
-      console.error("[admin] approve error:", err);
-      return;
-    }
-    // Already added to this workspace? Then there is nothing to set up.
-    try {
-      const [agent, ids] = await Promise.all([getAgentDetail(agentSlug), listSpacesRegistrations()]);
-      setSpacesRegistered(new Set(ids));
-      setSpacesFlow({ requestId, agentSlug, step: ids.includes(agent.id) ? "done" : "register" });
-    } catch {
-      setSpacesFlow({ requestId, agentSlug, step: "register" });
-    }
-    load();
-  }, [userId, load]);
 
   const handleSpacesRegister = useCallback(async () => {
     if (!spacesFlow) return;
@@ -502,7 +483,7 @@ export function AdminPage({ userId }: Props) {
                         {r.targetType === "skill" ? "Skill" : "Agent"}
                       </span>
                       <span className={`rounded px-1.5 py-0.5 text-xs ${r.requestType === "push_to_global" ? "bg-green-950 text-green-400" : "bg-blue-950 text-blue-400"}`}>
-                        {r.requestType === "push_to_global" ? "Push to Global" : "Push to Spaces"}
+                        {r.requestType === "push_to_global" ? "Push to Global" : r.requestType === "skill_update" ? "Skill update" : "Push to Spaces"}
                       </span>
                       {allOrgs && <OrgBadge orgName={r.orgName} orgId={r.orgId} />}
                       <span className="font-medium">{r.targetType === "skill" ? (r.skillName ?? r.skillSlug) : (r.agentName ?? r.agentSlug)}</span>
@@ -523,20 +504,12 @@ export function AdminPage({ userId }: Props) {
                         <Eye size={16} /> View
                       </button>
                     )}
-                    {r.targetType === "skill" ? (
-                      // The v3 admin page shows a skill's whole text before it is approved.
-                      <button onClick={() => navigate("/v3/admin")}
-                        className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-zinc-800" title="Review this skill on the admin page">
-                        <Eye size={16} /> Review
-                      </button>
+                    {r.requestType === "skill_update" ? (
+                      <span className="max-w-60 text-xs text-zinc-500">Review this change on the Claw admin page in Spaces.</span>
                     ) : (
-                      // Unified approval flow for agents: always run the Spaces app
-                      // wizard. startSpacesFlow approves the request first (which
-                      // promotes scope to global for push_to_global) and then walks
-                      // through Create → Install → Configure → Photo as needed.
-                      <button onClick={() => startSpacesFlow(r.id, r.agentSlug!)}
-                        className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve & Setup">
-                        <CheckCircle size={16} /> Approve & Setup
+                      <button onClick={() => handleReviewRequest(r.id)}
+                        className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Review it, then approve it">
+                        <CheckCircle size={16} /> {r.targetType === "skill" ? "Review" : "Approve & Setup"}
                       </button>
                     )}
                     <button onClick={async () => { const note = prompt("Rejection reason (optional):"); try { await rejectRequest(r.id, userId, note ?? undefined); load(); } catch (err) { console.error("[admin] reject error:", err); } }}

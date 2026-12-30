@@ -147,6 +147,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
       load();
     } catch (err) {
       console.error("[SkillsV2] create skill error:", err);
+      alert(err instanceof Error ? err.message : "Failed to create the skill");
     } finally {
       setSaving(false);
     }

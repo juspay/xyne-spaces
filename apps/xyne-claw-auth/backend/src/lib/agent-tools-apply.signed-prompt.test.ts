@@ -9,6 +9,7 @@ vi.mock("../repositories/index.js", () => ({
   agentRepository: {
     findBySlug: async () => ({ id: "agent-1", orgId: "org-1", slug: "triage", ownerUserId: "user-1", config: {} }),
     createAndActivatePromptVersion: vi.fn(),
+    savingPrompt: (_id: string, save: () => unknown) => save(),
     update: m.update,
   },
   agentShareRepository: { findByAgentAndUser: async () => null },

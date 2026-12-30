@@ -541,7 +541,10 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                     setNewSkill({ slug: "", description: "", content: "" });
                     setNewSkillFiles([]);
                     loadSkills();
-                  } catch (err) { console.error("[dashboard] create skill error:", err); }
+                  } catch (err) {
+                    console.error("[dashboard] create skill error:", err);
+                    alert(err instanceof Error ? err.message : "Failed to create the skill");
+                  }
                   finally { setSavingSkill(false); }
                 }} disabled={savingSkill || !newSkill.slug || !newSkill.content}
                   className="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white disabled:opacity-50">

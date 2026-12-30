@@ -43,7 +43,6 @@ import { ConfirmDialog } from "./ui/ConfirmDialog";
 import {
   submitAgentRequest,
   updateAgent,
-  promoteAgent,
   demoteAgent,
   deleteAgent,
   getAgentDetail,
@@ -314,9 +313,9 @@ export function AgentSlideOver({
   const [fullAgent, setFullAgent] = useState<Agent | null>(null);
   const agent = fullAgent ?? rowAgent;
   const [localEnabled, setLocalEnabled] = useState<boolean>(agent?.enabled ?? true);
-  const [adminBusy, setAdminBusy] = useState<"promote" | "demote" | "delete" | null>(null);
+  const [adminBusy, setAdminBusy] = useState<"demote" | "delete" | null>(null);
   const [confirmAction, setConfirmAction] =
-    useState<"promote" | "demote" | "delete" | null>(null);
+    useState<"demote" | "delete" | null>(null);
 
   useEffect(() => {
     if (!togglePending && agent) {
@@ -379,14 +378,11 @@ export function AgentSlideOver({
    * AND not the owner — owners go through Publish (their own path) and
    * normal Edit/Pause. Each action is guarded behind a confirm dialog.
    */
-  const runAdminAction = async (action: "promote" | "demote" | "delete") => {
+  const runAdminAction = async (action: "demote" | "delete") => {
     if (!agent) return;
     setAdminBusy(action);
     try {
-      if (action === "promote") {
-        await promoteAgent(agent.slug, userId);
-        showSnackbar({ variant: "success", title: `${agent.name} promoted to global` });
-      } else if (action === "demote") {
+      if (action === "demote") {
         await demoteAgent(agent.slug, userId);
         showSnackbar({ variant: "success", title: `${agent.name} demoted to personal` });
       } else {
@@ -472,9 +468,9 @@ export function AgentSlideOver({
                     icon={<ArrowUpIcon size={14} weight="bold" />}
                     label="Promote"
                     variant="secondary"
-                    onClick={() => setConfirmAction("promote")}
+                    onClick={() => navigate(`/v3/admin?promote=${encodeURIComponent(agent.slug)}`)}
                     disabled={adminBusy !== null}
-                    title="Promote this agent to global (admin)"
+                    title="Review this agent, then promote it to global (admin)"
                   />
                 ) : (
                   <ExpandingAction
@@ -833,32 +829,22 @@ export function AgentSlideOver({
           );
         })()}
       </div>
-      {/* Admin confirmation for promote / demote / delete */}
+      {/* Admin confirmation for demote / delete */}
       <ConfirmDialog
         open={confirmAction !== null}
         onOpenChange={(open) => {
           if (!open) setConfirmAction(null);
         }}
         title={
-          confirmAction === "promote"
-            ? "Promote agent"
-            : confirmAction === "demote"
-              ? "Demote agent"
-              : "Delete agent"
+          confirmAction === "demote" ? "Demote agent" : "Delete agent"
         }
         description={
-          confirmAction === "promote"
-            ? `Promote "${agent.name}" to global? It will become visible to everyone in the workspace.`
-            : confirmAction === "demote"
+          confirmAction === "demote"
               ? `Demote "${agent.name}" to personal? It will no longer be visible to the workspace.`
               : `Delete "${agent.name}"? This cannot be undone.`
         }
         confirmLabel={
-          confirmAction === "delete"
-            ? "Delete"
-            : confirmAction === "promote"
-              ? "Promote"
-              : "Demote"
+          confirmAction === "delete" ? "Delete" : "Demote"
         }
         danger={confirmAction === "delete"}
         onConfirm={() => {

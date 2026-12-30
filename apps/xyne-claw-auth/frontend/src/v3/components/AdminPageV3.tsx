@@ -7,7 +7,7 @@
  * and the SnackbarProvider for user feedback.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ShieldIcon,
   TrashIcon,
@@ -41,6 +41,7 @@ import { Menu, MenuItem } from "./ui/Menu";
 import { useSnackbar } from "./ui/Snackbar";
 import { extensionAdminTabs } from "./extensionAdminTabs";
 import { reviewOf } from "../../lib/agentReview";
+import { asShown } from "../../lib/asShown";
 import { hasAnyMarker } from "../../lib/transit";
 import { SealedText } from "./DevicesCard";
 
@@ -62,6 +63,8 @@ import {
   listSpacesRegistrations,
   uploadAgentPicture,
   getAgentDetail,
+  getAgentForReview,
+  type AgentReviewed,
   listAgentUsageStats,
   listAdminScheduledJobs,
   deleteScheduledJob,
@@ -178,10 +181,10 @@ export function AdminPageV3({ userId }: Props) {
 
   /* View-agent modal */
   const [viewingAgentSlug, setViewingAgentSlug] = useState<string | null>(null);
-  const [viewingAgent, setViewingAgent] = useState<Agent | null>(null);
+  const [viewingAgent, setViewingAgent] = useState<AgentForReview | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
   /** What the admin decides after reading the agent shown; none when they only look. */
-  const [viewAction, setViewAction] = useState<{ label: string; run: () => Promise<void> } | null>(null);
+  const [viewAction, setViewAction] = useState<{ label: string; run: (reviewed: AgentReviewed) => Promise<void> } | null>(null);
   const viewingSlugRef = useRef<string | null>(null);
   const [skillReview, setSkillReview] = useState<{ request: AgentRequestItem; shown?: SkillForReview; failed?: true } | null>(null);
 
@@ -604,9 +607,9 @@ export function AdminPageV3({ userId }: Props) {
 
   /* ── Agent action handlers ─────────────────────────────────────── */
 
-  const promote = async (target: AgentLight) => {
+  const promote = async (target: AgentLight, reviewed: AgentReviewed) => {
     try {
-      await promoteAgent(target.slug, userId);
+      await promoteAgent(target.slug, userId, reviewed);
       showSnackbar({ variant: "success", title: `${target.name} promoted` });
       load();
     } catch (err) {
@@ -657,7 +660,7 @@ export function AdminPageV3({ userId }: Props) {
     setViewAction(action);
     setViewingLoading(true);
     setViewingAgent(null);
-    const agent = await getAgentDetail(slug).catch((err: unknown) => {
+    const agent = await getAgentForReview(slug, userId).catch((err: unknown) => {
       console.error("[admin] view agent error:", err);
       return null;
     });
@@ -665,7 +668,7 @@ export function AdminPageV3({ userId }: Props) {
     if (viewingSlugRef.current !== slug) return;
     setViewingAgent(agent);
     setViewingLoading(false);
-  }, []);
+  }, [userId]);
 
   const handleCloseViewAgent = useCallback(() => {
     viewingSlugRef.current = null;
@@ -703,9 +706,9 @@ export function AdminPageV3({ userId }: Props) {
   /* ── Spaces App flow ───────────────────────────────────────────── */
 
   const startSpacesFlow = useCallback(
-    async (requestId: string, agentSlug: string) => {
+    async (requestId: string, agentSlug: string, reviewed: AgentReviewed) => {
       try {
-        await approveRequest(requestId, userId);
+        await approveRequest(requestId, userId, reviewed);
       } catch (err) {
         showSnackbar({
           variant: "error",
@@ -724,6 +727,31 @@ export function AdminPageV3({ userId }: Props) {
     },
     [userId, load, showSnackbar],
   );
+
+  /** Both open the agent whole first; the button under it acts on the version shown. */
+  const reviewAgentRequest = useCallback(
+    (id: string, slug: string) => void handleViewAgent(slug, { label: "Approve & Setup", run: (reviewed) => startSpacesFlow(id, slug, reviewed) }),
+    [handleViewAgent, startSpacesFlow],
+  );
+  const reviewPromotion = (a: AgentLight) => void handleViewAgent(a.slug, { label: "Promote to global", run: (reviewed) => promote(a, reviewed) });
+
+  /* A link from another page to one review: ?promote=<agent's handle> or ?request=<id>. */
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledLink = useRef<URLSearchParams | null>(null);
+  useEffect(() => {
+    const slug = searchParams.get("promote");
+    const requestId = searchParams.get("request");
+    // Clearing the address renders later than what is opened below: each link is taken once.
+    if (loading || (!slug && !requestId) || handledLink.current === searchParams) return;
+    handledLink.current = searchParams;
+    setSearchParams({}, { replace: true });
+    const agent = agents.find((a) => a.slug === slug && a.scope !== "global");
+    const request = requests.find((r) => r.id === requestId);
+    if (agent) reviewPromotion(agent);
+    else if (request?.targetType === "skill" && request.requestType !== "skill_update") void handleReviewSkill(request);
+    else if (request?.targetType === "agent" && request.agentSlug) reviewAgentRequest(request.id, request.agentSlug);
+    else if (!request) showSnackbar({ variant: "info", title: "Not found in your organization's list, or already handled. Reload the page to check again." });
+  });
 
   const handleSpacesStep = useCallback(
     async (_step: "register") => {
@@ -1102,9 +1130,7 @@ export function AdminPageV3({ userId }: Props) {
                     spacesFlow={spacesFlow}
                     onView={(slug) => void handleViewAgent(slug)}
                     onReviewSkill={(r) => void handleReviewSkill(r)}
-                    onStartSpacesFlow={(id, slug) =>
-                      void handleViewAgent(slug, { label: "Approve & Setup", run: () => startSpacesFlow(id, slug) })
-                    }
+                    onStartSpacesFlow={reviewAgentRequest}
                     onReject={(id) => {
                       setRejectingRequestId(id);
                       setRequestRejectNote("");
@@ -1159,7 +1185,7 @@ export function AdminPageV3({ userId }: Props) {
                     onSlackAction={handleSlackAction}
                     onUpdateSlackApp={updateSlackAppAndReinstall}
                     onRemoveSlack={handleRemoveSlackRegistration}
-                    onPromote={(a) => void handleViewAgent(a.slug, { label: "Promote to global", run: () => promote(a) })}
+                    onPromote={reviewPromotion}
                     onDemote={setDemoteTarget}
                     onDelete={setDeleteAgentTarget}
                     onSpacesStep={handleSpacesStep}
@@ -1304,10 +1330,10 @@ export function AdminPageV3({ userId }: Props) {
               </Button>
               <Button
                 variant="primary"
-                disabled={!viewingAgent || hasAnyMarker([viewingAgent.name, viewingAgent.description, viewingAgent.systemPrompt, viewingAgent.config])}
+                disabled={!viewingAgent || hasAnyMarker([viewingAgent.agent.name, viewingAgent.agent.description, viewingAgent.agent.systemPrompt, viewingAgent.agent.config])}
                 onClick={() => {
                   handleCloseViewAgent();
-                  void viewAction.run();
+                  void viewAction.run(viewingAgent!.reviewed);
                 }}
               >
                 {viewAction.label}
@@ -1321,7 +1347,7 @@ export function AdminPageV3({ userId }: Props) {
         ) : !viewingAgent ? (
           <p className="text-[13px] text-xyne-error-fg">Failed to load agent.</p>
         ) : (
-          <ViewAgentBody agent={viewingAgent} />
+          <ViewAgentBody agent={asShown(viewingAgent.agent)} connections={asShown(viewingAgent.connections)} />
         )}
       </Dialog>
 
@@ -1329,7 +1355,7 @@ export function AdminPageV3({ userId }: Props) {
       <Dialog
         open={skillReview !== null}
         onOpenChange={(open) => { if (!open) setSkillReview(null); }}
-        title={`Skill: ${skillReview?.request.skillName ?? skillReview?.request.skillSlug ?? ""}`}
+        title={`Skill: ${asShown(skillReview?.shown?.skill.name ?? skillReview?.request.skillSlug ?? "")}`}
         maxWidth={720}
         footer={
           <>
@@ -1343,7 +1369,7 @@ export function AdminPageV3({ userId }: Props) {
         }
       >
         {skillReview?.shown ? (
-          <ReviewSkillBody {...skillReview.shown} />
+          <ReviewSkillBody {...asShown(skillReview.shown)} request={asShown(skillReview.request)} />
         ) : (
           <p className="text-[13px] text-xyne-fg-muted">{skillReview?.failed ? "Failed to load skill." : "Loading skill…"}</p>
         )}
@@ -3140,10 +3166,11 @@ function GlobalMcpTab({
 }
 
 type SkillForReview = Awaited<ReturnType<typeof getSkillForReview>>;
+type AgentForReview = Awaited<ReturnType<typeof getAgentForReview>>;
 
 /* ── View agent body ───────────────────────────────────────────── */
 
-function ViewAgentBody({ agent }: { agent: Agent }) {
+function ViewAgentBody({ agent, connections }: Pick<AgentForReview, "agent" | "connections">) {
   const { subagents, callableAgents, direct, custom, rest } = reviewOf(agent.config);
   const collections = agent.collections ?? [];
 
@@ -3152,6 +3179,10 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
       <div>
         <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Name</p>
         <p className="mt-1 text-xyne-fg-primary">{agent.name}</p>
+        <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
+          @{agent.slug}
+          {agent.owner ? ` · owned by ${agent.owner.email}` : ""}
+        </p>
       </div>
       {agent.description && (
         <div>
@@ -3286,6 +3317,18 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
           </div>
         </div>
       )}
+      {connections.length > 0 && (
+        <div>
+          <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">
+            Its own connections ({connections.length})
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {connections.map((c) => (
+              <Badge key={c.id} as="span" size="sm" label={`${c.mcpServerType} · ${c.displayName}`} />
+            ))}
+          </div>
+        </div>
+      )}
       {rest && (
         <div>
           <p className="text-[11px] uppercase tracking-wide text-xyne-fg-tertiary">Other settings</p>
@@ -3299,10 +3342,17 @@ function ViewAgentBody({ agent }: { agent: Agent }) {
 }
 
 /** A skill asked to go global, whole: its instructions and each file. */
-function ReviewSkillBody({ skill, files }: SkillForReview) {
-  const texts = [{ name: "SKILL.md", content: skill.content }, ...files.map((f) => ({ name: f.relativePath, content: f.content }))];
+function ReviewSkillBody({ skill, files, request }: SkillForReview & { request: AgentRequestItem }) {
+  const texts = [
+    { name: "SKILL.md", content: skill.content },
+    ...files.map((f) => ({ name: `${f.relativePath} · ${f.contentType ?? "text"}, ${f.sizeBytes} bytes`, content: f.content })),
+  ];
   return (
     <div className="space-y-4 text-[13px]">
+      <p className="text-[12px] text-xyne-fg-muted">
+        {skill.slug}
+        {skill.owner ? ` · owned by ${skill.owner.email}` : ""} · requested by {request.requesterEmail ?? request.requesterId}
+      </p>
       {skill.description && <p className="whitespace-pre-wrap text-xyne-fg-secondary">{skill.description}</p>}
       {texts.map((t) => (
         <div key={t.name}>

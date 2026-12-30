@@ -44,6 +44,17 @@ export interface SkillFileInput {
  */
 const OWNER_SELECT = { select: { id: true, name: true, email: true } } as const;
 
+/** Runs `save`, which puts texts that are in use at once: the skill's `updatedAt` changes before and after it, also when it fails (lib/skill-review.ts). */
+async function savingTexts<T>(skillId: string, save: () => Promise<T>): Promise<T> {
+  const touch = () => prisma.skill.update({ where: { id: skillId }, data: { updatedAt: new Date() } });
+  await touch();
+  try {
+    return await save();
+  } finally {
+    await touch();
+  }
+}
+
 export const skillRepository = {
   /**
    * Same admin-bypass rule as agentRepository.listVisible. Admins see ALL
@@ -115,9 +126,11 @@ export const skillRepository = {
       orderBy: { relativePath: "asc" },
     }),
 
+  savingTexts,
+
   /** Put the skill's body at the data plane (a legacy body is imported first); the column holds the marker. */
   putBody: async (actor: TextActor, skill: { id: string; orgId: string }, source: TextSource, base?: number) => {
-    const put = await storeText(actor, "skill-body", { orgId: skill.orgId, skillId: skill.id }, source, { base });
+    const put = await savingTexts(skill.id, () => storeText(actor, "skill-body", { orgId: skill.orgId, skillId: skill.id }, source, { base }));
     return prisma.skill.update({ where: { id: skill.id }, data: { content: put.marker } });
   },
 
@@ -132,8 +145,8 @@ export const skillRepository = {
    */
   replaceFiles: async (actor: TextActor, skill: { id: string; orgId: string }, files: SkillFileInput[], deleteSignature?: string): Promise<void> => {
     const existing = new Map((await prisma.skillFile.findMany({ where: { skillId: skill.id } })).map((f) => [f.relativePath, f]));
-    const rows = [];
-    for (const f of files) {
+    // Every path and kept marker is checked before the first text is put.
+    const checked = files.map((f) => {
       const relativePath = normalizeSkillRelativePath(f.relativePath);
       // Forbid clashing with the auto-materialized SKILL.md — that comes
       // from Skill.content and writing a separate row for it would create
@@ -144,13 +157,24 @@ export const skillRepository = {
       const old = existing.get(relativePath);
       if ("marker" in f.content) {
         if (!old || old.content !== f.content.marker) throw new Error(`${relativePath}: a kept file must send the marker it holds`);
-        rows.push({ skillId: skill.id, relativePath, content: old.content, contentType: f.contentType ?? old.contentType, sizeBytes: old.sizeBytes });
-        continue;
+        return { kept: { skillId: skill.id, relativePath, content: old.content, contentType: f.contentType ?? old.contentType, sizeBytes: old.sizeBytes } };
       }
-      const put = await storeText(actor, "skill-file", { orgId: skill.orgId, skillId: skill.id, relativePath }, f.content, { base: f.base });
-      const sizeBytes = "plain" in f.content ? Buffer.byteLength(f.content.plain, "utf8") : put.facts.chars;
-      rows.push({ skillId: skill.id, relativePath, content: put.marker, contentType: f.contentType ?? null, sizeBytes });
-    }
+      return { relativePath, content: f.content, base: f.base, contentType: f.contentType ?? null };
+    });
+
+    const rows: Prisma.SkillFileCreateManyInput[] = [];
+    await savingTexts(skill.id, async () => {
+      for (const f of checked) {
+        if (f.kept) {
+          rows.push(f.kept);
+          continue;
+        }
+        const { relativePath, content, base, contentType } = f;
+        const put = await storeText(actor, "skill-file", { orgId: skill.orgId, skillId: skill.id, relativePath }, content, { base });
+        const sizeBytes = "plain" in content ? Buffer.byteLength(content.plain, "utf8") : put.facts.chars;
+        rows.push({ skillId: skill.id, relativePath, content: put.marker, contentType, sizeBytes });
+      }
+    });
     const kept = new Set(rows.map((r) => r.relativePath));
     const removed = [...existing.values()].filter((f) => !kept.has(f.relativePath)).flatMap((f) => parseTextMarker(f.content)?.id ?? []);
 

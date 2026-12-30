@@ -239,7 +239,8 @@ async function updateAgent(params: Record<string, unknown>, userId: string, appr
   const prompt = approvedPrompt(params);
   if ("error" in prompt) return { ok: false, error: prompt.error };
   if (prompt.text !== undefined) {
-    const put = await storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: agent.id }, { plain: prompt.text, reason: "agent-tool-approved", approval });
+    const { text } = prompt;
+    const put = await agentRepository.savingPrompt(agent.id, () => storeText({ orgId, userId }, "agent-prompt", { orgId, agentId: agent.id }, { plain: text, reason: "agent-tool-approved", approval }));
     if (put.changed) await agentRepository.createAndActivatePromptVersion({ agentId: agent.id, put, createdByUserId: userId });
     changed.push("systemPrompt");
   }

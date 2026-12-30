@@ -15,7 +15,7 @@ export function reviewOf(config: unknown): AgentReview {
   const { tools, ...others } = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
   const held = (tools && typeof tools === "object" && !Array.isArray(tools) ? tools : {}) as Record<string, unknown>;
   const shown = { direct: names(held["direct"]), custom: names(held["custom"]), callableAgents: names(held["callableAgents"]), subagents: names(held["subagents"]) };
-  const otherTools = Object.entries(held).filter(([k, v]) => !(k in shown && Array.isArray(v) && shown[k as keyof typeof shown].length === v.length));
+  const otherTools = Object.entries(held).filter(([k, v]) => !(Object.hasOwn(shown, k) && Array.isArray(v) && shown[k as keyof typeof shown].length === v.length));
   const rest = { ...others, ...(held === tools || tools === undefined ? {} : { tools }), ...(otherTools.length ? { tools: Object.fromEntries(otherTools) } : {}) };
   return { ...shown, ...(Object.keys(rest).length ? { rest: JSON.stringify(rest, null, 2) } : {}) };
 }

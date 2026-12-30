@@ -89,9 +89,9 @@ export function useAuth() {
       window.alert(SIGNS_IN_ON_SPACES ? "Couldn't log out here. Log out in Spaces instead." : "Couldn't log out. Check your connection and try again.");
       return;
     }
-    if (settledAuth?.status === "authenticated") forgetCustomTitles(settledAuth.user.id);
     // Whoever uses this browser next can't sign with the person's key.
     await forgetDevice().catch(() => {});
+    if (settledAuth?.status === "authenticated") forgetCustomTitles(settledAuth.user.id);
     if (SIGNS_IN_ON_SPACES) window.location.assign("/");
     else window.location.reload();
   }, []);
