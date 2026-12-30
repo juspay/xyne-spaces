@@ -19,7 +19,7 @@ const envSchema = Joi.object({
     otherwise: Joi.string().allow('').default(''),
   }),
   RESEARCH_AGENT_URL: Joi.string().default('http://localhost:8000'),
-  // Python transcription agent (health server also exposes /embed-voice)
+  // Python transcription agent
   PYTHON_AGENT_URL: Joi.string().default('http://localhost:8080'),
   NX_GRAPH_SERVER_URL: Joi.string().default('http://localhost:8001'),
   NX_GRAPH_SERVER_URLS: Joi.string().default(''),

@@ -5,7 +5,6 @@ export type PreferenceSection =
   | 'overlays'
   | 'notifications'
   | 'availability'
-  | 'voice'
   | 'calls'
   | 'recordings'
   | 'messaging'
