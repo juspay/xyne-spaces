@@ -20,5 +20,8 @@ approximately 5s, 15s, and 45s backoff.
 
 Redirects are never followed: a `3xx` comes back as the final, non-OK response.
 The URL must be `https`; plain `http` is accepted only for `localhost`,
-`127.0.0.1` and `[::1]` (a local gateway). Anything else throws before a request
-is sent.
+`127.0.0.1` and `[::1]` (a local gateway), or for any host when
+`LITELLM_ALLOW_INSECURE_HTTP=true` (a gateway on a private network, such as an
+in-cluster Service). Anything else throws `LiteLLMConfigError` before a request
+is sent: a setting to fix, not a failure to retry. `liteLLMUrlProblem(url)` returns
+the same reason without throwing, for a check at boot.

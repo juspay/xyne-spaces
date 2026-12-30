@@ -34,6 +34,7 @@ import { startPodAddressPublisher } from "./run-ownership.js";
 import { installGlobalHttpDispatcher } from "./http-dispatcher.js";
 import { flushLlmUsage, usageScopeMiddleware } from "./llm-usage.js";
 import { serviceSigningConfigured } from "./service-assertion.js";
+import { gatewayUrlProblem } from "./gateway-llm.js";
 const log = createLogger("main");
 
 log.info(`[startup] global HTTP dispatcher capped at ${installGlobalHttpDispatcher()} connections per origin`);
@@ -58,6 +59,12 @@ if (!SERVER.encryptionUrl || !SERVER.dataPlaneUrl) {
 }
 if (!(process.env["CLAW_SERVICE_PUBLIC_KEYS"] ?? "").trim()) {
   log.error("[startup] FATAL: CLAW_SERVICE_PUBLIC_KEYS is not set, so no inbound call from claw-auth can be verified. Refusing to boot.");
+  process.exit(1);
+}
+// Every model call would throw on this URL; say so once, here.
+const litellmUrlProblem = gatewayUrlProblem();
+if (litellmUrlProblem) {
+  log.error(`[startup] FATAL: LITELLM_URL: ${litellmUrlProblem}. Refusing to boot.`);
   process.exit(1);
 }
 

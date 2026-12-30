@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
-import { fetchLiteLLMWithRetry } from "../dist/index.js";
+import { fetchLiteLLMWithRetry, LiteLLMConfigError, liteLLMUrlProblem } from "../dist/index.js";
 
 let server;
 let base;
@@ -39,13 +39,28 @@ test("plain http to loopback is allowed", async () => {
   assert.equal(res.status, 200);
 });
 
-test("plain http to any other host is refused before sending", async () => {
+test("plain http to any other host is refused before sending, as a config error", async () => {
   await assert.rejects(
     fetchLiteLLMWithRetry("http://litellm.example.com/v1/chat/completions", { method: "POST" }, options),
-    /must be https/,
+    (error) => error instanceof LiteLLMConfigError && /must be https/.test(error.message),
   );
 });
 
-test("a URL that does not parse is refused", async () => {
-  await assert.rejects(fetchLiteLLMWithRetry("litellm:4000/v1", { method: "POST" }, options), /must be https|not a valid URL/);
+test("plain http to another host is allowed with LITELLM_ALLOW_INSECURE_HTTP=true", () => {
+  process.env.LITELLM_ALLOW_INSECURE_HTTP = "true";
+  try {
+    assert.equal(liteLLMUrlProblem("http://litellm:4000"), undefined);
+  } finally {
+    delete process.env.LITELLM_ALLOW_INSECURE_HTTP;
+  }
+  assert.match(liteLLMUrlProblem("http://litellm:4000"), /must be https/);
+  assert.match(liteLLMUrlProblem("ftp://litellm.example.com"), /must be https/);
+  assert.equal(liteLLMUrlProblem("https://litellm.example.com"), undefined);
+});
+
+test("a URL that does not parse is refused without echoing it", async () => {
+  await assert.rejects(
+    fetchLiteLLMWithRetry("https://user:secret@bad host/v1", { method: "POST" }, options),
+    (error) => error instanceof LiteLLMConfigError && error.message === "LiteLLM URL is not a valid URL",
+  );
 });

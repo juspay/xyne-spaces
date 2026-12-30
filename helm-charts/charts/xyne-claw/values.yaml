@@ -55,7 +55,9 @@ env:
   REDIS_PORT: "6379"
   XYNE_CLAW_DATA_DIR: /repo/apps/xyne-claw/data
   XYNE_PGM_DATA_PATH: /repo/apps/xyne-claw/data/pgm
-  LITELLM_URL: http://litellm:4000
+  # A placeholder: set the gateway's https URL. Plain http to another host makes the runtime refuse to boot
+  # unless LITELLM_ALLOW_INSECURE_HTTP is "true" (a gateway on a private network).
+  LITELLM_URL: https://litellm.example.com
   LITELLM_MODEL: claude-sonnet-4-20250514
   STORAGE_PROVIDER: s3
   KATA_ROUTER_URL: ""

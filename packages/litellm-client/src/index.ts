@@ -37,20 +37,36 @@ export interface LiteLLMFetchOptions {
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** The gateway URL is wrong: a setting to fix, not a failure to retry. */
+export class LiteLLMConfigError extends TypeError {
+  override name = "LiteLLMConfigError";
+}
+
 /**
- * The gateway is reached over https; plain http only on loopback (a local gateway in
- * development). The request carries the caller's key and the whole prompt.
+ * Why `url` may not be used as the gateway, or undefined if it may. The gateway is reached
+ * over https; plain http only on loopback (a local gateway in development), or anywhere
+ * when LITELLM_ALLOW_INSECURE_HTTP=true (a gateway on a private network, such as an
+ * in-cluster Service). The request carries the caller's key and the whole prompt.
+ * Services call this at boot, so a bad setting stops them there.
  */
-function assertGatewayUrl(url: string): void {
+export function liteLLMUrlProblem(url: string): string | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new TypeError(`LiteLLM URL is not a valid URL: ${url}`);
+    // Not echoed: a malformed URL can still carry credentials.
+    return "LiteLLM URL is not a valid URL";
   }
-  if (parsed.protocol === "https:") return;
-  if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)) return;
-  throw new TypeError(`LiteLLM URL must be https (http only on localhost): ${parsed.origin}`);
+  if (parsed.protocol === "https:") return undefined;
+  if (parsed.protocol === "http:") {
+    if (LOOPBACK_HOSTS.has(parsed.hostname) || process.env["LITELLM_ALLOW_INSECURE_HTTP"] === "true") return undefined;
+  }
+  return `LiteLLM URL must be https (plain http only on localhost, or with LITELLM_ALLOW_INSECURE_HTTP=true): ${parsed.origin}`;
+}
+
+function assertGatewayUrl(url: string): void {
+  const problem = liteLLMUrlProblem(url);
+  if (problem) throw new LiteLLMConfigError(problem);
 }
 
 function sleep(ms: number): Promise<void> {
