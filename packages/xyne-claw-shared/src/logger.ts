@@ -82,9 +82,10 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/(\bapi[_-]?key\b["'\s]*[:=]\s*["']?)([A-Za-z0-9_\-]{12,})/gi, "$1<redacted>"],
   [/\bsk-[\w-]{16,}/g, "sk-<redacted>"],
   [/(\b(?:[Bb]earer|Basic)\s+)[A-Za-z0-9._~+/=-]{16,}/g, "$1<redacted>"],
-  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^/:@\s]{0,256}:[^/@\s]{1,256}@/gi, "$1<redacted>@"],
+  [/(\b[a-z][a-z0-9+.-]{0,31}:\/\/)[^/:@\s"]{0,256}:[^/@\s"]{1,256}@/gi, "$1<redacted>@"],
   [/-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[A-Za-z0-9+/=\s\\]{0,16384}/g, "<redacted key>"],
-  [/\beyJ[\w-]{8,4096}\.eyJ[\w-]{8,4096}\.[\w-]{8,4096}/g, "<redacted token>"],
+  // A JSON Web Token, looked for once per run of its characters, as in tools/sandbox/redact.ts; $1 is what stands before it.
+  [/(?<![\w-])(?=[\w-]+\.eyJ[\w-]{8,}\.[\w-]{8,})([\w-]*?)\beyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}/g, "$1<redacted token>"],
   [/\b(?:gh[oprsu]_|github_pat_|glpat-|xox[abprs]-|ya29\.|AIza|ATATT|BBDC-)[\w.+/=-]{10,}/g, "<redacted token>"],
   // An email address names a person; a cloud service account's doesn't.
   [/(?<![\w.%+-])[\w.%+-]{1,64}@(?![\w.-]{1,253}\.gserviceaccount\.com\b)(?:[a-z\d-]{1,63}\.){1,8}[a-z]{2,24}\b/gi, "<email>"],

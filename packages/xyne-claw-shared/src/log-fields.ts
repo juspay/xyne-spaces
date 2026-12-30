@@ -34,7 +34,7 @@ export function replyForLog(body: string): string {
 
 /** An HTTP status in a message: first, or after a word that announces one, and not a number of the units listed. */
 const STATUS =
-  /(?:^|\b(?:HTTP|status|status code|error|returned|API|Spaces|upload|Hindsight \w+|data plane[^:]*|failed|auto-retries)[:=]?\s*\(?)([45]\d\d)\b(?![.,]?\d|\s*(?:m?s|seconds|bytes|chars|tokens|records|rows|items|files|results|times)\b)/i;
+  /(?:^|\b(?:HTTP|status|status code|error|returned|API|Spaces|upload|Hindsight \w+|data plane[^:]{0,200}|failed|auto-retries)[:=]?\s{0,8}\(?)([45]\d\d)\b(?![.,]?\d|\s*(?:m?s|seconds|bytes|chars|tokens|records|rows|items|files|results|times)\b)/i;
 
 /** Wording of the model clients, the network and our own services that names a cause; printed as it stands in the message. */
 const KNOWN =
@@ -46,7 +46,7 @@ function messageCode(message: string): string | undefined {
   return (
     firstCode(
       at < 0 ? undefined : bodyCode(message.slice(at)),
-      /\bdata plane[^:]*: (?:\d{3} )?([a-z][\w-]*)$/i.exec(message)?.[1],
+      /\bdata plane[^:]{0,200}: (?:\d{3} )?([a-z][\w-]*)$/i.exec(message)?.[1],
       /^(?:Provider finish_reason|incomplete): ([\w.-]+)$/.exec(message)?.[1],
       /: ([a-z]+(?:_[a-z]+)+)$/.exec(message)?.[1],
       LITELLM_CLASS.exec(message)?.[1],

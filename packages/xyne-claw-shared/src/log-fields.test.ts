@@ -65,3 +65,11 @@ it("a content type is printed without its parameters", () => {
   expect(mimeForLog("image/svg+xml")).toBe("image/svg+xml");
   for (const type of ["zebra.pdf:application/pdf", "zebra", undefined]) expect(mimeForLog(type)).toBe("unknown type");
 });
+
+it.each([["data plane "], ["data plane is a service that reads text\n"]])("a long message is read in little time: %j", (part) => {
+  const message = part.repeat(Math.ceil(1_000_000 / part.length));
+  const started = performance.now();
+  expect(errorForLog(message)).toBe(`${message.length} chars`);
+  expect(errorForLog(`data plane${" ".repeat(1_000_000)}`)).toBe("1000010 chars");
+  expect(performance.now() - started).toBeLessThan(2_000);
+});

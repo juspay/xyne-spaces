@@ -49,9 +49,23 @@ it("masks what names a person or signs in, and leaves the rest of the line", () 
   expect(lines[2]).toContain("claw@some-project.iam.gserviceaccount.com with pkg@1.2.3");
 });
 
+it("masks a signed token wherever it stands", () => {
+  const token = `eyJ${random(20)}.eyJ${random(40)}.${random(43)}`;
+  for (const line of [token, `token=${token}`, `x-${token} end`, `"${token}"`, `got ${token}, then`]) {
+    log.info(line);
+    expect(lines.at(-1)).not.toContain(token.slice(0, 20));
+  }
+  expect(lines[2]).toContain("x-<redacted token> end");
+});
+
+it("leaves the fields after an address with a port", () => {
+  log.info('{"url":"https://claw.internal:8443","run":"cmd1","status":502,"by":"a@b.co"}');
+  expect(lines[0]).toContain('{"url":"https://claw.internal:8443","run":"cmd1","status":502,"by":"<email>"}');
+});
+
 it("masks a long line in little time", () => {
   const started = performance.now();
-  for (const part of ["-eyJaaaaaaaa.", "a.b@", "x://a:", "a".repeat(13)]) log.info(part.repeat(20_000));
+  for (const part of ["-eyJaaaaaaaa.", "eyJ-", "a.b@", "x://a:", "a".repeat(13)]) log.info(part.repeat(20_000));
   expect(performance.now() - started).toBeLessThan(2_000);
 });
 
