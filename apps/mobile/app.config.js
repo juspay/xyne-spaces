@@ -260,7 +260,8 @@ module.exports = ({ config }) => {
        * into buildTypes.release. Two reasons: dev/sandbox are signed with the committed debug
        * keystore (the signature pin would correctly reject them), and any debug build is always
        * FLAG_DEBUGGABLE, so enforcing there could only ever block `pnpm run android:prod:debug`.
-       * Set LOTUS_INTEGRITY_ENFORCED=false to disable everywhere if a bad pin ever ships.
+       * LOTUS_INTEGRITY_ENFORCED=false disables them all. Android prebuild refuses that, and an empty
+       * installer list, unless LOTUS_INTEGRITY_LOCAL_BUILD=true marks a build that is never shipped.
        */
       lotusIntegrityEnforced:
         isProductionVariant &&
@@ -270,7 +271,7 @@ module.exports = ({ config }) => {
        * Trusted install sources. Set the variable to an empty value to disable *only* the
        * install-origin check while keeping the signature and anti-debug checks active — needed
        * to run a real release build locally, since `adb install` records no installing package:
-       *   LOTUS_INTEGRITY_ALLOWED_INSTALLERS= pnpm run prebuild:prod
+       *   LOTUS_INTEGRITY_LOCAL_BUILD=true LOTUS_INTEGRITY_ALLOWED_INSTALLERS= pnpm run prebuild:prod
        * An unset variable keeps the production default.
        */
       lotusIntegrityAllowedInstallers:

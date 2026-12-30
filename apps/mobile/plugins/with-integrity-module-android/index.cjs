@@ -11,7 +11,10 @@ const fs = require('fs');
 const { readFileIfExists } = require('../utils/fs.cjs');
 const path = require('path');
 
-const { getDefaultAndroidApplicationId } = require('../../config/variants.cjs');
+const {
+  getDefaultAndroidApplicationId,
+  isProductionLikeVariant,
+} = require('../../config/variants.cjs');
 
 const PLUGIN_TAG = '[with-integrity-module-android]';
 
@@ -78,6 +81,19 @@ function getIntegrityOptions(config) {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean);
+
+  // A store build must not lose its checks because of one leftover variable.
+  if (
+    isProductionLikeVariant(config.extra?.appVariant) &&
+    (!enforced || installers.length === 0) &&
+    process.env.LOTUS_INTEGRITY_LOCAL_BUILD !== 'true'
+  ) {
+    throw new Error(
+      `${PLUGIN_TAG} ${enforced ? 'LOTUS_INTEGRITY_ALLOWED_INSTALLERS is empty' : 'LOTUS_INTEGRITY_ENFORCED is false'}, ` +
+        `which turns off integrity checks in a ${config.extra.appVariant} release build. Unset it. For a build that ` +
+        `stays on your own device, also set LOTUS_INTEGRITY_LOCAL_BUILD=true on the command line, and never ship it.`,
+    );
+  }
 
   return { enforced, digests, installers };
 }
