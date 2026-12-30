@@ -189,7 +189,7 @@ export function clearAutoDraftGeneratingFromCallback(workspaceId: string, conver
     'autodraft-callback',
     workspaceId,
     // No user token: the change is for the conversation the draft was for.
-    () => runWithScopeParent({ kind: 'conversation', id: conversationId }, () => emailService.clearAutoDraftGenerating(conversationId)),
+    () => runWithScopeParent({ kind: 'conversation', id: conversationId }, () => emailService.clearAutoDraftGenerating(conversationId, { orThrow: true })),
   );
 }
 

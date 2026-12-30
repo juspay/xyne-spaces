@@ -235,8 +235,10 @@ export async function scheduleCapacityRetryIfNeeded(
   if (!isPlatform) return false;
   // channelId is only needed to POST the card — a channel-less automation
   // (pure API caller) must still get the silent retry.
-  if (!ctx.agentSlug || !ctx.agentOrgId || !ctx.conversationId || !ctx.senderId) return false;
-  if (interactive && !ctx.channelId) return false;
+  // An agent's own run retries in its own conversation, where its text is sealed; the session's is the Spaces thread, if any.
+  const conversationId = isAgentRunUser(ctx.senderId) ? payload.conversationId || ctx.conversationId : ctx.conversationId;
+  if (!ctx.agentSlug || !ctx.agentOrgId || !conversationId || !ctx.senderId) return false;
+  if (interactive && (!ctx.channelId || !ctx.conversationId)) return false;
 
   const retryToken = crypto.randomUUID();
   const redispatch = {
@@ -244,8 +246,7 @@ export async function scheduleCapacityRetryIfNeeded(
     task: ctx.task ?? "",
     agentSlug: ctx.agentSlug,
     orgId: ctx.agentOrgId,
-    // An agent's own run retries in its own conversation, where its text is sealed; the session's is the Spaces thread.
-    conversationId: isAgentRunUser(ctx.senderId) ? payload.conversationId ?? ctx.conversationId : ctx.conversationId,
+    conversationId,
     channelId: ctx.channelId ?? "",
     ...(ctx.runApproval ? { runApproval: ctx.runApproval } : {}),
     ...(ctx.runMessage ? { message: ctx.runMessage } : {}),
@@ -266,7 +267,8 @@ export async function scheduleCapacityRetryIfNeeded(
     ...(ctx.mode ? { mode: ctx.mode } : {}),
   };
 
-  await expectProviderRetry(retryToken, ctx.conversationId, ctx.agentSlug);
+  const stoppedIn = ctx.conversationId || conversationId;
+  await expectProviderRetry(retryToken, stoppedIn, ctx.agentSlug);
   let card: { messageId: string; spacesAppId?: string } | undefined;
   if (interactive) {
     try {
@@ -300,7 +302,7 @@ export async function scheduleCapacityRetryIfNeeded(
     automation: !!ctx.resultForwardUrl,
     redispatch,
     ...(card ? { card } : {}),
-    stoppedIn: ctx.conversationId,
+    stoppedIn,
   });
   clog.info(`[capacity-retry] scheduled token=${retryToken} interactive=${interactive} automation=${!!ctx.resultForwardUrl} conv=${ctx.conversationId}`);
   return true;

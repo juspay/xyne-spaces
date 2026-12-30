@@ -12,9 +12,11 @@ export type ClawRunResult = {
 
 /** The result as a run's saved data holds it. */
 export function savedClawResult({ status, result, resultJson, error, filesNotSent }: ClawRunResult): Record<string, unknown> {
+  // Only a finished run has an answer.
+  const answered = status === undefined || status === 'completed';
   return {
     ...(status !== undefined ? { status } : {}),
-    ...(resultJson ? { result: resultJson } : result ? { result: savedTextOf(result) } : {}),
+    ...(!answered ? {} : resultJson ? { result: resultJson } : result ? { result: savedTextOf(result) } : {}),
     ...(error ? { error: savedTextOf(error) } : {}),
     ...(filesNotSent ? { filesNotSent } : {}),
   };

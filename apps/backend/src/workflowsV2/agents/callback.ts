@@ -9,6 +9,9 @@ import { logger } from '@/utils/logger';
 import { savedClawResult, type ClawRunResult } from '@/services/clawRunResult';
 import { workflowAgentRuns } from './agent-runs';
 
+/** The attempt and turn a run is recorded for, beside its step. */
+const tryOf = ({ attempt, turn }: { attempt?: unknown; turn?: unknown }): [string, string] => [String(attempt ?? ''), String(turn ?? '')];
+
 /**
  * A stale callback answers 200, not an error. Claw did nothing wrong, and a
  * non-2xx would have its recovery worker redeliver a payload we are discarding
@@ -52,7 +55,7 @@ export async function handleWorkflowClawCallback(
   }
 
   try {
-    if (!runId || !(await workflowAgentRuns.isPending(runId, executionId, nodePath))) {
+    if (!runId || !(await workflowAgentRuns.isPending(runId, executionId, nodePath, ...tryOf(query)))) {
       logger.warn(
         `[workflows] claw-callback dropped: not a run waiting for execution=${executionId} node=${nodePath} hasRunId=${String(!!runId)}`,
       );
@@ -77,7 +80,7 @@ export async function handleWorkflowClawCallback(
     if (outcome.kind === 'early') throw new ContractError(503, { success: false, error: 'the step is not waiting yet' });
     if (outcome.kind === 'ignored') return { success: true, ignored: outcome.reason };
     // The gate is closed by now, so a run that can't be taken off the record is harmless.
-    await workflowAgentRuns.claim(runId, executionId, nodePath).catch((err: unknown) =>
+    await workflowAgentRuns.claim(runId, executionId, nodePath, ...tryOf(query)).catch((err: unknown) =>
       logger.warn(`[workflows] claw-callback: run not cleared execution=${executionId} node=${nodePath}:`, { error: err }),
     );
     return { success: true };
@@ -99,9 +102,9 @@ export async function handleWorkflowClawCallback(
 export async function waitingWorkflowRun(input: { params: unknown; query: unknown }): Promise<{ workspaceId: string }> {
   // Both checked against the route's contract before this runs.
   const params = input.params as { executionId: string };
-  const query = input.query as { runId?: string; nodePath?: unknown };
+  const query = input.query as { runId?: string; nodePath?: unknown; attempt?: unknown; turn?: unknown };
   const nodePath = typeof query.nodePath === 'string' ? query.nodePath : '';
-  const workspaceId = query.runId && nodePath ? await workflowAgentRuns.workspaceOf(query.runId, params.executionId, nodePath) : null;
+  const workspaceId = query.runId && nodePath ? await workflowAgentRuns.workspaceOf(query.runId, params.executionId, nodePath, ...tryOf(query)) : null;
   if (!workspaceId) {
     logger.warn(`[workflows] claw-callback refused: not a run waiting for execution=${params.executionId} hasRunId=${String(!!query.runId)}`);
     throw new ContractError(410, { success: false, error: 'not a waiting run' });

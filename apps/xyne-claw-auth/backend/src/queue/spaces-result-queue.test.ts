@@ -82,7 +82,7 @@ describe("a result for a waiting step", () => {
     mocks.post.mockRejectedValueOnce(new Error("no connection")).mockResolvedValueOnce(said(502));
     await expect(run()).rejects.toThrow("no connection");
     await expect(run()).rejects.toThrow("http_502");
-    for (const err of [new DataPlaneError(503, "down"), new DataPlaneError(409, "old manifest", "stale-manifest")]) {
+    for (const err of [new DataPlaneError(503, "down"), new DataPlaneError(409, "old manifest", "stale-manifest"), new DataPlaneError(404, "no route", "not found")]) {
       mocks.seal.mockRejectedValueOnce(err);
       await expect(run()).rejects.toThrow(err.message);
     }

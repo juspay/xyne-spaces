@@ -280,11 +280,13 @@ export class AutomationExecutor {
             type?: StepType;
             input?: Record<string, unknown>;
             output?: unknown;
+            agentTextIn?: string[];
           };
           initialCtx.steps[stepConfig.id] = {
             type: fromRow.type ?? stepConfig.type,
             ...(fromRow.input !== undefined ? { input: fromRow.input } : {}),
             output: (fromRow.output ?? {}) as Record<string, unknown>,
+            ...(fromRow.agentTextIn ? { agentTextIn: fromRow.agentTextIn } : {}),
           };
         }
       }

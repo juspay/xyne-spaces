@@ -120,7 +120,7 @@ export class ClawAgentProvider
     const attachments = isFirstTurn ? await readInputFiles(input.attachments, ctx) : [];
 
     const callbackUrl = buildCallbackUrl(
-      await workflowAgentRuns.registerIn(workspaceId, ctx.runtime.executionId, ctx.runtime.stepName),
+      await workflowAgentRuns.registerIn(workspaceId, ctx.runtime.executionId, ctx.runtime.stepName, String(attempt), String(input.conversation?.turn ?? '')),
       ctx.runtime.executionId,
       ctx.runtime.stepName,
       attempt,

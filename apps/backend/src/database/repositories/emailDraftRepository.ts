@@ -1,3 +1,4 @@
+import type { UnreadableString } from '@xyne/spec';
 import { DatabaseClient } from '../client';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import type { DbEmailDraft } from '@/database/db';
@@ -58,7 +59,7 @@ export class EmailDraftRepository {
   async upsertForChannelConversation(data: {
     channelId: string;
     conversationId: string;
-    draftContent: string;
+    draftContent: string | UnreadableString;
   }): Promise<DbEmailDraft> {
     if (!data.conversationId) {
       throw new Error('conversationId is required');

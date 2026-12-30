@@ -74,6 +74,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
     const sessionId = `${store.runId}:${stepName}`;
     const workspaceId = context.automation.workspaceId;
     const callbackUrl = await buildCallbackUrl(workspaceId, store.runId, stepName);
+    const waitsFor = new URL(callbackUrl).searchParams.get('runId');
 
     const agentSlug = cfg.agentSlug as string;
     // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
@@ -104,7 +105,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
         throw err;
       }
     };
-    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start });
+    throw new PauseStep(`waiting on claw agent ${agentSlug}`, { externalRef: sessionId, start, statePatch: { waitsFor } });
   }
 
   async onResume(
@@ -194,6 +195,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       { workspaceId },
     );
     const callbackUrl = await buildCallbackUrl(workspaceId, store.runId, stepName);
+    const waitsFor = new URL(callbackUrl).searchParams.get('runId');
     const visibleContext = resolveVisibleConversationContext(context);
 
     logger.info(
@@ -221,6 +223,7 @@ export class RunAgentStep extends BaseActionStep<typeof RunAgentConfigSchema, Ru
       externalRef: retrySessionId,
       start,
       statePatch: {
+        waitsFor,
         agentRetryCount: nextRetry,
         lastValidationError: validationError,
       },

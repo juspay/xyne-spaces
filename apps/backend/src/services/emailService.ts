@@ -1077,7 +1077,7 @@ export class EmailService {
     }
   }
 
-  async clearAutoDraftGenerating(conversationId: string): Promise<void> {
+  async clearAutoDraftGenerating(conversationId: string, { orThrow = false } = {}): Promise<void> {
     try {
       // The seed row is ownerless, so it is resolved above the caller's own scope.
       await clearAutoDraftSeedGenerating(this.prisma, conversationId);
@@ -1087,9 +1087,11 @@ export class EmailService {
         conversationId,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (orThrow) throw error;
     }
   }
 
+  /** Throws when the draft could not be saved: its result is sent again. */
   async persistAutoDraft(params: {
     conversationId: string;
     channelId: string;
@@ -1179,7 +1181,7 @@ export class EmailService {
         sessionId,
         error: error,
       });
-      return;
+      throw error;
     }
 
     if (sessionId && tagSession) {

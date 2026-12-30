@@ -36,7 +36,20 @@ function getQueue(): Queue<SealedJob> {
   return queue;
 }
 
-const add = (id: string, delivery: Delivery) => getQueue().add("deliver", sealJob(QUEUE_NAME, id, delivery), { jobId: id });
+/** Tried a few times: the run's end is recorded already, so nothing sends its result again. */
+async function add(id: string, delivery: Delivery): Promise<void> {
+  const data = sealJob(QUEUE_NAME, id, delivery);
+  for (let left = 3; ; left--) {
+    try {
+      await getQueue().add("deliver", data, { jobId: id });
+      return;
+    } catch (err) {
+      if (left === 0) throw err;
+      log.warn(`[spaces-result] not stored yet: ${errMsg(err)}`);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+}
 
 /**
  * Hands `result` over for delivery to `target`. A run of Spaces takes one result: while one is on its
@@ -48,7 +61,9 @@ export async function deliverSpacesResult(target: URL, result: SpacesResult, age
 }
 
 /** Whether another try may succeed. Two versions of the encryption service may disagree on the manifest for a while. */
-const mayPass = (status: number, reason?: string): boolean => status >= 500 || status === 429 || reason === "stale-manifest";
+const mayPass = (status: number, reason?: string): boolean => status >= 500 || status === 429 || reason === "stale-manifest"
+  // A data plane of the release before, without this route.
+  || (status === 404 && reason === "not found");
 
 export async function processDelivery(job: Pick<Job, "id" | "attemptsMade">, { url, result, agent }: Delivery): Promise<void> {
   const session = `session=${result.sessionId ?? "?"}`;

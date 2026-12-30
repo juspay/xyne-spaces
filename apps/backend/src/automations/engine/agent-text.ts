@@ -45,7 +45,8 @@ export function assertKept(context: AutomationContext, segments: readonly string
   const [stepId = '', part, field = ''] = segments;
   const step = context.steps[stepId];
   if (!step?.agentTextIn?.length) return;
-  const noReply = part === 'output' && step.type === 'TRIGGER_WEBHOOK' && step.agentTextIn.includes('body') && ['responseBody', 'responseJson'].includes(field);
+  // A GET sends no body, and its reply is kept as usual.
+  const noReply = part === 'output' && step.type === 'TRIGGER_WEBHOOK' && step.input?.['method'] !== 'GET' && step.agentTextIn.includes('body') && ['responseBody', 'responseJson'].includes(field);
   if (noReply || (part === 'input' && step.agentTextIn.includes(field))) throw new Error(agentTextNotKept(segments.join('.')));
 }
 

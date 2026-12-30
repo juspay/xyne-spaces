@@ -615,14 +615,15 @@ async function tellWaitingStep(state: RunRecoveryState, error: string): Promise<
     .catch((err) => log.error(`[run-recovery] root=${state.rootSessionId} the waiting step wasn't told: ${errMsg(err)}`));
 }
 
-async function markExhausted(state: RunRecoveryState, reason: string): Promise<void> {
+/** `reported`: the run's own failure came in, and whoever took it tells the waiting step, unless a capacity retry goes on. */
+async function markExhausted(state: RunRecoveryState, reason: string, reported = false): Promise<void> {
   state.status = "exhausted";
   state.lastError = reason;
   state.retryScheduled = false;
   await saveState(state);
   await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
   await endRows(state, reason);
-  await tellWaitingStep(state, "The run ended without an answer.");
+  if (!reported) await tellWaitingStep(state, "The run ended without an answer.");
 
   // Recovery gave up, so no result will come: a Brain build run ends here (R17), and Spaces stops
   // the batch it left unfinished (brain-card.ts checks it is the conversation's current build run).
@@ -880,7 +881,7 @@ async function dispatchRetry(rootSessionId: string, reason: string, scheduledAt?
           return;
         }
         const isInteractiveApproval = state.sessionContext.responseMode !== "conversation";
-        if (isOneShotScheduledConversation(state.dispatchPayload.conversationId) || isInteractiveApproval) {
+        if (isOneShotScheduledConversation(state.dispatchPayload.conversationId) || isInteractiveApproval || isAgentRunUser(state.dispatchPayload.userId)) {
           // Scheduled run colliding with its own still-running original, OR an
           // approval-mode twin tag (the FIFO's redispatch is conversation-mode
           // only and would drop/miscontextualize it): defer a full-payload
@@ -1085,7 +1086,9 @@ async function rearmRunningRecoveries(): Promise<void> {
         // marked completed. This is the direct fix for the boot re-arm
         // resurrecting completed runs (2026-06-11).
         if (await finishedRun(state)) {
-          if (age > MAX_REARM_AGE_MS) {
+          // A step of Spaces still waits for its answer, however old.
+          const { resultForwardUrl } = state.sessionContext;
+          if (age > MAX_REARM_AGE_MS && !(resultForwardUrl && spacesResultRoute(resultForwardUrl))) {
             await markCompleted(state);
             expired++;
           } else {
@@ -1104,6 +1107,7 @@ async function rearmRunningRecoveries(): Promise<void> {
           state.lastError = `stale on startup re-arm (heartbeat ${Math.round(age / 60000)}m old) — not resurrected`;
           await saveState(state);
           await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
+          await tellWaitingStep(state, "The run ended without an answer.");
           expired++;
           continue;
         }
@@ -1302,7 +1306,7 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
       return { retried: false, exhausted: true, rootSessionId, retriesUsed: state.retriesUsed, maxRetries: state.maxRetries, terminalDrop: true };
     }
     // Re-dispatch (replaying the FULL original payload) rather than queue into
-    // the mid-run FIFO, for the two cases that FIFO can't serve:
+    // the mid-run FIFO, for the cases that FIFO can't serve:
     //   - one-shot scheduled convIds — no inbound message ever drains that FIFO.
     //   - approval-mode Digital Twin runs — enqueueLockContentionRun /
     //     redispatchQueuedMessage rebuild a CONVERSATION-mode context, so a twin
@@ -1312,8 +1316,9 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
     //     thread was silently DROPPED (marked completed, never retried, no
     //     draft). Deferred re-dispatch keeps the twin-safe payload and lets the
     //     tag deliver once the lock frees — fast, since the holder is a live run.
+    //   - an agent's own runs: their conversation is private to the run, and no message in it drains that FIFO.
     const isInteractiveApproval = state.sessionContext.responseMode !== "conversation";
-    if (isOneShotScheduledConversation(state.dispatchPayload.conversationId) || isInteractiveApproval) {
+    if (isOneShotScheduledConversation(state.dispatchPayload.conversationId) || isInteractiveApproval || isAgentRunUser(state.dispatchPayload.userId)) {
       await removeWatchdog(state.rootSessionId, state.activeSessionId).catch(() => {});
       const delayMs = isInteractiveApproval ? INTERACTIVE_LOCK_RETRY_DELAY_MS : LOCK_CONTENTION_RETRY_DELAY_MS;
       if (await deferLockContentionRetry(state, delayMs)) {
@@ -1345,7 +1350,7 @@ export async function handleRunCompletion(sessionId: string, status: "completed"
   state.lastHeartbeatAt = Date.now();
 
   if (state.retriesUsed >= state.maxRetries) {
-    await markExhausted(state, error ?? "run failed");
+    await markExhausted(state, error ?? "run failed", true);
     return { retried: false, exhausted: true, rootSessionId, retriesUsed: state.retriesUsed, maxRetries: state.maxRetries };
   }
 

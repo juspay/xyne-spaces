@@ -56,7 +56,11 @@ export async function handleClawCallback(
 
     // Only on a step that still waits, as it was read: one that failed, was cancelled, took this answer or
     // was asked again meanwhile keeps its own record.
-    const { count } = await db.workflowStep.updateMany({
+    const data = parseRowData(row?.data);
+    // The step names the run it waits for (run-agent.step.ts): an earlier try's result isn't the retry's.
+    const isCurrent = data['waitsFor'] === runId;
+    const stored = isCurrent && 'agentRawResult' in data;
+    const { count } = !isCurrent || stored ? { count: 0 } : await db.workflowStep.updateMany({
       where: {
         workflowExecutionId: executionId,
         stepName,
@@ -64,10 +68,19 @@ export async function handleClawCallback(
         updatedAt: row?.updatedAt,
         workflowExecution: { status: 'EXTERNAL_WAIT' },
       },
-      data: { data: JSON.stringify({ ...parseRowData(row?.data), agentRawResult: payload }) },
+      data: { data: JSON.stringify({ ...data, agentRawResult: payload }) },
     });
     // One resume per dispatched run, however often its result comes.
-    if (count > 0) await automationQueue.enqueueRun({ executionId }, { jobId: `claw-result-${runId}` });
+    if (count > 0 || stored) await automationQueue.enqueueRun({ executionId }, { jobId: `claw-result-${runId}` });
+
+    // Another delivery of it was faster: this one is sent again, and finds it stored.
+    if (isCurrent && !stored && count === 0) {
+      const now = await db.workflowStep.findUnique({
+        where: { workflowExecutionId_stepName: { workflowExecutionId: executionId, stepName } },
+        select: { status: true, workflowExecution: { select: { status: true } } },
+      });
+      if (now?.status === 'EXTERNAL_WAIT' && now.workflowExecution.status === 'EXTERNAL_WAIT') throw new Error('the step changed while its result was stored');
+    }
 
     // Last: until the result is stored and the run resumes, the same result may be sent again.
     await agentRuns.claim(runId, executionId, stepName).catch((err: unknown) =>
