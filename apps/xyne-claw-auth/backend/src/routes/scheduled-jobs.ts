@@ -107,14 +107,28 @@ function readWorkspaceCookie(req: Request): string | undefined {
 
 const DAY_SECONDS = 24 * 60 * 60;
 
-/** Whether `cron` has two runs less than `minutes` apart, taking each day as followed by another. Throws when it isn't a cron. */
+/** Whether `cron` can run on two dates in a row (looked up over the next 100 dates it runs on). */
+function runsOnNeighbouringDays(cron: string): boolean {
+  const dates = parseExpression(`0 0 ${cron.split(/\s+/).slice(-3).join(" ")}`, { tz: "Asia/Kolkata" });
+  let previous = dates.next().getTime();
+  for (let i = 0; i < 100; i++) {
+    const date = dates.next().getTime();
+    if (date - previous <= DAY_SECONDS * 1000) return true;
+    previous = date;
+  }
+  return false;
+}
+
+/** Whether `cron` has two runs less than `minutes` apart. Throws when it isn't a cron. */
 function firesCloserThan(cron: string, minutes: number): boolean {
   const parsed = parseExpression(cron, { tz: "Asia/Kolkata" });
   parsed.next();
   const { hour, minute, second } = parsed.fields;
   const all = hour.flatMap((h) => minute.flatMap((m) => second.map((s) => h * 3600 + m * 60 + s)));
   const times = [...new Set(all)].sort((a, b) => a - b);
-  return times.some((t, i) => (times[i + 1] ?? times[0]! + DAY_SECONDS) - t < minutes * 60);
+  const min = minutes * 60;
+  if (times.some((t, i) => i > 0 && t - times[i - 1]! < min)) return true;
+  return times[0]! + DAY_SECONDS - times.at(-1)! < min && runsOnNeighbouringDays(cron);
 }
 
 function validateCronExpression(

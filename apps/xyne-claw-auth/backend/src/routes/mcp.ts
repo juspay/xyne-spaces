@@ -382,7 +382,8 @@ async function postAgentCallProposal(
     ? null
     : await agentRunRepository.findBySessionId(context.sessionId).catch(() => null);
   const conversationId = runContext?.conversationId ?? fallbackRun?.conversationId ?? undefined;
-  const channelId = runContext?.channelId ?? fallbackRun?.channelId ?? undefined;
+  // A browser chat isn't in its row's channel, it was only opened there.
+  const channelId = runContext?.channelId ?? (fallbackRun?.triggerSource === "chat" ? undefined : fallbackRun?.channelId) ?? undefined;
   if (!conversationId || !channelId) {
     return "propose-agent-call failed: current Spaces conversation/channel context is unavailable.";
   }
