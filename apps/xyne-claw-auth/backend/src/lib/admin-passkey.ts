@@ -8,9 +8,10 @@
  * header: base64url JSON { challenge, assertion }. The data plane checks it (devices.rs
  * admin-confirm) and uses the challenge once; claw-auth only relays it.
  */
+import crypto from "node:crypto";
 import type { Request } from "express";
 import { DataPlaneError, deviceCall } from "./data-plane.js";
-import { HttpError } from "./http.js";
+import { badRequest, HttpError } from "./http.js";
 import { PasskeyProof } from "./passkey-proof.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 
@@ -19,6 +20,26 @@ import { verifiedUser } from "../middleware/require-auth.js";
  * admin's doesn't: claw-auth keeps who they are, so its route checks that first.
  */
 export type AdminActionRole = "org-admin" | "agent-admin";
+
+/** The most people or things one approval takes. */
+export const MAX_LIST = 100;
+
+/** People of a list changed at the same time. */
+export const LIST_CONCURRENCY = 5;
+
+/** One approval of a change to several: how many, and the SHA-256 of their sorted ids, one per line (browser/device.ts listTarget). */
+export const listTarget = (ids: readonly string[]): string =>
+  `${ids.length} ${crypto.createHash("sha256").update([...ids].sort().join("\n")).digest("hex")}`;
+
+/** The list a request sends in `field`: ids, each once and at most MAX_LIST. */
+export function listOf(body: unknown, field: string): string[] {
+  const sent = (body as Record<string, unknown> | undefined)?.[field];
+  const ids = Array.isArray(sent) ? sent.map((v) => (typeof v === "string" ? v.trim() : "")) : [];
+  if (ids.length === 0 || ids.some((v) => !v || /[\r\n]/.test(v))) throw badRequest(`${field} must be a list of ids`);
+  if (ids.length > MAX_LIST) throw badRequest(`At most ${MAX_LIST} people at a time. Choose fewer.`);
+  if (new Set(ids).size !== ids.length) throw badRequest("Someone is on the list twice.");
+  return ids;
+}
 
 export const ADMIN_PASSKEY_HEADER = "x-claw-admin-passkey";
 

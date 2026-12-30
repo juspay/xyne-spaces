@@ -28,22 +28,27 @@ const m = vi.hoisted(() => {
     asked: [] as Approval[],
     rows: {} as Record<string, Row>,
     listed: new Set<string>(),
+    audited: [] as string[],
+    /** The person whose change fails while it runs. */
+    fails: "",
   };
+  const failing = (arg = "") => { if (state.fails && arg.includes(state.fails)) throw new Error("database down"); };
   /** A model or repository: `find…` answers the row in state.rows, anything that changes is written down. */
   const table = (name: string) =>
     new Proxy({}, {
-      get: (_t, method) => async () => {
+      get: (_t, method) => async (arg?: unknown) => {
         const op = String(method);
-        if (op === "findMany") return state.rows[`${name}s`] ? [state.rows[`${name}s`]] : [];
+        if (op === "findMany") return state.rows[`${name}s`] ? [state.rows[`${name}s`]].flat() : [];
         if (op.startsWith("list")) return [];
         if (op.startsWith("find")) return state.rows[name] ?? null;
         if (op.startsWith("count")) return op === "count" ? 2 : 0;
+        failing(JSON.stringify(arg));
         state.writes.push(`${name}.${op}`);
         return { count: 1, ...state.rows[name] };
       },
     });
   const tables = () => new Proxy({} as Row, { get: (_t, name) => (name === "then" ? undefined : name === "$transaction" ? async (all: unknown[]) => Promise.all(all) : table(String(name))) });
-  const write = (name: string, result: unknown = {}) => async () => { state.writes.push(name); return result; };
+  const write = (name: string, result: unknown = {}) => async (arg?: unknown) => { failing(JSON.stringify(arg)); state.writes.push(name); return result; };
   return { stub, state, table, tables, write };
 });
 const { state } = m;
@@ -81,7 +86,10 @@ vi.mock("../lib/data-plane.js", () => {
   });
 });
 vi.mock("../services/adminDigitalTwinControl.js", () => ({
-  AdminDigitalTwinControlError: class extends Error {},
+  AdminDigitalTwinControlError: class extends Error {
+    constructor(message: string, readonly status: number, readonly code: string) { super(message); }
+  },
+  parseAdminBackfillWindow: () => ({}),
   adminEnableDigitalTwin: m.write("twin.enable", { backfillJobIds: [] }),
   adminDisableDigitalTwin: m.write("twin.disable"),
   adminStartDigitalTwinBackfill: m.write("twin.backfill"),
@@ -90,13 +98,13 @@ vi.mock("../services/adminDigitalTwinControl.js", () => ({
 vi.mock("../lib/connector-credentials.js", () => ({ connectorBox: () => ({}), connectorIntake: async () => ({}), sealTypedConnector: m.write("sealTypedConnector") }));
 vi.mock("../lib/llm-endpoints.js", () => m.stub({ setOrgCustomLlmEndpoints: m.write("setOrgCustomLlmEndpoints") }));
 vi.mock("../lib/users-jit.js", () => m.stub({
-  findUserByAnyId: async () => ({ id: "user-2", orgId: "org-1", email: "two@example.com" }),
+  findUserByAnyId: async (id: string) => (id === "nobody" ? null : { id: id.startsWith("user-") ? id : "user-2", orgId: "org-1", email: "two@example.com" }),
   resolveCanonicalUserIdOrSelf: async (id: string) => id,
 }));
 vi.mock("../lib/connector-visibility.js", () => m.stub({ isBuiltInConnector: () => false, isUsableInOrg: () => true, isVisibleInOrg: () => true, clearConnectorTools: async () => undefined }));
 vi.mock("../lib/connector-availability.js", () => m.stub({ orgCredentialsFallBack: () => true }));
 vi.mock("../mcp/connector-definitions.js", () => m.stub());
-vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
+vi.mock("../lib/audit.js", () => ({ writeAuditLog: async (row: { targetId: string }) => void state.audited.push(row.targetId) }));
 vi.mock("../acl/guard.js", () => m.stub());
 vi.mock("../acl/principal.js", async (original) => ({ ...(await original<object>()), principalOf: () => ({ kind: "user", userId: "admin-1", ids: ["admin-1"], orgId: "org-1" }) }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }) }));
@@ -178,8 +186,8 @@ const CASES: Case[] = [
   ["backfill someone's twin", adminDigitalTwinRouter, "POST /users/:userId/backfill", { params: twin, body: { backfill: window } }, org("digital-twin-backfill", `user-2 ${window.from} ${window.to}`), { user: { id: "user-2" } }],
   ["approve a request for an agent", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global agent helper"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "agent", agentId: "agent-1" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
   ["approve a request for a skill", agentsRouter, "POST /requests/:requestId/approve", { params: { requestId: "req-1" } }, agentAdmin("request-approve", "push_to_global skill report"), { agentRequestRepository: { id: "req-1", status: "pending", requestType: "push_to_global", targetType: "skill", skillId: "skill-1" }, skillRepository: { id: "skill-1", orgId: "org-1", slug: "report" } }],
-  ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `helper codex ${sha256("agent-2 agent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
-  ["add another person's agent to one's own shared key", settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, agentAdmin("shared-key-share", `own codex ${sha256("agent-2")}`), { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" } }],
+  ["add another person's agent to an agent's shared key", agentsRouter, "POST /:slug/provider-credentials/:provider/share", { params: { slug: "helper", provider: "codex" }, body: { agentIds: ["agent-2", "agent-3"] } }, org("shared-key-share", `helper codex 2 ${sha256("agent-2\nagent-3")}`), { agentProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" }, agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper" } }],
+  ["add another person's agent to one's own shared key", settingsRouter, "POST /provider-credentials/:provider/share", { params: { provider: "codex" }, body: { agentIds: ["agent-2"] } }, agentAdmin("shared-key-share", `own codex 1 ${sha256("agent-2")}`), { user: { orgId: "org-1" }, userProviderCredentials: { sharedCredentialId: "key-1" }, sharedProviderCredentialRepository: SHARED_KEY, agents: { ownerUserId: "user-2" }, agent: { id: "agent-2", orgId: "org-1", ownerUserId: "user-2", slug: "two" } }],
   ["delete another person's agent", agentsRouter, "DELETE /:slug", { params: { slug: "helper" } }, agentAdmin("agent-delete", "helper"), { agentRepository: { id: "agent-1", orgId: "org-1", slug: "helper", name: "Helper", ownerUserId: "user-2" } }],
   ["delete another person's skill", skillsRouter, "DELETE /:slug", { params: { slug: "report" } }, agentAdmin("skill-delete", "report"), { skillRepository: { id: "skill-1", orgId: "org-1", slug: "report", ownerUserId: "user-2" } }],
   ["change another person's connector", serversRouter, "POST /", { body: CONNECTOR }, org("mcp-connector-edit", "acme"), { mcpServer: { id: "server-1", type: "acme", custom: { orgId: "org-1", ownerUserId: "user-2", updatedAt: new Date() } } }],
@@ -194,7 +202,7 @@ const CASES: Case[] = [
 ];
 
 beforeEach(() => {
-  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set() });
+  Object.assign(state, { writes: [], asked: [], approval: undefined, rows: {}, listed: new Set(), audited: [], fails: "" });
 });
 
 describe("an admin's change", () => {
@@ -211,6 +219,70 @@ describe("an admin's change", () => {
     expect(approved.status, JSON.stringify(approved.body)).toBeLessThan(300);
     expect(state.writes).not.toEqual([]);
     expect(state.asked).toEqual([approval, approval]);
+  });
+});
+
+describe("a change to several people", () => {
+  const LIST = `2 ${sha256("user-2\nuser-3")}`;
+  const members = { route: "POST /:id/members/list", params: { id: "org-1" }, rows: { orgMember: { leftAt: new Date() } } };
+  const add = (people: unknown, role = "MEMBER", approval?: Approval, query = {}) => {
+    state.rows = members.rows;
+    return call(organizationsRouter, members.route, { params: members.params, body: { people, role }, query }, approval);
+  };
+  const twins = (change: string, userIds: unknown, approval?: Approval, extra: Row = {}) => {
+    state.rows = { users: [{ id: "user-2", name: "Two", digitalTwinEnabled: true }, { id: "user-3", name: "Three", digitalTwinEnabled: change !== "backfill" || !extra["off"] }] as unknown as Row };
+    return call(adminDigitalTwinRouter, "POST /users/list", { body: { change, userIds, ...extra } }, approval);
+  };
+  const dates = `${window.from} ${window.to}`;
+  const both = ["user-3", "user-2"];
+
+  it.each([
+    ["add members", (a?: Approval, who = both) => add(who, "MEMBER", a), org("org-member-add-list", `MEMBER ${LIST}`)],
+    ["turn on twins", (a?: Approval, who = both) => twins("enable", who, a), org("digital-twin-enable-list", LIST)],
+    ["turn on twins with a backfill", (a?: Approval, who = both) => twins("enable", who, a, { backfill: window }), org("digital-twin-enable-list", `${LIST} ${dates}`)],
+    ["turn off twins", (a?: Approval, who = both) => twins("disable", who, a), org("digital-twin-disable-list", LIST)],
+    ["backfill twins", (a?: Approval, who = both) => twins("backfill", who, a, { backfill: window }), org("digital-twin-backfill-list", `${LIST} ${dates}`)],
+  ])("%s: one approval of exactly these people and this change", async (_name, send, approval) => {
+    expect(await send()).toMatchObject({ status: 403, body: { error: "admin-passkey-required" } });
+    const other = `2 ${sha256("user-2\nuser-4")}`;
+    expect((await send({ ...approval, target: approval.target.replace(LIST, other) })).status).toBe(403);
+    expect((await send({ ...approval, action: "digital-twin-other-list" })).status).toBe(403);
+    expect(state.writes).toEqual([]);
+
+    expect(await send(approval)).toMatchObject({ status: 200, body: { data: { results: [{ id: "user-3", ok: true }, { id: "user-2", ok: true }] } } });
+    expect(state.audited.sort()).toEqual(["user-2", "user-3"]);
+
+    // One fails while it runs: the other goes on, and only what happened is written down.
+    Object.assign(state, { audited: [], fails: "user-3" });
+    expect(await send(approval)).toMatchObject({ status: 200, body: { data: { results: [{ id: "user-3", ok: false, error: expect.any(String) }, { id: "user-2", ok: true }] } } });
+    expect(state.audited).toEqual(["user-2"]);
+  });
+
+  it("changes nothing, and asks for no passkey, when one of them can't be changed or the list isn't one", async () => {
+    const many = Array.from({ length: 101 }, (_, i) => `user-${i}`);
+    expect(await add(["user-2", "nobody"])).toMatchObject({ status: 409, body: { error: expect.stringContaining("Nobody was added. nobody:") } });
+    expect((await add(["user-2", "two@example.com"])).status).toBe(409);
+    expect(await twins("enable", [...both, "user-9"])).toMatchObject({ status: 404 });
+    expect(await twins("backfill", both, undefined, { backfill: window, off: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining("Three") } });
+    for (const list of [undefined, [], "user-2", [3], ["user-2", "user-2"], many]) {
+      expect((await add(list)).status).toBe(400);
+      expect((await twins("disable", list)).status).toBe(400);
+    }
+    expect((await add(many)).body["error"]).toBe("At most 100 people at a time. Choose fewer.");
+    expect((await twins("reset", both)).status).toBe(400);
+    expect(state.asked).toEqual([]);
+    expect(state.writes).toEqual([]);
+  });
+
+  it("adds admins only once all of them are on the org's list of admins", async () => {
+    expect(await add(both, "ADMIN", undefined, { check: "1" })).toMatchObject({ status: 200, body: { data: { userIds: both } } });
+    state.listed = new Set(["user-2"]);
+    expect((await add(both, "ADMIN")).status).toBe(409);
+    expect(state.writes).toEqual([]);
+    state.listed.add("user-3");
+    expect((await add(both, "ADMIN")).status).toBe(200);
+    expect(state.asked).toEqual([]);
+    expect(state.audited.sort()).toEqual(["user-2", "user-3"]);
   });
 });
 

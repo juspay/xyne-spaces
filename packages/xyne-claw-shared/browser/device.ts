@@ -75,6 +75,17 @@ export const PASSKEY_SETUP_FAILURES = {
  */
 export type AdminAction = { role: "org-admin" | "agent-admin"; action: string; target: string; words: string };
 
+/** One approval of an admin's change to several people or things: how many, and the SHA-256 of their sorted ids, one per line. */
+export async function listTarget(ids: readonly string[]): Promise<string> {
+  return `${ids.length} ${await sha256Hex([...ids].sort().join("\n"))}`;
+}
+
+/** The most one approval takes (claw-auth lib/admin-passkey.ts MAX_LIST). */
+export const MAX_APPROVED_LIST = 100;
+
+/** What happened to each person of an approved list. */
+export type ListResult = { id: string; ok: boolean; error?: string };
+
 /** Why an admin's change wasn't approved with their passkey, in words. */
 export const ADMIN_ACTION_FAILURES: Readonly<Record<string, string>> = {
   ...PASSKEY_SETUP_FAILURES,
@@ -562,6 +573,12 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const action = `org-admin-${change}`;
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
+    },
+    /** Add several people as admins with one approval, which names the list (listTarget). */
+    addOrgAdmins: async (user: User, org: string, targets: string[]) => {
+      const action = "org-admin-add-list";
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, targets }, [org, action, await listTarget(targets)]);
+      return api("admins-change", { action, targets, ...proof }, OrgAdminList);
     },
     /** Whose runs may push from a sandbox in the user's org: addresses, and `*@domain` for a whole domain. */
     pushAllowed: () => api("push-allowed", {}, PushAllowedList),

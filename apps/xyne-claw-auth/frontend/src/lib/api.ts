@@ -22,7 +22,8 @@ import {
   removedFileTexts,
   clawOrg,
   forgetClawOrg,
-  sha256Hex,
+  listTarget,
+  type ListResult,
   aimAtRow,
   withSealedTexts,
   type NewTextRow,
@@ -1603,6 +1604,25 @@ function twinChange(action: keyof typeof TWIN_WORDS, person: AdminTwinPerson, ba
   const window = backfill ? ` ${backfill.from} ${backfill.to}` : "";
   const dates = backfill ? ` (memories from ${backfill.from.slice(0, 10)} to ${backfill.to.slice(0, 10)})` : "";
   return { role: "org-admin", action, target: `${person.id}${window}`, words: `${TWIN_WORDS[action]} ${person.name}${dates}` };
+}
+
+/** The same change for several people, with one approval of the list; what happened to each. */
+export async function adminChangeDigitalTwins(
+  userId: string,
+  change: "enable" | "disable" | "backfill",
+  people: AdminTwinPerson[],
+  backfill: AdminDigitalTwinBackfillWindow | null,
+): Promise<ListResult[]> {
+  const userIds = people.map((p) => p.id);
+  const list = { id: await listTarget(userIds), name: `${people.length} people: ${people.map((p) => p.name).join(", ")}` };
+  const approved = twinChange(`digital-twin-${change}`, list, backfill);
+  const data = await adminRequest<{ success: boolean; data: { results: ListResult[] } }>(
+    userId,
+    { ...approved, action: `${approved.action}-list` },
+    `${AUTH_API_URL}/api/v1/admin/digital-twin/users/list`,
+    { method: "POST", body: JSON.stringify({ change, userIds, ...(backfill ? { backfill } : {}) }) },
+  );
+  return data.data.results;
 }
 
 export async function adminEnableDigitalTwinForUser(
@@ -3214,7 +3234,7 @@ async function approvedShare<T extends object>(url: string, userId: string, key:
   const change: AdminAction = {
     role: key.role,
     action: "shared-key-share",
-    target: `${key.name} ${await sha256Hex(payload.agentIds.join(" "))}`,
+    target: `${key.name} ${await listTarget(payload.agentIds)}`,
     words: `share this key with ${payload.agentIds.length === 1 ? "the agent" : `the ${payload.agentIds.length} agents`} you chose`,
   };
   const { data: step } = await adminRequest<{ success: boolean; data: T | ShareStep }>(userId, change, url, { method: "POST", body: JSON.stringify(payload) });

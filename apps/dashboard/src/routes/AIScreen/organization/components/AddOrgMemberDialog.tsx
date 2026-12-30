@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useClawOrganizationMembers } from '@/hooks/useClawOrganization';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { searchClawUsers } from '@/services/claw/clawAuthAgentsService';
+import { MAX_APPROVED_LIST } from '../../../../../../../packages/xyne-claw-shared/browser/device';
 import type { ClawUser } from '@/services/claw/clawAuthAgentTypes';
 import type { AddableOrgRole } from '@/services/claw/clawOrgTypes';
 import { V2Dialog } from '../../library/shared/primitives/V2Dialog';
@@ -20,7 +21,8 @@ interface AddOrgMemberDialogProps {
   onOpenChange: (open: boolean) => void;
   orgId: string;
   saving: boolean;
-  onAdd: (users: ClawUser[], role: AddableOrgRole) => Promise<void>;
+  /** Answers who couldn't be added: they stay selected. */
+  onAdd: (users: ClawUser[], role: AddableOrgRole) => Promise<ClawUser[]>;
 }
 
 const MEMBER_MATCH_LIMIT = 100;
@@ -79,9 +81,9 @@ export function AddOrgMemberDialog({
 
   const commit = async (): Promise<void> => {
     if (selected.length === 0) return;
-    await onAdd(selected, role);
-    setSelected([]);
-    onOpenChange(false);
+    const left = await onAdd(selected, role);
+    setSelected(left);
+    if (left.length === 0) onOpenChange(false);
   };
 
   return (
@@ -95,7 +97,7 @@ export function AddOrgMemberDialog({
       footer={
         <Button
           onClick={() => void commit()}
-          disabled={selected.length === 0}
+          disabled={selected.length === 0 || selected.length > MAX_APPROVED_LIST}
           loading={saving}
           className='px-6 disabled:pointer-events-auto disabled:cursor-not-allowed'
           data-track-category='Claw Organization'
@@ -172,8 +174,13 @@ export function AddOrgMemberDialog({
 
       {selected.length > 0 && (
         <p className='text-xs leading-4 text-muted-foreground'>
-          {selected.length} selected — they&apos;ll be added as{' '}
-          {role === 'ADMIN' ? 'admins' : 'members'}.
+          {selected.length} selected, to be added as {role === 'ADMIN' ? 'admins' : 'members'}:{' '}
+          {selected.map(entry => entry.name || entry.email).join(', ')}
+        </p>
+      )}
+      {selected.length > MAX_APPROVED_LIST && (
+        <p className='text-xs leading-4 text-destructive'>
+          Add at most {MAX_APPROVED_LIST} people at a time.
         </p>
       )}
     </V2Dialog>

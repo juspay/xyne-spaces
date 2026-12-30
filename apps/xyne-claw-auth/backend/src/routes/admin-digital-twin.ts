@@ -1,7 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { errMsg } from "../lib/errors.js";
 import { HttpError, pausedFor } from "../lib/http.js";
-import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { LIST_CONCURRENCY, listOf, listTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
+import { mapWithConcurrency } from "../lib/concurrency.js";
+import { writeAuditLog } from "../lib/audit.js";
 import { Router, type Request, type Response } from "express";
 import { prisma } from "../db.js";
 import { requireOrgAdmin, getRequesterId, getOrgId } from "../middleware/agent-acl.js";
@@ -15,6 +17,7 @@ import {
   adminDisableDigitalTwin,
   adminEnableDigitalTwin,
   adminStartDigitalTwinBackfill,
+  parseAdminBackfillWindow,
   summarizeAdminBackfill,
   type AdminBackfillWindowInput,
 } from "../services/adminDigitalTwinControl.js";
@@ -221,6 +224,57 @@ router.post("/users/:userId/backfill", guard({ who: ["user"], params: { userId: 
       to: backfill.to,
     });
     res.json({ success: true, data: result });
+  } catch (error) {
+    sendControlError(res, error);
+  }
+});
+
+const LIST_CHANGES = ["enable", "disable", "backfill"] as const;
+
+/**
+ * The same change for several people, with one approval. Body: { change, userIds, backfill? }.
+ * Nothing is changed unless all are in the org and may be changed so; then each is changed on their
+ * own, and the answer says for whom it worked.
+ */
+router.post("/users/list", guard({ who: ["user"], check: org.admin }), pausedFor("memory-curation-paused", (req) => !!(req.body as { backfill?: unknown } | undefined)?.backfill), async (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as { change?: unknown; backfill?: unknown };
+    const change = LIST_CHANGES.find((c) => c === body.change);
+    if (!change) throw new AdminDigitalTwinControlError("change must be enable, disable or backfill", 400, "INVALID_CHANGE");
+    const userIds = listOf(body, "userIds");
+    const backfill = change === "disable" ? null : parseBackfill(body.backfill, change === "backfill");
+    if (backfill) parseAdminBackfillWindow(backfill);
+
+    const orgId = getOrgId(req) ?? "";
+    const users = orgId ? await prisma.user.findMany({ where: { id: { in: userIds }, orgId }, select: { id: true, name: true, digitalTwinEnabled: true } }) : [];
+    if (users.length !== userIds.length) throw new AdminDigitalTwinControlError("Nothing was changed: someone on the list isn't in your organization. Reload the page.", 404, "USER_NOT_FOUND");
+    const off = change === "backfill" ? users.filter((u) => !u.digitalTwinEnabled) : [];
+    if (off.length > 0) {
+      throw new AdminDigitalTwinControlError(`Nothing was changed: turn on the Digital Twin of ${off.map((u) => u.name).join(", ")} first.`, 409, "DIGITAL_TWIN_DISABLED");
+    }
+    await requireAdminPasskey(req, `digital-twin-${change}-list`, twinTarget(listTarget(userIds), backfill));
+
+    const actorUserId = getRequesterId(req);
+    const results = await mapWithConcurrency(userIds, LIST_CONCURRENCY, async (userId) => {
+      try {
+        if (change === "enable") await adminEnableDigitalTwin({ userId, backfill: backfill ?? null });
+        else if (change === "disable") await adminDisableDigitalTwin(userId);
+        else await adminStartDigitalTwinBackfill({ userId, backfill: backfill! });
+      } catch (error) {
+        log.error("Admin Digital Twin control failed", { targetUserId: userId, error: errMsg(error) });
+        return { id: userId, ok: false, error: error instanceof AdminDigitalTwinControlError ? error.message : "Something went wrong. Try again." };
+      }
+      await writeAuditLog({
+        ...(actorUserId ? { actorUserId } : {}),
+        eventType: "AGENT_CONFIG_UPDATED",
+        targetId: userId,
+        description: `Org admin action on the Digital Twin of ${userId}: ${change}`,
+        metadata: { kind: "digitalTwin", action: change, ...(backfill ? { from: new Date(backfill.from).toISOString(), to: backfill.to ? new Date(backfill.to).toISOString() : null } : {}) },
+      });
+      return { id: userId, ok: true };
+    });
+    log.info("Org admin changed Digital Twins", { actorUserId, change, people: results.length, failed: results.filter((r) => !r.ok).length });
+    res.json({ success: true, data: { results } });
   } catch (error) {
     sendControlError(res, error);
   }

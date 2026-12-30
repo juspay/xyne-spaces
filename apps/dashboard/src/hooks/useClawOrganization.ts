@@ -8,6 +8,7 @@ import {
 import { useAuth } from './useAuth';
 import {
   addClawOrganizationMember,
+  addClawOrganizationMembers,
   getClawOrganization,
   listClawOrganizationSurfaces,
   listClawOrganizations,
@@ -151,18 +152,29 @@ const useInvalidateClawOrganization = (orgId: string) => {
   };
 };
 
-export const useAddClawOrganizationMember = (
+/** Add these people: one as before, several with one approval. Who couldn't be added, and why. */
+export const useAddClawOrganizationMembers = (
   orgId: string,
 ): UseMutationResult<
-  void,
+  { id: string; error: string }[],
   Error,
-  { person: { id: string; name: string }; role: AddableOrgRole }
+  { people: { id: string; name: string }[]; role: AddableOrgRole }
 > => {
   const { user } = useAuth();
   const invalidate = useInvalidateClawOrganization(orgId);
   return useMutation({
-    mutationFn: ({ person, role }) => addClawOrganizationMember(orgId, person, role, user!.id),
-    onSuccess: invalidate,
+    mutationFn: async ({ people, role }) => {
+      const [only] = people;
+      if (only && people.length === 1) {
+        await addClawOrganizationMember(orgId, only, role, user!.id);
+        return [];
+      }
+      const results = await addClawOrganizationMembers(orgId, people, role, user!.id);
+      return results
+        .filter(result => !result.ok)
+        .map(({ id, error }) => ({ id, error: error ?? 'Try again.' }));
+    },
+    onSettled: invalidate,
   });
 };
 

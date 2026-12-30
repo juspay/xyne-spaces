@@ -17,7 +17,10 @@
 import { Router, type Request, type Response } from "express";
 import { asyncHandler, ok, badRequest, unauthorized, forbidden, notFound, conflict, HttpError } from "../lib/http.js";
 import { forgetOrgAdmins, getRequesterId, isOrgAdmin, isOrgOwner, orgAdmins } from "../middleware/agent-acl.js";
-import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { LIST_CONCURRENCY, listOf, listTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
+import { mapWithConcurrency } from "../lib/concurrency.js";
+import { writeAuditLog } from "../lib/audit.js";
+import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
 
@@ -53,13 +56,13 @@ async function mayChangeMember(requesterId: string, orgId: string, targetUserId:
   return (await isOrgAdmin(requesterId, orgId)) || (stepsDown && requesterId === targetUserId);
 }
 
-async function requireListAgrees(orgId: string, requesterId: string, targetUserId: string, admin: boolean): Promise<void> {
+async function requireListAgrees(orgId: string, requesterId: string, targetUserIds: string | string[], admin: boolean): Promise<void> {
   forgetOrgAdmins(orgId);
   // Strict: when the data plane can't answer, refuse rather than read "not on the list".
   const list = await orgAdmins(orgId, requesterId, { strict: true }).catch(() => {
     throw new HttpError(503, "Couldn't check the admin list; try again");
   });
-  if (list.has(targetUserId) !== admin) {
+  if ([targetUserIds].flat().some((id) => list.has(id) !== admin)) {
     throw conflict(admin ? "Approve them as an admin with your passkey first." : "Remove them as an admin with your passkey first.");
   }
 }
@@ -201,6 +204,49 @@ router.get("/:id", guard({ who: ["user"], params: { id: org.ownOrg } }), asyncHa
   });
 }));
 
+/** The person an admin adds, if they may be added: known, in this org and not a member yet. */
+async function personToAdd(orgId: string, raw: string): Promise<{ id: string; email: string }> {
+  // `raw` may be a canonical Claw id, a Spaces workspace-scoped alias, or an
+  // email — resolve through all three ladders before giving up.
+  let targetUser = await findUserByAnyId(raw);
+  if (!targetUser) targetUser = await prisma.user.findFirst({ where: { email: raw, orgId } });
+  if (!targetUser) {
+    throw notFound(`No user matches "${raw}"`);
+  }
+  // Only someone already in this org: an admin can't pull a user over from another org.
+  if (targetUser.orgId !== orgId) {
+    throw forbidden("That user belongs to another organization");
+  }
+  // Adding never changes a current member's role (that is PATCH, with its own checks).
+  const current = await prisma.orgMember.findUnique({ where: { userId_orgId: { userId: targetUser.id, orgId } }, select: { leftAt: true } });
+  if (current && current.leftAt === null) {
+    throw conflict("Already a member. Change their role instead.");
+  }
+  return targetUser;
+}
+
+/** Make them a member with this role, with one audit row. */
+async function addMember(orgId: string, requesterId: string, targetUserId: string, requestedRole: OrgRole) {
+  const member = await prisma.orgMember.upsert({
+    where: { userId_orgId: { userId: targetUserId, orgId } },
+    create: { orgId, userId: targetUserId, role: requestedRole, invitedBy: requesterId },
+    update: { role: requestedRole, leftAt: null },
+  });
+  // Keep the denormalized pointer on User in sync (single-org phase 1).
+  await prisma.user.update({ where: { id: targetUserId }, data: { orgId } });
+
+  await writeAuditLog({
+    orgId,
+    actorUserId: requesterId,
+    eventType: "ROLE_GRANTED",
+    targetId: targetUserId,
+    description: `Org member ${targetUserId}: added (role ${requestedRole})`,
+    metadata: { kind: "orgMember", change: "added", role: requestedRole },
+  });
+  log.info(`[organizations] user ${targetUserId} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
+  return member;
+}
+
 /**
  * POST /organizations/:id/members
  * Add an existing claw user (by id or email) to the org. Gated OWNER/ADMIN.
@@ -227,22 +273,7 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
   // promoted afterwards via PATCH, which is OWNER-gated). Fails safe.
   const requestedRole: OrgRole = body.role === "ADMIN" ? "ADMIN" : "MEMBER";
 
-  // `raw` may be a canonical Claw id, a Spaces workspace-scoped alias, or an
-  // email — resolve through all three ladders before giving up.
-  let targetUser = await findUserByAnyId(raw);
-  if (!targetUser) targetUser = await prisma.user.findFirst({ where: { email: raw, orgId } });
-  if (!targetUser) {
-    throw notFound(`No user matches "${raw}"`);
-  }
-  // Only someone already in this org: an admin can't pull a user over from another org.
-  if (targetUser.orgId !== orgId) {
-    throw forbidden("That user belongs to another organization");
-  }
-  // Adding never changes a current member's role (that is PATCH, with its own checks).
-  const current = await prisma.orgMember.findUnique({ where: { userId_orgId: { userId: targetUser.id, orgId } }, select: { leftAt: true } });
-  if (current && current.leftAt === null) {
-    throw conflict("Already a member. Change their role instead.");
-  }
+  const targetUser = await personToAdd(orgId, raw);
   if (isDryRun(req)) {
     ok(res, { allowed: true, userId: targetUser.id });
     return;
@@ -251,16 +282,55 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
   if (requestedRole === "ADMIN") await requireListAgrees(orgId, requesterId, targetUser.id, true);
   else await requireAdminPasskey(req, "org-member-add", `${raw} ${requestedRole}`);
 
-  const member = await prisma.orgMember.upsert({
-    where: { userId_orgId: { userId: targetUser.id, orgId } },
-    create: { orgId, userId: targetUser.id, role: requestedRole, invitedBy: requesterId },
-    update: { role: requestedRole, leftAt: null },
-  });
-  // Keep the denormalized pointer on User in sync (single-org phase 1).
-  await prisma.user.update({ where: { id: targetUser.id }, data: { orgId } });
-
-  log.info(`[organizations] user ${targetUser.id} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
+  const member = await addMember(orgId, requesterId, targetUser.id, requestedRole);
   res.status(201).json({ success: true, data: member });
+}));
+
+/**
+ * POST /organizations/:id/members/list
+ * Add several people with one approval. Body: { people: string[] (ids or emails), role }. Nobody is
+ * added unless all may be; then each is added on its own, and the answer says who was.
+ */
+router.post("/:id/members/list", guard({ who: ["user"], params: { id: org.ownOrg }, check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
+  const requesterId = getRequesterId(req);
+  if (!requesterId) throw unauthorized();
+  const orgId = req.params["id"] as string;
+  if (!(await isOrgAdmin(requesterId, orgId))) throw forbidden("Requires OWNER or ADMIN");
+
+  const people = listOf(req.body, "people");
+  const role: OrgRole = (req.body as { role?: string }).role === "ADMIN" ? "ADMIN" : "MEMBER";
+  const found: Array<{ id: string; userId: string }> = [];
+  const refused: string[] = [];
+  for (const id of people) {
+    try {
+      const { id: userId } = await personToAdd(orgId, id);
+      if (found.some((f) => f.userId === userId)) throw conflict("On the list twice.");
+      found.push({ id, userId });
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      const known = await prisma.user.findFirst({ where: { OR: [{ id }, { email: id }], orgId }, select: { name: true } });
+      refused.push(`${known?.name ?? id}: ${err.message}`);
+    }
+  }
+  if (refused.length > 0) throw conflict(`Nobody was added. ${refused.join("; ")}`);
+  if (isDryRun(req)) {
+    ok(res, { allowed: true, userIds: found.map((f) => f.userId) });
+    return;
+  }
+  // As for one person: admins were approved when they were put on the data plane's list.
+  if (role === "ADMIN") await requireListAgrees(orgId, requesterId, found.map((f) => f.userId), true);
+  else await requireAdminPasskey(req, "org-member-add-list", `${role} ${listTarget(people)}`);
+
+  const results = await mapWithConcurrency(found, LIST_CONCURRENCY, async ({ id, userId }) => {
+    try {
+      await addMember(orgId, requesterId, userId, role);
+      return { id, ok: true };
+    } catch (err) {
+      log.error(`[organizations] could not add ${userId} to org ${orgId}: ${errMsg(err)}`);
+      return { id, ok: false, error: "Couldn't be added. Try again." };
+    }
+  });
+  ok(res, { results });
 }));
 
 /**

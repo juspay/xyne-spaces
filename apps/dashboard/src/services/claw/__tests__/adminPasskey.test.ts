@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   adminPasskey: vi.fn(),
   agentAdminPasskey: vi.fn(),
   changeOrgAdmin: vi.fn(),
+  addOrgAdmins: vi.fn(),
   loading: vi.fn(),
 }));
 vi.mock('sonner', () => ({ toast: { loading: mocks.loading, dismiss: vi.fn() } }));
@@ -17,6 +18,7 @@ vi.mock('../../../../../../packages/xyne-claw-shared/browser/device', async orig
     adminPasskey: mocks.adminPasskey,
     agentAdminPasskey: mocks.agentAdminPasskey,
     changeOrgAdmin: mocks.changeOrgAdmin,
+    addOrgAdmins: mocks.addOrgAdmins,
   }),
 }));
 vi.mock('../../clients/apiClient', () => ({ apiInstance: {}, tabWorkspaceId: () => 'ws-1' }));
@@ -30,10 +32,12 @@ vi.mock('../clawRequest', async original => ({
   clawApiRequest: mocks.request,
 }));
 
-const { HttpError } = await import('../../../../../../packages/xyne-claw-shared/browser/device');
+const { HttpError, listTarget } =
+  await import('../../../../../../packages/xyne-claw-shared/browser/device');
 const { ClawApiError, clawErrorText, isPasskeyCancelled } = await import('../clawRequest');
 const { approveAgentRequest, promoteAgent } = await import('../clawAdminService');
-const { updateClawOrganizationMemberRole } = await import('../clawOrgService');
+const { addClawOrganizationMembers, updateClawOrganizationMemberRole } =
+  await import('../clawOrgService');
 
 const needsPasskey = (): Error => new ClawApiError(403, 'admin-passkey-required');
 const member = (role: OrgMemberRow['role']): OrgMemberRow => ({
@@ -59,9 +63,10 @@ it('asks for the passkey only once claw-auth says the change needs it, and says 
     'agent-promote',
     'helper',
   );
-  expect(mocks.loading).toHaveBeenCalledWith(expect.any(String), {
-    description: 'To make the agent helper available to everyone.',
-  });
+  expect(mocks.loading).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({ description: 'To make the agent helper available to everyone.' }),
+  );
   expect(mocks.request).toHaveBeenLastCalledWith(
     '/agents/helper/promote',
     expect.objectContaining({ headers: { 'x-claw-admin-passkey': 'agent-proof' } }),
@@ -134,6 +139,45 @@ it('makes a member an owner in two steps, and says so when the second is closed'
   expect(mocks.request.mock.calls[1]?.[1]).toMatchObject({
     body: JSON.stringify({ role: 'ADMIN' }),
   });
+});
+
+const PEOPLE = [
+  { id: 'user-3', name: 'Three' },
+  { id: 'user-2', name: 'Two' },
+];
+
+it('adds several members with one prompt, which names them all', async () => {
+  const results = [
+    { id: 'user-3', ok: false, error: 'Try again.' },
+    { id: 'user-2', ok: true },
+  ];
+  mocks.request.mockRejectedValueOnce(needsPasskey()).mockResolvedValue({ results });
+  expect(await addClawOrganizationMembers('org-1', PEOPLE, 'MEMBER', 'admin-1')).toEqual(results);
+  expect(mocks.adminPasskey).toHaveBeenCalledOnce();
+  expect(mocks.adminPasskey).toHaveBeenCalledWith(
+    expect.anything(),
+    'org-member-add-list',
+    `MEMBER ${await listTarget(['user-2', 'user-3'])}`,
+  );
+  expect(mocks.loading).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.objectContaining({
+      description: 'To add 2 people to the organization as members: Three, Two.',
+    }),
+  );
+});
+
+it('adds several admins with one prompt, after asking whether all may be added', async () => {
+  mocks.request
+    .mockResolvedValueOnce({ userIds: ['user-3', 'user-2'] })
+    .mockResolvedValue({ results: [] });
+  await addClawOrganizationMembers('org-1', PEOPLE, 'ADMIN', 'admin-1');
+  expect(mocks.request.mock.calls.map(([path]) => String(path))).toEqual([
+    '/organizations/org-1/members/list?check=1',
+    '/organizations/org-1/members/list',
+  ]);
+  expect(mocks.addOrgAdmins).toHaveBeenCalledWith(expect.anything(), 'org-1', ['user-3', 'user-2']);
+  expect(mocks.adminPasskey).not.toHaveBeenCalled();
 });
 
 it('does not call an outage a missing permission', async () => {

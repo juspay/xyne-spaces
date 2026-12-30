@@ -11,13 +11,13 @@ import Tooltip from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/ClawAgents/ConfirmDialog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
-  useAddClawOrganizationMember,
+  useAddClawOrganizationMembers,
   useClawOrganizationMembers,
   useClawOrganizationSummary,
   useRemoveClawOrganizationMember,
   useUpdateClawOrganizationMemberRole,
 } from '@/hooks/useClawOrganization';
-import { clawErrorText, isPasskeyCancelled } from '@/services/claw/clawRequest';
+import { clawErrorText } from '@/services/claw/clawRequest';
 import type { ClawUser } from '@/services/claw/clawAuthAgentTypes';
 import type { AddableOrgRole, OrgMemberRow, OrgRole } from '@/services/claw/clawOrgTypes';
 import { Pill } from '../library/shared/primitives/Pill';
@@ -65,7 +65,6 @@ const OrganizationV2 = (): ReactElement => {
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<OrgMemberRow | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
 
   const org = useClawOrganizationSummary();
   const summary = org.data ?? null;
@@ -82,7 +81,7 @@ const OrganizationV2 = (): ReactElement => {
   const rows = useMemo(() => members.data?.rows ?? [], [members.data]);
   const total = members.data?.total ?? 0;
 
-  const addMember = useAddClawOrganizationMember(orgId);
+  const addMembers = useAddClawOrganizationMembers(orgId);
   const updateRole = useUpdateClawOrganizationMemberRole(orgId);
   const removeMember = useRemoveClawOrganizationMember(orgId);
 
@@ -126,37 +125,28 @@ const OrganizationV2 = (): ReactElement => {
     }
   };
 
-  const submitMembers = async (targets: ClawUser[], role: AddableOrgRole): Promise<void> => {
-    if (!canManage || targets.length === 0) return;
-    setAdding(true);
-    const failed: string[] = [];
-    let reason: unknown;
-    // Each person is one change, so each asks for the passkey; closing one prompt ends the rest.
-    for (const [i, target] of targets.entries()) {
-      try {
-        await addMember.mutateAsync({
-          person: { id: target.id, name: target.name || target.email },
-          role,
-        });
-      } catch (err) {
-        reason = err;
-        const stopped = isPasskeyCancelled(err);
-        failed.push(...targets.slice(i, stopped ? undefined : i + 1).map(t => t.name || t.email));
-        if (stopped) break;
+  /** Adds them; answers who is left, to try again. */
+  const submitMembers = async (targets: ClawUser[], role: AddableOrgRole): Promise<ClawUser[]> => {
+    if (!canManage || targets.length === 0) return targets;
+    const named = targets.map(({ id, name, email }) => ({ id, name: name || email }));
+    try {
+      const failed = await addMembers.mutateAsync({ people: named, role });
+      const nameOf = new Map(named.map(person => [person.id, person.name]));
+      const added = targets.length - failed.length;
+      if (added > 0) {
+        toast.success(targets.length === 1 ? `${named[0]?.name} added` : `${added} people added`);
       }
-    }
-    setAdding(false);
-
-    const added = targets.length - failed.length;
-    if (added > 0) {
-      toast.success(
-        added === 1 ? `${targets[0]?.name ?? 'Member'} added` : `${added} people added`,
-      );
-    }
-    if (failed.length > 0) {
-      toast.error(`Couldn’t add ${failed.join(', ')}`, {
+      if (failed.length > 0) {
+        toast.error(`Couldn’t add ${failed.map(({ id }) => nameOf.get(id)).join(', ')}`, {
+          description: failed[0]?.error,
+        });
+      }
+      return targets.filter(target => failed.some(({ id }) => id === target.id));
+    } catch (reason) {
+      toast.error(targets.length === 1 ? `Couldn’t add ${named[0]?.name}` : 'Couldn’t add them', {
         description: clawErrorText(reason, 'Try again.'),
       });
+      return targets;
     }
   };
 
@@ -406,7 +396,7 @@ const OrganizationV2 = (): ReactElement => {
         open={addOpen}
         onOpenChange={setAddOpen}
         orgId={orgId}
-        saving={adding}
+        saving={addMembers.isPending}
         onAdd={submitMembers}
       />
 
