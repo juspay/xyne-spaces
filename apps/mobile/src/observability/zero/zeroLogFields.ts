@@ -1,3 +1,4 @@
+import { maskQuotedText } from '../logging/redactLogFields';
 import type { ZeroOperationStage } from '../metrics/metrics';
 
 const UNKNOWN = 'unknown';
@@ -51,7 +52,8 @@ export function readDurationMsOrZero(fields: Record<string, unknown> | undefined
 }
 
 export function readErrorField(fields: Record<string, unknown> | undefined): unknown {
-  return fields?.['error'] ?? UNKNOWN;
+  const error = fields?.['error'] ?? UNKNOWN;
+  return typeof error === 'string' ? maskQuotedText(error) : error;
 }
 
 export function readOperationStage(

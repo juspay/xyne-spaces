@@ -1,3 +1,5 @@
+import { ServerWordedError } from '@/src/services/http/request-errors';
+
 import type { JsonObject, JsonValue, NormalizedLogFields } from './types';
 
 const REDACTED_VALUE = '[Redacted]';
@@ -99,4 +101,26 @@ export function toReportableError(error: unknown): Error {
   reportable.name = name;
   reportable.stack = [`${name}: ${reportable.message}`, ...frames].join('\n');
   return reportable;
+}
+
+/** The error to send in a log. The app's own errors keep their text, which says what failed. */
+export function toLoggableError(error: Error): Error {
+  return error instanceof ServerWordedError ? toReportableError(error) : error;
+}
+
+/** The status and the native code of an error: why it failed, without quoting anyone. */
+export function readErrorCodes(error: Error): { statusCode?: number; code?: string | number } {
+  const { statusCode, status, code } = error as Error & Record<string, unknown>;
+  const httpStatus = statusCode ?? status;
+  return {
+    ...(typeof httpStatus === 'number' ? { statusCode: httpStatus } : {}),
+    ...(typeof code === 'number' || (typeof code === 'string' && /^[\w.-]{1,64}$/.test(code))
+      ? { code }
+      : {}),
+  };
+}
+
+/** Our server's errors quote the names people typed: `Board with name 'x' already exists`. */
+export function maskQuotedText(value: string): string {
+  return value.replace(/".*"|(?<!\w)'.*'(?!\w)/gs, '[…]');
 }

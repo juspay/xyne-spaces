@@ -16,6 +16,7 @@ import {
   XYNE_LAST_WORKSPACE_COOKIE,
 } from '@/src/utils/apiCookieHeader';
 import { getActiveWorkspaceId } from '../utils/activeWorkspace';
+import { ServerWordedError } from './http/request-errors';
 import { isSessionEndedRefusal } from './sessionTokenPolicy';
 import { CommunityJoinResultStatus } from './CommunityServices';
 import {
@@ -411,8 +412,7 @@ async function postAuthJson<T>(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   const data = parseResponseJson<T>(response);
@@ -474,7 +474,10 @@ export async function authenticateWithGoogle(
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
     const parsed = parseResponseJson<{ message?: string }>(response);
-    throw new Error(parsed?.message || `Authentication failed: ${response.statusCode}`);
+    throw new ServerWordedError(
+      parsed?.message || `Authentication failed: ${response.statusCode}`,
+      response.statusCode,
+    );
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -492,7 +495,7 @@ export async function authenticateWithGoogle(
   }
 
   if (!data.success) {
-    throw new Error(data.message || 'Backend authentication failed');
+    throw new ServerWordedError(data.message || 'Backend authentication failed');
   }
 
   return resolveMobileAuthExchangeResult(data, userInfo, generation, operation);
@@ -718,7 +721,7 @@ export async function authenticateWithMicrosoft(
   );
 
   if (!data.success) {
-    throw new Error(data.message || 'Microsoft authentication failed');
+    throw new ServerWordedError(data.message || 'Microsoft authentication failed');
   }
 
   await injectCookiesFromResponse(API_ORIGIN, headers, {
@@ -763,7 +766,7 @@ export async function authenticateWithEmail(
   });
 
   if (!data.success) {
-    throw new Error(data.message || data.error || 'Email login failed');
+    throw new ServerWordedError(data.message || data.error || 'Email login failed');
   }
 
   if (data.invitationPending) {
@@ -899,7 +902,7 @@ export async function registerWithEmail(input: {
   });
 
   if (!data.success) {
-    throw new Error(data.message || data.error || 'Registration failed');
+    throw new ServerWordedError(data.message || data.error || 'Registration failed');
   }
 
   return data.message || 'Enter the verification code we sent to your email.';
@@ -947,7 +950,7 @@ export async function verifyEmailRegistration(input: {
   });
 
   if (!data.success) {
-    throw new Error(data.message || data.error || 'Verification failed');
+    throw new ServerWordedError(data.message || data.error || 'Verification failed');
   }
 
   await injectCookiesFromResponse(API_ORIGIN, headers);
@@ -1056,8 +1059,7 @@ export async function loginToWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1109,8 +1111,7 @@ export async function joinCommunityWorkspace(workspaceId: string): Promise<Commu
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1172,7 +1173,7 @@ export async function requestEnterpriseWorkspaceJoin(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(extractErrorMessage(response, response.statusCode));
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1211,7 +1212,7 @@ export async function createWorkspaceInExistingOrg(workspaceName: string): Promi
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(extractErrorMessage(response, response.statusCode));
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1252,8 +1253,7 @@ export async function switchToWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1309,8 +1309,7 @@ export async function createWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1347,7 +1346,7 @@ export async function createWorkspace(
  * the backend's conflict body reports `existingOrg` only — it does **not** list that org's
  * workspaces, so `enterpriseJoinTarget.workspaces` cannot be recovered from this path.
  */
-export class OrganizationDomainConflictError extends Error {
+export class OrganizationDomainConflictError extends ServerWordedError {
   readonly orgName: string | null;
   readonly domain: string | null;
 
@@ -1360,7 +1359,7 @@ export class OrganizationDomainConflictError extends Error {
 }
 
 /** `POST /auth/create-org` refused because the address is a personal/public email domain. */
-export class PublicEmailDomainError extends Error {
+export class PublicEmailDomainError extends ServerWordedError {
   constructor(message: string) {
     super(message);
     this.name = 'PublicEmailDomainError';
@@ -1391,7 +1390,8 @@ export async function createOrganizationAndWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
+    const refusal = toRefusalError(response);
+    const { message } = refusal;
     const details = parseResponseJson<CreateOrgErrorResponse>(response);
     const lowerMessage = message.toLowerCase();
 
@@ -1407,7 +1407,7 @@ export async function createOrganizationAndWorkspace(
     if (lowerMessage.includes('public email domains')) {
       throw new PublicEmailDomainError(message);
     }
-    throw new Error(message);
+    throw refusal;
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1494,15 +1494,12 @@ function parseResponseJson<T>(response: MtlsResponse): T | null {
   }
 }
 
-function extractErrorMessage(response: MtlsResponse, statusCode: number): string {
+function toRefusalError(response: MtlsResponse): ServerWordedError {
   const parsed = parseResponseJson<{ message?: string; error?: string }>(response);
-  if (parsed?.message) {
-    return parsed.message;
-  }
-  if (parsed?.error) {
-    return parsed.error;
-  }
-  return `Request failed: ${statusCode}`;
+  return new ServerWordedError(
+    parsed?.message || parsed?.error || `Request failed: ${response.statusCode}`,
+    response.statusCode,
+  );
 }
 
 /** Goes through `refreshAuthSession` so it shares the in-flight request. */

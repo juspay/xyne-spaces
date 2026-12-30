@@ -20,7 +20,12 @@ import {
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
 import axios from 'axios';
-import { redactLogFields, redactLogString } from '@/src/observability/logging/redactLogFields';
+import {
+  readErrorCodes,
+  redactLogFields,
+  redactLogString,
+  toLoggableError,
+} from '@/src/observability/logging/redactLogFields';
 import { RemoteLogDeliveryError } from '@/src/observability/logging/remote/RemoteLogDeliveryError';
 import { isPermanentRefusal } from '@/src/observability/logging/remote/retry/RemoteLogRetryPolicy';
 import type { NormalizedLogFields } from '@/src/observability/logging/types';
@@ -290,10 +295,12 @@ class LoggerService {
    */
   private normalizeValue(value: unknown, seen = new WeakSet<object>()): unknown {
     if (value instanceof Error) {
+      const { name, message, stack } = toLoggableError(value);
       const normalized: Record<string, unknown> = {
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
+        name,
+        message,
+        stack,
+        ...readErrorCodes(value),
       };
       const cause = (value as Error & { cause?: unknown })['cause'];
       if (cause !== undefined) {
@@ -626,10 +633,11 @@ class LoggerService {
    * Log an error with exception details
    */
   logError(event: EventType, error: unknown, extraFields?: Record<string, unknown>): void {
+    const loggable = error instanceof Error ? toLoggableError(error) : undefined;
     const errorDetails = {
       ...(extraFields || {}),
-      error_message: error instanceof Error ? error.message : String(error),
-      error_stack: error instanceof Error ? error.stack : undefined,
+      error_message: loggable ? loggable.message : String(error),
+      error_stack: loggable?.stack,
     };
     this.error(event, errorDetails);
   }
