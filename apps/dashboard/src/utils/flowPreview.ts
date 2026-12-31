@@ -14,6 +14,8 @@ import {
   flowFallbackLabel,
 } from '@xyne/shared';
 
+const MAX_PREVIEW_SOURCE_LENGTH = 2000;
+
 /** Resolves a mentioned user id to the name shown in place of its token. */
 export type MentionNameResolver = (userId: string) => string | undefined;
 
@@ -24,6 +26,7 @@ export type MentionNameResolver = (userId: string) => string | undefined;
  */
 export function stripFlowMarkup(raw: string, resolveUserName?: MentionNameResolver): string {
   return raw
+    .slice(0, MAX_PREVIEW_SOURCE_LENGTH)
     .replace(/<\/?u>/g, '')
     .replace(/<userid:([^>]+)>/g, (_match, userId: string) => {
       const name = resolveUserName?.(userId);
@@ -37,7 +40,7 @@ export function stripFlowMarkup(raw: string, resolveUserName?: MentionNameResolv
     .replace(/<broadcast:channel>/gi, '@channel')
     .replace(/<broadcast:here>/gi, '@here')
     .replace(/<broadcast:([^>]+)>/gi, '@$1')
-    .replace(/<([^|>]+)\|([^>]+)>/g, '$2')
+    .replace(/<([^<|>]+)\|([^>]+)>/g, '$2')
     .replace(/<(https?:[^>]+)>/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1') // standard markdown bold
     .replace(/\*([^*\n]+)\*/g, '$1') // mrkdwn bold

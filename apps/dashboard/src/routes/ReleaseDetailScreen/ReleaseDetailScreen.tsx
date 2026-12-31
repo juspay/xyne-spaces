@@ -238,7 +238,7 @@ const ReleaseDetailScreen = (): ReactElement => {
       const response = await apiInstance.get<{
         repos: ReleaseRepositoryRow[];
         analysisCanvasId?: string | null;
-      }>(`/commits/analyze/repos/${releaseTicketId}`);
+      }>(`/commits/analyze/repos/${encodeURIComponent(releaseTicketId)}`);
       if (activeReleaseIdRef.current !== requestedReleaseId) return;
       setReleaseRepositories(response.data?.repos ?? []);
       setAnalysisCanvasId(response.data?.analysisCanvasId ?? null);

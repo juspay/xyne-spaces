@@ -547,7 +547,7 @@ export const groupTicketsByFormField = (
   userNamesById: Map<string, string>,
 ): Record<string, Ticket[]> => {
   const { fieldId, fieldType } = criterion;
-  const groups: Record<string, Ticket[]> = {};
+  const groups = Object.create(null) as Record<string, Ticket[]>;
 
   tickets.forEach(ticket => {
     const formValues = formValuesByTicketId.get(ticket.id);

@@ -31,6 +31,7 @@ const CHARS_PER_LINE_MOBILE = 40;
 
 /** Height of one line of text in px. */
 const LINE_HEIGHT = 24;
+const MAX_ESTIMATED_HTML_LENGTH = 10_000;
 // Message tables (global.css `:is(.jp-message-html, …) table / th / td`).
 /** One <tr>: cell padding 10px top + 10px bottom, 24px text line (leading-6), 1px bottom border. */
 const HTML_TABLE_ROW_HEIGHT = 10 + 24 + 10 + 1;
@@ -276,7 +277,10 @@ export function estimateMessageHeight(
   // Helper to estimate text height from HTML content
   const estimateHtmlHeight = (html: string): number => {
     let totalLines = 0;
-    let remainingHtml = html;
+    let remainingHtml =
+      html.length > MAX_ESTIMATED_HTML_LENGTH
+        ? html.slice(0, MAX_ESTIMATED_HTML_LENGTH).replace(/<[^<>]*$/, '')
+        : html;
 
     // 1. Code blocks (Markdown or HTML)
     // We strip them out after counting so their contents aren't double-counted in plain text wrapping.
@@ -351,12 +355,13 @@ export function estimateMessageHeight(
   // Handle forwarded messages with XML parsing
   if (isForwardedMessage) {
     // Parse the forwarded message XML to extract optionalText and content
-    const forwardedMatch = content.match(/<ForwardedMessage[\s\S]*>([\s\S]*)<\/ForwardedMessage>/);
-    if (forwardedMatch) {
+    const isForwardedXml =
+      content.includes('<ForwardedMessage') && content.includes('</ForwardedMessage>');
+    if (isForwardedXml) {
       // Extract OptionalText
-      const optionalTextMatch = content.match(/<OptionalText>([\s\S]*?)<\/OptionalText>/i);
+      const optionalTextMatch = content.match(/<OptionalText>([\s\S]*?)(?:<\/OptionalText>|$)/i);
       // Extract Content (the forwarded message body)
-      const forwardedContentMatch = content.match(/<Content>([\s\S]*?)<\/Content>/i);
+      const forwardedContentMatch = content.match(/<Content>([\s\S]*?)(?:<\/Content>|$)/i);
 
       // Height for optionalText (if present)
       if (optionalTextMatch && optionalTextMatch[1]?.trim()) {

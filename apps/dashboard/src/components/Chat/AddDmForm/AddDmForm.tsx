@@ -154,7 +154,7 @@ export const AddDmForm: React.FC<AddDmFormProps> = ({ onSubmit, loading, onCance
               }}
               data-track-category='ADD_DM_FORM'
               data-track-name='Cancel_Create_DM'
-              data-track-metadata={JSON.stringify({ selectedUserCount: selectedUsers })}
+              data-track-metadata={JSON.stringify({ selectedUserCount: selectedUsers.length })}
             >
               Cancel
             </Button>

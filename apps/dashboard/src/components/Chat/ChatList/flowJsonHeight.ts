@@ -143,9 +143,9 @@ const decodeAttr = (raw: string): string =>
 /** Visible text of a mrkdwn string: links show their label, mentions a short name. */
 const visibleText = (text: string): string =>
   text
-    .replace(/<(?:userid|groupid|channelid):[^>]+>/g, '@mention-name')
-    .replace(/<[^|>]+\|([^>]+)>/g, '$1')
-    .replace(/<(https?:[^>]+)>/g, '$1')
+    .replace(/<(?:userid|groupid|channelid):[^<>]+>/g, '@mention-name')
+    .replace(/<[^<|>]+\|([^<>]+)>/g, '$1')
+    .replace(/<(https?:[^<>]+)>/g, '$1')
     .replace(/[*_~`]/g, '');
 
 const textLines = (content: string, widthPx: number, fontPx: number): number => {

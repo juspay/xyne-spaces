@@ -10,7 +10,10 @@ export const toSafeAppUrl = (raw: string | undefined | null, fallback: string): 
   try {
     const url = new URL(raw, window.location.origin);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return fallback;
-    if (url.origin === window.location.origin) return `${url.pathname}${url.search}${url.hash}`;
+    if (url.origin === window.location.origin) {
+      if (url.pathname.startsWith('//')) return fallback;
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
     return TRUSTED_ORIGINS.includes(url.origin) ? url.href : fallback;
   } catch {
     return fallback;

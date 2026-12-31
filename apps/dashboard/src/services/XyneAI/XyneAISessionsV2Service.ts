@@ -330,7 +330,7 @@ export async function fetchOpenedMessageTexts(
   agentSlug: string,
 ): Promise<Record<string, string>> {
   const { data } = await apiInstance.get<ClawMessagesResponse>(
-    `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(agentSlug)}&scope=conversation`,
+    `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/messages?agentSlug=${encodeURIComponent(agentSlug)}&scope=conversation`,
   );
   const opened = await openTransitHistory(conversationId, data, agentSlug);
   const before = new Map((data.data ?? []).map(m => [m.id, m.content]));
@@ -358,7 +358,7 @@ export async function fetchV2ConversationMessages(
   // agents' turns. For a chat that never switched it returns the same rows.
   const url =
     urlOverride ??
-    `/xyne-ai/v2/conversations/${conversationId}/messages?agentSlug=${encodeURIComponent(effectiveAgentSlug)}&scope=conversation`;
+    `/xyne-ai/v2/conversations/${encodeURIComponent(conversationId)}/messages?agentSlug=${encodeURIComponent(effectiveAgentSlug)}&scope=conversation`;
   const fetched = await apiInstance.get<ClawMessagesResponse>(url);
   const response = {
     ...fetched,
