@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { websocketService } from '../services/clients/socketClient';
 import { Platform, TriggerType, ActivityEventPayload, TrackActivityOptions } from '@xyne/shared';
 import { isElectronApp } from '../utils/electronApp';
+import { loggablePage } from '../utils/searchPageUrl';
 import { useSelf } from './useUsers';
 import { ENABLE_ACTIVITY_LOG } from '../config';
 
@@ -51,12 +52,13 @@ export function useActivityTracking() {
         return null;
       }
 
+      const { path, hash } = loggablePage();
       const event: ActivityEventPayload = {
         user_id: currentUser.id,
         session_id: sessionId,
         event_category: options.eventCategory,
         event_name: options.eventName,
-        url: options.url ?? window.location.pathname + window.location.hash,
+        url: options.url ?? path + hash,
         trigger_type: TriggerType.CLICK,
         platform,
         timestamp: Date.now(),

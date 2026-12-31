@@ -152,7 +152,7 @@ export async function findDuplicateEmailConversation(
   const excludeCondition = excludeTicketId ? ` and docId != "${escapeYqlString(excludeTicketId)}"` : '';
   const yql = `select * from sources ticket where docType contains "ticket" and title contains "${escapeYqlString(normalizedSubject)}" and channelId contains "${escapeYqlString(channelId)}"${excludeCondition}`;
 
-  logger.info('[VESPA_DUPLICATE_SEARCH]', { channelId, emailFrom, normalizedSubject, excludeTicketId });
+  logger.info('[VESPA_DUPLICATE_SEARCH]', { channelId, excludeTicketId });
 
   try {
     const response = await vespaClient.search<VespaSearchResponse>({
@@ -181,14 +181,9 @@ export async function findDuplicateEmailConversation(
       );
 
       if (isMatch) {
-        const firstEmail = await repositories.emails.findFirstByConversationId(ticket.convId);
-        const firstEmailDomain = getEmailDomain(firstEmail?.replyTo?.[0] || firstEmail?.from || '');
-
         logger.info('[VESPA_DUPLICATE_MATCH] Found match', {
           ticketId: ticket.docId,
           conversationId: ticket.convId,
-          subject: ticket.title,
-          domain: firstEmailDomain,
         });
 
         return {
@@ -209,7 +204,6 @@ export async function findDuplicateEmailConversation(
     logger.error('Vespa duplicate search failed', {
       error: error instanceof Error ? error.message : 'Unknown error',
       channelId,
-      emailSubject,
     });
     return { isDuplicate: false, reason: 'Vespa search failed, allowing creation' };
   }

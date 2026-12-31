@@ -22,9 +22,10 @@ export const canvasLabelsApi = {
   },
 
   getCanvasLabelSuggestions: async (query?: string): Promise<string[]> => {
-    const response = await apiInstance.get<{ labels: string[] }>('/canvas/labels/suggestions', {
-      params: query ? { query } : undefined,
-    });
+    const response = await apiInstance.post<{ labels: string[] }>(
+      '/canvas/labels/suggestions',
+      query ? { query } : {},
+    );
     return response.data.labels;
   },
 

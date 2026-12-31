@@ -11,6 +11,7 @@ import {
 } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { queries } from '../../zero/queries';
+import { loggablePage } from '../../utils/searchPageUrl';
 import { mutators } from '../../zero/mutators';
 import { useChannel, useChannelParticipation } from '../../hooks/useChannels';
 import { useIsDmReadOnly } from '../../hooks/useIsDmReadOnly';
@@ -638,7 +639,7 @@ export const ThreadMessages = ({
           source: 'ThreadPannel',
           message: 'Thread messages loaded',
           durationMs: duration,
-          url: window.location.href,
+          url: loggablePage().href,
         });
 
         safeRecordMetric(() => {
@@ -658,7 +659,7 @@ export const ThreadMessages = ({
           source: 'ThreadPannel',
           message: 'Thread messages load failed',
           durationMs: duration,
-          url: window.location.href,
+          url: loggablePage().href,
         });
 
         safeRecordMetric(() => {

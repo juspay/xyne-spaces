@@ -6,6 +6,10 @@ export { errMsg };
 
 const log = createLogger("http");
 
+/** A URL as the logs may hold it: without the search words, names and emails of its query string. */
+export const loggableUrl = (url: string): string =>
+  url.replace(/([?&](?:q|query|search|fromEmail|toEmail|mentionHighlights)=)[^&#]*/g, "$1[REDACTED]");
+
 export class HttpError extends Error {
   constructor(
     public readonly status: number,
@@ -54,7 +58,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
     });
     return;
   }
-  log.error(`[unhandled] ${req.method} ${req.originalUrl}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);
+  log.error(`[unhandled] ${req.method} ${loggableUrl(req.originalUrl)}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);
   res.status(500).json({ success: false, error: "Internal server error" });
 }
 

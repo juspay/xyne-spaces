@@ -45,7 +45,6 @@ export {
 } from './mentionRanking.js';
 export {
   getMentionDisplayName,
-  getUserPicture,
   userToMentionResult,
 } from './mentionUser.js';
 export type {

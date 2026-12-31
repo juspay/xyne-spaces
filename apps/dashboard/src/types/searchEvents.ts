@@ -40,7 +40,6 @@ export interface SearchSessionStartEvent extends CommonEventFields {
  * Contains breakdown of results by document type
  */
 export interface SearchImpressionEvent extends CommonEventFields {
-  query_text: string;
   total_hits: number;
   latency_ms: number;
   /**
@@ -89,7 +88,6 @@ export interface SearchImpressionEvent extends CommonEventFields {
  * Used to calculate CTR and MRR
  */
 export interface SearchClickEvent extends CommonEventFields {
-  query_text: string;
   clicked_doc_id: string;
   clicked_doc_type: string;
   rank_position: number; // Position in the results list (1-indexed)
@@ -128,10 +126,6 @@ export interface SearchClickEvent extends CommonEventFields {
  * Used to track dwell time and user engagement with search results
  */
 export interface SearchSessionEndEvent extends CommonEventFields {
-  /**
-   * The last query text in the session
-   */
-  query_text: string;
   /**
    * Total number of impressions (result displays) in this session
    */
@@ -184,7 +178,6 @@ export interface SearchTabClickEvent extends CommonEventFields {
  * results are not enough, split by how the row was reached.
  */
 export interface SearchShowResultsEvent extends CommonEventFields {
-  query_text: string;
   /**
    * Number of words in the query text
    */

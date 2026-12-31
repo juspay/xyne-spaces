@@ -400,19 +400,19 @@ class AgentAuthService {
         return;
       }
 
-      // Build backend URL with all query parameters
-      const searchParams = new URLSearchParams(url.searchParams);
-      const backendUrl = `${config.BACKEND_URL}/api/vespaSearch?${searchParams.toString()}`;
-      log.info(`[AgentAuth] Proxying GET vespaSearch request to ${backendUrl}`);
+      // POST, and not logged: search words in a URL end up in the load balancer's logs.
+      const backendUrl = `${config.BACKEND_URL}/api/vespaSearch`;
+      log.info(`[AgentAuth] Proxying vespaSearch request to ${backendUrl}`);
 
       // Make request to backend with user's access token
       const backendResponse = await this.makeBackendRequest({
         url: backendUrl,
-        method: 'GET',
+        method: 'POST',
         headers: {
           Cookie: authCookie,
           'Content-Type': 'application/json'
-        }
+        },
+        data: Object.fromEntries(url.searchParams)
       });
 
       // Forward backend response to agent

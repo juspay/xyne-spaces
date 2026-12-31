@@ -7,9 +7,13 @@ const WEBHOOK_SECRET_URLS = [
   /(\/api\/apps\/webhooks\/(?:[^/?#]+\/)?[^/?#]+\/[^/?#]+\/)([^/?#]+)/g,
 ];
 
+// Search words, names and emails in a URL: callers' query strings, and the search page's own
+// address, which keeps them after the `#`.
+const PERSONAL_QUERY_PARAMS = /([?&#](?:q|query|display|fromEmail|toEmail|mentionHighlights)=)([^&#]*)/g;
+
 export function redactSensitiveUrl(url: string | undefined | null): string {
   if (!url) return url ?? '';
-  return WEBHOOK_SECRET_URLS.reduce(
+  return [...WEBHOOK_SECRET_URLS, PERSONAL_QUERY_PARAMS].reduce(
     (acc, pattern) => acc.replace(pattern, (_match, prefix: string) => `${prefix}[REDACTED]`),
     url,
   );

@@ -839,7 +839,6 @@ class TicketDuplicateService {
           // candidate list the model sees.
           limit: limit + Math.min(excludeIds.size, MAX_EXCLUDED_OVERFETCH) + ACCESS_OVERFETCH,
           rankProfile: RankProfile.duplicateDetection,
-          privateQuery: true,
           literalQuery: true,
           ticket: {
             projectId: [projectId],

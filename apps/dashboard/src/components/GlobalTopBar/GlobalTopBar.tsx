@@ -17,6 +17,7 @@ import { invokeShortcut } from '../../shortcuts';
 import { useSearchMode } from '../../hooks/useSearchMode';
 import { toast } from 'sonner';
 import { hasAnySearchState } from '../../hooks/useSearchResultsScreen';
+import { currentPageHref, readSearchPageParams } from '../../utils/searchPageUrl';
 import { Tooltip } from '../ui/Tooltip';
 import GlobalCommandMenu from '../GlobalCommandMenu/GlobalCommandMenu';
 import type { ChipData } from '../Chat/ChatDirectory/ChannelCommandMenu.types';
@@ -50,7 +51,7 @@ const NavigationAndSearch = (): ReactElement => {
   const openedAtHrefRef = useRef('');
   useEffect(() => {
     if (searchOpen) {
-      openedAtHrefRef.current = window.location.pathname + window.location.search;
+      openedAtHrefRef.current = currentPageHref();
     }
   }, [searchOpen]);
 
@@ -88,7 +89,7 @@ const NavigationAndSearch = (): ReactElement => {
   };
 
   const isOnSearchScreen = location.pathname.endsWith('/search-results');
-  const searchScreenParams = new URLSearchParams(location.search);
+  const searchScreenParams = readSearchPageParams(location);
   const searchScreenQuery = isOnSearchScreen
     ? (searchScreenParams.get('display') ?? searchScreenParams.get('query') ?? '')
     : '';
@@ -206,8 +207,7 @@ const NavigationAndSearch = (): ReactElement => {
               sideOffset={-28}
               onOpenAutoFocus={e => e.preventDefault()}
               onCloseAutoFocus={e => {
-                const href = window.location.pathname + window.location.search;
-                if (href !== openedAtHrefRef.current) e.preventDefault();
+                if (currentPageHref() !== openedAtHrefRef.current) e.preventDefault();
               }}
               onInteractOutside={() => {
                 setSearchOpen(false);

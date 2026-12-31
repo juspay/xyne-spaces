@@ -139,7 +139,7 @@ export const useSubTicketLinkSearch = ({
         logger.warn(LogEvent.FRONTEND_ERROR, {
           type: 'migrated_console_warn',
           message: String('[useSubTicketLinkSearch] Failed to load Vespa tickets'),
-          context: [{ offset, query: normalizedQuery || '*', error }],
+          context: [{ offset, error }],
         });
 
         // EntitySelector has no error state - an empty list reads as "No results found".

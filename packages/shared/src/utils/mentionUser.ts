@@ -13,15 +13,11 @@ export function getMentionDisplayName(user: UserLike | undefined | null): string
   return user.displayName || user.name || user.email || 'Unknown';
 }
 
-export function getUserPicture(name: string, picture: string | null | undefined): string {
-  if (picture) return picture;
-  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0ea5e9&color=fff`;
-}
-
 /**
  * Map a user to the MentionResult shape used by the @-mention pickers.
  * `isChannelMember` is omitted when undefined so the UI can distinguish
- * "not a member" from "membership not yet known".
+ * "not a member" from "membership not yet known". `picture` is omitted when the user has none:
+ * the apps' avatars draw their initials.
  */
 export function userToMentionResult(
   u: UserLike,
@@ -35,7 +31,7 @@ export function userToMentionResult(
     username: displayName,
     type: 'user' as const,
     email: u.email ?? undefined,
-    picture: getUserPicture(displayName, u.picture),
+    ...(u.picture && { picture: u.picture }),
     avatar: displayName.charAt(0).toUpperCase(),
     ...(isChannelMember !== undefined && { isChannelMember }),
   };

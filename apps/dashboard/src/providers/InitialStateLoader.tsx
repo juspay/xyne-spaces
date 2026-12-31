@@ -4,6 +4,7 @@ import { useZero } from '../hooks/useZero';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { queries } from '../zero/queries';
 import { useAuthContextValues } from '../hooks/useAuth';
+import { loggablePage } from '../utils/searchPageUrl';
 import AppLoader from '../components/AppLoader/AppLoader';
 import { stateMachineActor, User } from '../machines/stateMachine';
 import {
@@ -196,7 +197,7 @@ const InitialStateLoader: React.FC<InitialStateLoaderProps> = ({
       isRefreshing.current = false;
 
       logger.info(LoggerEvent.APP_REFRESH, {
-        url: window.location.href,
+        url: loggablePage().href,
         trigger: 'ZERO_SYNC_AUTH_INVALIDATED',
       });
     } catch (err) {

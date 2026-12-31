@@ -177,7 +177,6 @@ async function searchArea(
     mail: {},
     call: {},
     workspaceId: auth.workspaceId,
-    privateQuery: true,
     literalQuery: true,
     ...filters,
   });

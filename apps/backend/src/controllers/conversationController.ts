@@ -1600,9 +1600,7 @@ export class ConversationController {
         if (commandParts.length > 1) {
           // Remove description parameter from stored content
           storedContent = commandParts[0].trim();
-          logger.info(
-            `✂️ [BOT-CMD] Simplified stored content: ${storedContent.substring(0, 100)}...`
-          );
+          logger.info('✂️ [BOT-CMD] Simplified stored content');
         }
       }
 

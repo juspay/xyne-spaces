@@ -746,8 +746,7 @@ export class ExternalSourceCore {
         if (parentThreadEmail?.subject !== normalizedData.emailData.subject) {
           logger.info('[RFC_REFS_SUBJECT_MISMATCH] Skipping RFC merge, parent thread subject does not match', {
             externalThreadId: refMatch.externalThreadId,
-            parentSubject: parentThreadEmail?.subject,
-            newSubject: normalizedData.emailData.subject,
+            externalMessageId: normalizedData.externalId,
             channelId: source.channelId,
           });
         }
@@ -797,8 +796,7 @@ export class ExternalSourceCore {
     if (isDeskChannel && !isSlackSource && normalizedData.emailData && isEmailMergeEnabled) {
       logger.info(`[EMAIL_DUPLICATE_CHECK] Checking Vespa for duplicate email`, {
         channelId: source.channelId,
-        emailFrom: normalizedData.emailData.from,
-        emailSubject: normalizedData.emailData.subject,
+        externalMessageId: normalizedData.externalId,
       });
 
       const duplicateCheckEmailFrom = normalizedData.emailData.replyTo?.[0] || normalizedData.emailData.from || "";
@@ -812,9 +810,7 @@ export class ExternalSourceCore {
         logger.info(`[EMAIL_DUPLICATE_FOUND] Duplicate email found via Vespa - adding to existing conversation`, {
           existingConversationId: duplicateCheck.match.conversationId,
           existingTicketId: duplicateCheck.match.ticketId,
-          existingSubject: duplicateCheck.match.subject,
-          newSubject: normalizedData.emailData.subject,
-          from: normalizedData.emailData.from,
+          externalMessageId: normalizedData.externalId,
         });
 
         const conversation = await this.conversationRepo.findById(duplicateCheck.match.conversationId);

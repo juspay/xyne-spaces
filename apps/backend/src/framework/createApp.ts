@@ -62,6 +62,8 @@ export function createApp(): Application {
     morgan.token('url', (req) =>
       redactSensitiveUrl((req as { originalUrl?: string; url?: string }).originalUrl ?? (req as { url?: string }).url),
     );
+    // The search page keeps its query in the page address, which the browser sends as the referrer.
+    morgan.token('referrer', (req) => redactSensitiveUrl(req.headers.referer));
     app.use(morgan('combined', { stream }));
   }
   app.use(requestLogger);

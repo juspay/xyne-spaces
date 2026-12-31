@@ -12,6 +12,7 @@ import {
   writeFiltersToParams,
   type ResultsMention,
 } from '../../../search/filterRegistry';
+import { isFullPageSearchPath } from '../../../utils/searchPageUrl';
 import { TAB_TO_DOC_TYPE, type TabType } from './ChannelCommandMenu.types';
 import {
   loadCmdkPolicy,
@@ -52,9 +53,7 @@ const SKELETON_ATTR = 'data-cmdk-skeleton';
 /** Results-page param carrying the result that was highlighted when the palette expanded. */
 export const SELECTED_RESULT_PARAM = 'sel';
 
-/** Whether `pathname` is full-page search (the results page). */
-export const isFullPageSearchPath = (pathname: string): boolean =>
-  pathname.endsWith('/search-results');
+export { isFullPageSearchPath };
 
 /** Marks the element full page fills — the `<main>` the workspace routes render into. */
 export const FULL_PAGE_TARGET_ATTR = 'data-cmdk-full-page';
@@ -529,7 +528,7 @@ export interface FullPageOrigin {
 }
 
 export interface CollapseToCmdkDetail {
-  /** The results page's `location.search`, i.e. the search as it stands, not as it launched. */
+  /** The results page's params, i.e. the search as it stands, not as it launched. */
   search: string;
   /** How the session of the full page collapsing started: a Cmd+F one reopens as one. */
   openedFrom: CmdkOpenOrigin;

@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import { api } from '@xyne/shared';
 import type Joi from 'joi';
 import { ContractError, controller, file, stream } from '@/framework/api';
@@ -6,6 +7,7 @@ import { checkSearchFilters } from '@/middleware/validation';
 import { searchVespa } from '@/services/vespaSearch';
 import { queryIntentFor } from '@/services/queryIntent/handler';
 import { fetchVespaSchema } from '@/services/vespaSearch/schemaHandler';
+import type { AuthenticatedUser } from '@/types/express';
 import { queryIntentQuerySchema, vespaSchemaQuerySchema, vespaSearchQuerySchema } from '@/validators/vespaSearchValidator';
 
 /**
@@ -34,9 +36,9 @@ function answered(status: number, body: unknown): unknown {
   return body;
 }
 
-/** GET /vespaSearch: a filter that can match nothing answers empty results, as before. */
-export const vespaSearch = controller(api.vespaSearch.search, async ({ query, user, userAgent }) => {
-  const checked = checkQuery(vespaSearchQuerySchema, query);
+/** The search behind GET and POST /vespaSearch: a filter that can match nothing answers empty results, as before. */
+async function search(params: Record<string, unknown>, user: AuthenticatedUser | undefined, userAgent: string | undefined) {
+  const checked = checkQuery(vespaSearchQuerySchema, params);
   const filters = await checkSearchFilters(checked);
   if (filters.kind === 'answer') return filters.body as Record<string, unknown>;
   if (filters.kind === 'error') {
@@ -46,14 +48,30 @@ export const vespaSearch = controller(api.vespaSearch.search, async ({ query, us
   const { status, body } = await searchVespa({ query: checked, user, userAgent: userAgent ?? '' });
   // Every answer of the search core is a JSON object (its shapes vary).
   return answered(status, body) as Record<string, unknown>;
-});
+}
 
-/** GET /vespaSearch/intent?q= */
-export const vespaSearchIntent = controller(api.vespaSearch.intent, async ({ query, user, headers }) => {
-  const checked = checkQuery(queryIntentQuerySchema, query);
+/** GET /vespaSearch */
+export const vespaSearch = controller(api.vespaSearch.search, ({ query, user, userAgent }) => search(query, user, userAgent));
+
+/** POST /vespaSearch */
+export const vespaSearchByBody = controller(api.vespaSearch.searchByBody, ({ body, user, userAgent }) =>
+  search(body, user, userAgent),
+);
+
+/** The classification behind GET and POST /vespaSearch/intent. */
+async function intent(params: Record<string, unknown>, user: AuthenticatedUser | undefined, headers: Readonly<IncomingHttpHeaders>) {
+  const checked = checkQuery(queryIntentQuerySchema, params);
   const { status, body } = await queryIntentFor(checked.q as string, user, headers);
   return answered(status, body) as { success: true; data: unknown };
-});
+}
+
+/** GET /vespaSearch/intent?q= */
+export const vespaSearchIntent = controller(api.vespaSearch.intent, ({ query, user, headers }) => intent(query, user, headers));
+
+/** POST /vespaSearch/intent */
+export const vespaSearchIntentByBody = controller(api.vespaSearch.intentByBody, ({ body, user, headers }) =>
+  intent(body, user, headers),
+);
 
 /**
  * GET /vespaSearch/schema?schema= : the raw .sd schema as text/plain. A config server failure

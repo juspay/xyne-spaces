@@ -162,6 +162,7 @@ import {
   clearLastSearchState,
   type SearchResultsFilters,
 } from '../../../hooks/useSearchResultsScreen';
+import { currentPageHref, searchPageHref } from '../../../utils/searchPageUrl';
 import { buildTokens, type ResultsMention } from '../../../search/filterRegistry';
 import { useScope, useShortcutById } from '../../../shortcuts';
 import { useSearchMode } from '../../../hooks/useSearchMode';
@@ -735,7 +736,7 @@ const ChannelCommandMenuContent = ({
   const openedAtHrefRef = useRef('');
   useEffect(() => {
     if (open) {
-      openedAtHrefRef.current = window.location.pathname + window.location.search;
+      openedAtHrefRef.current = currentPageHref();
     }
   }, [open]);
 
@@ -1747,7 +1748,7 @@ const ChannelCommandMenuContent = ({
         ?.querySelector('[cmdk-item][aria-selected="true"][data-result-id]')
         ?.getAttribute('data-result-id') ?? lastHighlightedResultIdRef.current;
     if (selectedResultId) resultsParams.set(SELECTED_RESULT_PARAM, selectedResultId);
-    const resultsUrl = `/search-results?${resultsParams.toString()}`;
+    const resultsUrl = searchPageHref(resultsParams);
     const leave = (): void => {
       growingToFullPageRef.current = false;
       setGrowingToFullPage(false);
@@ -6245,8 +6246,7 @@ const ChannelCommandMenuContent = ({
               }
             }}
             onCloseAutoFocus={e => {
-              const href = window.location.pathname + window.location.search;
-              if (href !== openedAtHrefRef.current) e.preventDefault();
+              if (currentPageHref() !== openedAtHrefRef.current) e.preventDefault();
             }}
           >
             <Command

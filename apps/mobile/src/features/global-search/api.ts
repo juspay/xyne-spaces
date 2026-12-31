@@ -1,4 +1,4 @@
-import { apiGet } from '@/src/services/apiClient';
+import { apiPost } from '@/src/services/apiClient';
 import type { DisplaySearchResult, VespaSearchResponse } from '@/src/types/search';
 import { normalizeVespaSearchResponseData } from '@/src/utils/search';
 import { toSearchParams, type SearchRequest } from './utils/search-request';
@@ -10,9 +10,8 @@ export async function fetchSearchResults(
   request: SearchRequest,
   signal: AbortSignal,
 ): Promise<DisplaySearchResult[]> {
-  const queryString = new URLSearchParams(toSearchParams(request)).toString();
-
-  const response = await apiGet<VespaSearchResponse>(`/vespaSearch?${queryString}`, {
+  // POST: search words in a URL end up in the load balancer's logs.
+  const response = await apiPost<VespaSearchResponse>('/vespaSearch', toSearchParams(request), {
     signal,
     timeoutMs: SEARCH_TIMEOUT_MS,
   });

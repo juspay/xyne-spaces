@@ -144,8 +144,7 @@ class VespaClient {
     }
   }
 
-  /** `privateQuery`: the query is unsent text, so an error body, which can echo it, is not logged. */
-  async search<T>(payload: object, { privateQuery = false }: { privateQuery?: boolean } = {}): Promise<T> {
+  async search<T>(payload: object): Promise<T> {
     const url = `${this.queryEndpoint}/search/`;
 
     try {
@@ -165,11 +164,11 @@ class VespaClient {
 
       if (!response.ok) {
         const errorText = response.statusText;
-        const errorBody = await response.text();
+        // Read to free the connection, never logged: an error body can echo the query.
+        await response.text();
         this.logger.error(
           `Vespa search failed - Status: ${response.status}, StatusText: ${errorText}`,
         );
-        this.logger.error(`Vespa error body: ${privateQuery ? '(private query, not logged)' : errorBody}`);
         throw new Error(`Failed to search: ${response.status} ${response.statusText}`);
       }
 

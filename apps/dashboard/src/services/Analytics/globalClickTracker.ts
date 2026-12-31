@@ -3,6 +3,7 @@ import { Platform, TriggerType, ActivityEventPayload } from '@xyne/shared';
 import { websocketService } from '../clients/socketClient';
 import { authActor } from '../../machines/authMachine';
 import { isElectronApp } from '../../utils/electronApp';
+import { loggablePage } from '../../utils/searchPageUrl';
 import { v4 as uuidv4 } from 'uuid';
 import { reactNativeBridge } from '../../utils/reactNativeBridge';
 
@@ -272,12 +273,13 @@ class GlobalClickTracker {
     }
 
     try {
+      const { path, hash } = loggablePage();
       const event: ActivityEventPayload = {
         user_id: userId,
         session_id: this.sessionId,
         event_category: data.eventCategory,
         event_name: data.eventName,
-        url: window.location.pathname + window.location.hash,
+        url: path + hash,
         trigger_type: triggerType,
         platform: this.platform,
         timestamp: Date.now(),

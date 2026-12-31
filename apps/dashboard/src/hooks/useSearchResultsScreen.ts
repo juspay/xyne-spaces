@@ -1,3 +1,6 @@
+import { useCallback, useMemo } from 'react';
+import { useLocation, useNavigate, type NavigateOptions } from 'react-router-dom';
+import { readSearchPageParams } from '../utils/searchPageUrl';
 import {
   ALL_FILTER_PARAM_KEYS,
   buildQueryText,
@@ -12,6 +15,26 @@ export {
   type SearchResultsFilters,
   type StructuredSearchFilters,
 } from '../search/filterModel';
+
+type SearchPageParamsUpdate = URLSearchParams | ((prev: URLSearchParams) => URLSearchParams);
+
+/** `useSearchParams` for the search page, whose params live after the `#` (see searchPageUrl.ts). */
+export function useSearchPageParams(): [
+  URLSearchParams,
+  (next: SearchPageParamsUpdate, options?: NavigateOptions) => void,
+] {
+  const { search, hash } = useLocation();
+  const navigate = useNavigate();
+  const params = useMemo(() => readSearchPageParams({ search, hash }), [search, hash]);
+  const setParams = useCallback(
+    (next: SearchPageParamsUpdate, options?: NavigateOptions): void => {
+      const value = typeof next === 'function' ? next(params) : next;
+      void navigate({ search: '', hash: value.toString() }, options);
+    },
+    [navigate, params],
+  );
+  return [params, setParams];
+}
 
 /**
  * True when a results URL carries a search worth restoring — text or any filter. A search

@@ -144,17 +144,10 @@ export function getUserLabel(
 }
 
 /**
- * Resolve a user's avatar URL, falling back to a generated ui-avatars image.
- */
-export function getUserPicture(name: string, picture: string | null): string {
-  if (picture) return picture;
-  return `https://ui-avatars.com/api/?name=${encodeURIComponent(name)}&background=0ea5e9&color=fff`;
-}
-
-/**
  * Map a User to the MentionResult shape used by the @-mention pickers.
  * `isChannelMember` is omitted when undefined so the UI can distinguish
- * "not a member" from "membership not yet known".
+ * "not a member" from "membership not yet known". `picture` is omitted when the user has none:
+ * Avatar draws their initials.
  */
 export function userToMentionResult(
   u: User,
@@ -168,7 +161,7 @@ export function userToMentionResult(
     username: displayName,
     type: 'user' as const,
     email: u.email,
-    picture: getUserPicture(displayName, u.picture),
+    ...(u.picture && { picture: u.picture }),
     avatar: displayName.charAt(0).toUpperCase(),
     ...(isChannelMember !== undefined && { isChannelMember }),
   };

@@ -144,14 +144,16 @@ interface ClawMessagesResponse {
 export async function fetchV2Conversations(
   query: V2ConversationListQuery = {},
 ): Promise<V2ConversationPage> {
-  const params = new URLSearchParams({ allAgents: '1' });
-  if (query.agentSlug) params.set('agentSlug', query.agentSlug);
-  if (query.q) params.set('q', query.q);
-  if (query.cursor) params.set('cursor', query.cursor);
-  if (query.limit) params.set('limit', String(query.limit));
-  if (query.projectId) params.set('projectId', query.projectId);
-  const response = await apiInstance.get<ClawConversationListResponse>(
-    `/xyne-ai/v2/conversations?${params.toString()}`,
+  const response = await apiInstance.post<ClawConversationListResponse>(
+    '/xyne-ai/v2/conversations/search',
+    {
+      allAgents: '1',
+      ...(query.agentSlug && { agentSlug: query.agentSlug }),
+      ...(query.q && { q: query.q }),
+      ...(query.cursor && { cursor: query.cursor }),
+      ...(query.limit && { limit: String(query.limit) }),
+      ...(query.projectId && { projectId: query.projectId }),
+    },
   );
 
   if (!response.data.success || !response.data.data) {
