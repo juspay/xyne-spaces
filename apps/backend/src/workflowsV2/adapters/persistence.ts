@@ -411,7 +411,12 @@ export class PrismaPersistenceAdapter implements PersistenceAdapter<XyneFilter> 
 
     const hasMore = rows.length > params.limit;
     const page = hasMore ? rows.slice(0, params.limit) : rows;
-    const items = page.map(({ workflow, ...version }) => ({ ...toWorkflowRecord(workflow), editable: toEditableVersion(version) }));
+    const items = page.map(({ workflow, ...version }) => ({
+      ...toWorkflowRecord(workflow),
+      // Shown as the submission time; the workflow's own also moves on a rename.
+      updatedAt: version.updatedAt,
+      editable: toEditableVersion(version),
+    }));
     const last = page.at(-1);
     return hasMore && last ? { items, nextCursor: encodeSeek([String(last.updatedAt.getTime()), last.workflowId]) } : { items };
   }
