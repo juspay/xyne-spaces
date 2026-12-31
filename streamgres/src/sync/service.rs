@@ -570,10 +570,8 @@ where
     /// it ([`Service::adopt`]).
     fn migrate(&mut self, at: Lsn, changes: &[SchemaChange], catalog: Arc<Catalog>) {
         let started = Instant::now();
-        for change in changes {
-            self.storage.alter(change);
-            self.runtime.alter(change);
-        }
+        self.storage.alter(changes);
+        self.runtime.alter(changes);
         self.storage.follow(at, catalog.clone());
         self.storage.mint_now();
         let mut touched: Vec<TableName> = Vec::new();

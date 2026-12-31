@@ -233,11 +233,11 @@ impl<E: Engine> Runtime<E> {
         step
     }
 
-    /// A migration grew the schema ([`Engine::alter`]): the engine's held
-    /// rows are brought onto the new layout before the writes that follow
-    /// it are routed. Nothing is delivered for it.
-    pub fn alter(&mut self, change: &SchemaChange) {
-        self.engine.alter(change);
+    /// A migration grew the schema by `changes` ([`Engine::alter`]): the
+    /// engine's held rows are brought onto the new layouts before the
+    /// writes that follow it are routed. Nothing is delivered for it.
+    pub fn alter(&mut self, changes: &[SchemaChange]) {
+        self.engine.alter(changes);
     }
 
     /// The feed has delivered everything up to `lsn` without a write to

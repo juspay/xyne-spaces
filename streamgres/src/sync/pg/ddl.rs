@@ -35,9 +35,10 @@ pub struct DdlSource {
 }
 
 /// What one message meant: the changes to absorb, in the order they
-/// apply, and the catalog they make. A column added carries the row
-/// layout of that catalog's table, the one every row decoded from then on
-/// shares, so a row on it is known complete at a glance.
+/// apply, and the catalog they make. A column added carries its table's
+/// row layout up to that column. The last one's is the layout of that
+/// catalog's table, the one every row decoded from then on shares, so a
+/// row on it is known complete at a glance.
 #[derive(Debug)]
 pub struct Classified {
     pub changes: Vec<SchemaChange>,
@@ -410,7 +411,10 @@ fn typed(text: &str, declared: &ValueType) -> Option<Value> {
 /// What a message means against `catalog`, for the tables of `schemas`:
 /// the changes to absorb with the catalog they make, or the reason the
 /// server must stop. A message that changes nothing the catalog carries
-/// classifies as no change and the catalog as it was.
+/// classifies as no change and the catalog as it was. Columns added
+/// together come one change each, in order, each on the layout holding it
+/// and the ones before it, so that a row is never laid out with a column
+/// whose value has yet to come; the last one's layout is the catalog's.
 pub fn classify(
     catalog: &Catalog,
     schemas: &[String],
@@ -469,12 +473,13 @@ pub fn classify(
                 }
             }
             Some(held) => {
-                for change in column_changes(held, table)? {
-                    if let SchemaChange::ColumnAdded { column, .. } = &change
+                for mut change in column_changes(held, table)? {
+                    if let SchemaChange::ColumnAdded { column, schema, .. } = &mut change
                         && let Some(current) = catalog_now.table(name.as_str())
                     {
-                        catalog_now =
-                            with_table(&catalog_now, with_column(current, column.clone()));
+                        let widened = with_column(current, column.clone());
+                        *schema = widened.row_schema().clone();
+                        catalog_now = with_table(&catalog_now, widened);
                     }
                     changes.push(change);
                 }
@@ -486,29 +491,6 @@ pub fn classify(
             return Err(format!("table `{name}` was removed or renamed"));
         }
     }
-    let changes = changes
-        .into_iter()
-        .map(|change| match change {
-            SchemaChange::ColumnAdded {
-                table,
-                column,
-                value,
-                ..
-            } => {
-                let schema = catalog_now
-                    .table(table.as_str())
-                    .map(|held| held.row_schema().clone())
-                    .expect("the widened table is in the catalog built above");
-                SchemaChange::ColumnAdded {
-                    table,
-                    column,
-                    value,
-                    schema,
-                }
-            }
-            other => other,
-        })
-        .collect();
     Ok(Classified {
         changes,
         catalog: catalog_now,
@@ -672,6 +654,48 @@ mod tests {
         assert!(held.column("id").unwrap().is_domain, "keep source type information");
         assert_eq!(held.column("amount").unwrap().type_oid, 790);
         assert_eq!(held.column("owner").unwrap().type_oid, 1);
+    }
+
+    /// Several columns added by one migration: each change is on the layout
+    /// of the columns up to it, so the first says nothing of the second,
+    /// and the last is on the very layout the new catalog carries.
+    #[test]
+    fn columns_added_together_widen_the_layout_one_at_a_time() {
+        let wider = published(
+            "tickets",
+            &[
+                ("id", "int8", None),
+                ("status", "text", None),
+                ("owner", "text", Some("'nobody'::text")),
+                ("source", "text", Some("'web'::text")),
+            ],
+            &["id"],
+        );
+        let classified = classify(
+            &catalog(),
+            &["public".into()],
+            &message(&published("tickets", TICKETS, &["id"]), &wider),
+        )
+        .unwrap();
+        let layouts: Vec<_> = classified
+            .changes
+            .iter()
+            .map(|change| match change {
+                SchemaChange::ColumnAdded { column, schema, .. } => (column.name.clone(), schema),
+                other => panic!("unexpected change {other:?}"),
+            })
+            .collect();
+        assert_eq!(layouts.len(), 2);
+        let (first, on) = &layouts[0];
+        assert!(on.names().contains(first));
+        assert!(
+            !on.names().contains(&layouts[1].0),
+            "the second column's value has yet to come: {on:?}"
+        );
+        assert!(Arc::ptr_eq(
+            layouts[1].1,
+            classified.catalog.table("tickets").unwrap().row_schema()
+        ));
     }
 
     /// Declared domains use the same mapper as startup: nested declarations

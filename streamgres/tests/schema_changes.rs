@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::task::{LocalSet, spawn_local};
-use streamgres::ivm::{Engine, MultiTableIVM, QueryPart, SchemaChange, SingleTableIVM};
+use streamgres::ivm::{Engine, MultiTableIVM, QueryPart, SchemaChange, SingleTableIVM, widenings};
 use streamgres::model::*;
+use streamgres::sync::pg::ddl::{Classified, DdlMessage, classify};
 use streamgres::sync::{
     CatalogHandle, Command, Event, Lsn, MemoryStorage, Runtime, Service, Snapshot, Storage,
     StorageError, Transaction,
@@ -58,6 +59,47 @@ fn owner_added(widened: &DbTable) -> SchemaChange {
         value: Value::from("nobody"),
         schema: widened.row_schema().clone(),
     }
+}
+
+/// What a migration adding `owner text DEFAULT 'nobody'` and `source text
+/// DEFAULT 'web'` together comes to: the message the trigger writes for it,
+/// cut down to the fields read, classified against [`tickets`].
+fn owner_and_source_added() -> Classified {
+    let id = r#""id": {"pos": 1, "dataType": "int8", "pgTypeClass": "b", "typeOID": 20, "notNull": true, "dflt": null}"#;
+    let status = r#""status": {"pos": 2, "dataType": "text", "pgTypeClass": "b", "typeOID": 25, "notNull": false, "dflt": null}"#;
+    let points = r#""points": {"pos": 3, "dataType": "int8", "pgTypeClass": "b", "typeOID": 20, "notNull": false, "dflt": null}"#;
+    let owner = r#""owner": {"pos": 4, "dataType": "text", "pgTypeClass": "b", "typeOID": 25, "notNull": false, "dflt": "'nobody'::text"}"#;
+    let source = r#""source": {"pos": 5, "dataType": "text", "pgTypeClass": "b", "typeOID": 25, "notNull": false, "dflt": "'web'::text"}"#;
+    let schema = |columns: &[&str]| {
+        format!(
+            r#"{{"tables": [{{"oid": 1, "schema": "public", "name": "tickets", "columns": {{{}}}, "primaryKey": ["id"], "publications": {{}}}}], "indexes": []}}"#,
+            columns.join(", ")
+        )
+    };
+    let message = DdlMessage::parse(&format!(
+        r#"{{"type": "ddlUpdate", "version": 1, "event": {{"tag": "ALTER TABLE"}},
+             "context": {{"query": "alter table"}},
+             "previousSchema": {}, "schema": {}}}"#,
+        schema(&[id, status, points]),
+        schema(&[id, status, points, owner, source]),
+    ))
+    .expect("the trigger's message parses");
+    let classified = classify(
+        &Catalog::new(vec![tickets()]),
+        &["public".to_owned()],
+        &message,
+    )
+    .expect("two columns with constant defaults are taken live");
+    assert_eq!(classified.changes.len(), 2, "{:?}", classified.changes);
+    classified
+}
+
+/// The `owner` and `source` of a row.
+fn owner_and_source(row: &DataFrameRow) -> (Option<Value>, Option<Value>) {
+    (
+        row.data.get("owner").cloned(),
+        row.data.get("source").cloned(),
+    )
 }
 
 fn pkey(id: i64) -> HashMap<ColumnName, Value> {
@@ -165,7 +207,7 @@ fn a_column_added_reaches_held_routed_and_landed_rows() {
     );
 
     let change = owner_added(&after);
-    runtime.alter(&change);
+    runtime.alter(&[change]);
     let held = owners(runtime.engine().rows_for(open), after.row_schema());
     assert_eq!(
         held,
@@ -253,9 +295,9 @@ fn the_change_is_idempotent_and_reaches_the_multi_table_engine() {
         )],
         None,
     );
-    let change = owner_added(&after);
-    engine.alter(&change);
-    engine.alter(&change);
+    let changes = [owner_added(&after)];
+    engine.alter(&changes);
+    engine.alter(&changes);
     let held = owners(engine.rows_for(sub, QueryPart::main()), after.row_schema());
     assert_eq!(
         held,
@@ -271,7 +313,7 @@ fn a_memory_table_takes_the_column() {
     let after = widened();
     let storage = MemoryStorage::new();
     storage.apply(&insert(&before, 1, "OPEN", 1, None));
-    storage.alter(&owner_added(&after));
+    storage.alter(&[owner_added(&after)]);
     storage.apply(&insert(&after, 2, "OPEN", 2, Some("arjun")));
     let rows = storage.rows(&open_tickets());
     let by_id: BTreeMap<i64, Option<Value>> = rows
@@ -293,6 +335,54 @@ fn a_memory_table_takes_the_column() {
             .all(|(_, row)| Arc::ptr_eq(row.data.schema(), after.row_schema())),
         "every row is on the new layout"
     );
+}
+
+/// Columns added together each reach the rows with their own value, from
+/// the migration's message on: those an engine holds, one routed afterwards
+/// in the old shape, and those of a memory table. The changes come to the
+/// same applied in one go, as the service does, and one after the other.
+#[test]
+fn columns_added_together_each_bring_their_value() {
+    let before = tickets();
+    let classified = owner_and_source_added();
+    let after = classified.catalog.table("tickets").expect("tickets");
+    let filled = (Some(Value::from("nobody")), Some(Value::from("web")));
+
+    for at_once in [classified.changes.len(), 1] {
+        let storage = MemoryStorage::new();
+        storage.apply(&insert(&before, 1, "OPEN", 1, None));
+        let mut engine = SingleTableIVM::new();
+        let (sub, _) = engine.subscribe(open_tickets());
+        let fetch = engine.requests().remove(0);
+        engine.land(&fetch, &storage.rows(&open_tickets()), None);
+        for changes in classified.changes.chunks(at_once) {
+            storage.alter(changes);
+            engine.alter(changes);
+        }
+        engine.route(&insert(&before, 2, "OPEN", 2, None));
+
+        let held = engine.rows_for(sub).unwrap_or_default();
+        assert_eq!(held.len(), 2);
+        let stored = storage.rows(&open_tickets());
+        assert_eq!(stored.len(), 1);
+        for row in held.values().chain(stored.iter().map(|(_, row)| row)) {
+            assert_eq!(owner_and_source(row), filled, "{at_once} at once");
+            assert!(Arc::ptr_eq(row.data.schema(), after.row_schema()));
+        }
+    }
+}
+
+/// The columns one migration adds to a table are one widening of it, on
+/// the layout with all of them, so its rows are laid out again once.
+#[test]
+fn columns_added_together_are_one_widening() {
+    let classified = owner_and_source_added();
+    let widenings = widenings(&classified.changes);
+    assert_eq!(widenings.len(), 1);
+    assert_eq!(widenings[0].table, &TableName::from("tickets"));
+    assert_eq!(widenings[0].added.len(), 2);
+    let after = classified.catalog.table("tickets").expect("tickets");
+    assert!(Arc::ptr_eq(widenings[0].schema, after.row_schema()));
 }
 
 /// In-memory storage whose floor the test sets by hand, the way a
@@ -322,8 +412,8 @@ impl Storage for Trailing {
         self.inner.absorb(write, at);
     }
 
-    fn alter(&self, change: &SchemaChange) {
-        self.inner.alter(change);
+    fn alter(&self, changes: &[SchemaChange]) {
+        self.inner.alter(changes);
     }
 
     fn follow(&self, at: Lsn, _catalog: Arc<Catalog>) {
