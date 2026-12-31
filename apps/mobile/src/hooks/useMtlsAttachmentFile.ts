@@ -147,19 +147,22 @@ function buildLocalPath(
   return `${cacheRoot}/${relativePath}`;
 }
 
-/** Deletes the saved copy of one opened file, whatever its name. Best-effort. */
+/** Deletes the saved copies of one opened file, whatever its name or session. Best-effort. */
 export function deleteOpenedAttachment(attachmentId: string): void {
   const scope = resolveAttachmentCacheScope();
   const path = scope && buildLocalPath(scope, attachmentId);
   if (!path) return;
   try {
-    const folder = new Directory(path.slice(0, path.lastIndexOf('/')));
-    if (!folder.exists) return;
-    for (const file of folder.list()) {
-      if (file.name.startsWith(`${attachmentId}-`)) file.delete();
+    const sessions = new Directory(path.split('/').slice(0, -2).join('/'));
+    if (!sessions.exists) return;
+    for (const session of sessions.list()) {
+      if (!(session instanceof Directory)) continue;
+      for (const file of session.list()) {
+        if (file.name.startsWith(`${attachmentId}-`)) file.delete();
+      }
     }
   } catch {
-    // Sign-out also deletes the folder.
+    // Sign-out also deletes the folders.
   }
 }
 
