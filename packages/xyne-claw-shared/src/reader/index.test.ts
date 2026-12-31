@@ -4,7 +4,8 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FileReadError, readFile, readPage, setUpReader, withReaderCall } from "./index.js";
+import { FileReadError, readFile, readPage, readThumbnail, setUpReader, withReaderCall } from "./index.js";
+import { decoded, pdf, png } from "./thumbnail.fixture.js";
 
 let dir = "";
 let started = 0;
@@ -118,6 +119,7 @@ it("where no reader can start, files and pages are refused and none is tried", a
   setUpReader({ unavailable: true, sandbox: (command, args) => { started++; return { command, args }; } });
   await expect(readFile("xlsx", "plan.xlsx", await workbook())).rejects.toThrow(/isn't available/);
   await expect(readPage("<p>river</p>", { convert: true })).rejects.toThrow(/isn't available/);
+  await expect(readThumbnail("image/png", png(4, 4))).rejects.toThrow(/isn't available/);
   expect(started).toBe(0);
 });
 
@@ -183,3 +185,54 @@ it("says when it was the message's time that ran out", async () => {
   readersRun(WAITS);
   await expect(withReaderCall({ signal: AbortSignal.timeout(300) }, () => readFile("pdf", "long.pdf", Buffer.from("x")))).rejects.toThrow("send fewer or smaller files");
 });
+
+it("draws a pdf thumbnail in a process of its own, from the bytes alone", async () => {
+  readersRun();
+  const image = decoded(await readThumbnail("application/pdf", await pdf([792, 612])));
+  expect({ width: image.width, height: image.height }).toEqual({ width: 640, height: 495 });
+  expect(started).toBe(1);
+}, 30_000);
+
+it("draws an image thumbnail in a process of its own", async () => {
+  readersRun();
+  const image = decoded(await readThumbnail("image/png", png(1600, 400)));
+  expect({ width: image.width, height: image.height }).toEqual({ width: 800, height: 200 });
+}, 30_000);
+
+it("starts no reader for a type that has no thumbnail", async () => {
+  readersRun();
+  expect(await readThumbnail("text/plain", Buffer.from("river"))).toBeNull();
+  expect(started).toBe(0);
+});
+
+it("gives no thumbnail when the reader finds no picture in the bytes", async () => {
+  readersRun();
+  expect(await readThumbnail("image/png", Buffer.from("<svg></svg>"))).toBeNull();
+  expect(started).toBe(1);
+}, 30_000);
+
+it("a thumbnail reader past its time is ended", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  readersRun(TELLS() + WAITS);
+  const made = readThumbnail("application/pdf", Buffer.from("%PDF")).catch((err: Error) => err.message);
+  await vi.waitFor(async () => expect(readFileSync(path.join(dir, "pid"), "utf8")).not.toBe(""), { timeout: 5_000 });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(await made).toBe("This file couldn't be read: it took longer than 15 seconds.");
+  expect(runs(await pid())).toBe(false);
+});
+
+it("a thumbnail reader that writes past its limit is ended", async () => {
+  readersRun(`const b = Buffer.alloc(1024 * 1024); const w = () => process.stdout.write(b, w); w();`);
+  await expect(readThumbnail("image/png", png(4, 4))).rejects.toThrow("it has too much text");
+}, 20_000);
+
+it("refuses what a reader gives back when it isn't a jpeg", async () => {
+  readersRun(`process.stdin.resume(); process.stdin.on("end", () => process.stdout.write("thumbnail 6\\n<html>"));`);
+  await expect(readThumbnail("image/png", png(4, 4))).rejects.toThrow("something other than a jpeg");
+});
+
+it("a reader whose renderer is missing gives no thumbnail, and the next one still runs", async () => {
+  readersRun(`process.stdin.resume(); process.stdin.on("end", () => { throw new Error("Cannot find module '@embedpdf/pdfium'"); });`);
+  await expect(readThumbnail("application/pdf", await pdf([200, 100]))).rejects.toThrow("This file couldn't be read: it may be damaged.");
+  expect(decoded(await readThumbnail("image/png", png(4, 4))).width).toBe(4);
+}, 30_000);

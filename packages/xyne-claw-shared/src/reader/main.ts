@@ -38,9 +38,9 @@ const readers: { [K in keyof FileResults]: (bytes: Buffer, name: string) => Prom
 const optional = (text: string | undefined) => (text ? capped(text) : null);
 
 /** Resolves once the part is on its way, so it is there even if the next one never comes. */
-const send = (name: string, text: string) =>
+const send = (name: string, text: string | Buffer) =>
   new Promise<void>((resolve) => {
-    const bytes = Buffer.from(text);
+    const bytes = typeof text === "string" ? Buffer.from(text) : text;
     process.stdout.write(`${name} ${bytes.length}\n`);
     process.stdout.write(bytes, () => resolve());
   });
@@ -50,7 +50,7 @@ for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
 let input = Buffer.concat(chunks);
 chunks.length = 0;
 const line = input.indexOf(10);
-const header = JSON.parse(input.subarray(0, line).toString("utf8")) as { kind: string; name?: string; convert?: boolean };
+const header = JSON.parse(input.subarray(0, line).toString("utf8")) as { kind: string; name?: string; convert?: boolean; type?: string };
 input = input.subarray(line + 1);
 
 if (header.kind === "page") {
@@ -59,6 +59,9 @@ if (header.kind === "page") {
   input = Buffer.alloc(0);
   await send("text", plainText(html));
   if (header.convert) await send("markdown", toMarkdown(html));
+} else if (header.kind === "thumbnail") {
+  const { renderThumbnail } = await import("./thumbnail.js");
+  await send("thumbnail", (await renderThumbnail(input, header.type ?? "")) ?? Buffer.alloc(0));
 } else {
   await send("result", JSON.stringify(await readers[header.kind as keyof FileResults](input, header.name ?? "")));
 }
