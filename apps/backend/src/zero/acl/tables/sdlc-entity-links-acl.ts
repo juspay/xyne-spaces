@@ -1,5 +1,6 @@
 import type { DeleteID, InsertValue, Transaction, UpdateValue, UpsertValue } from '@rocicorp/zero';
 import {
+  CanvasVisibility,
   SDLC_FOLDER_FLAT_RELATION,
   SDLC_HUB_ITEM_FLAT_RELATION,
   SDLC_HUB_ITEM_RELATION,
@@ -31,6 +32,7 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
     // relation. Their item may be deleted since, which must not block moving its folder.
     if (args.relationType !== SDLC_FOLDER_FLAT_RELATION) {
       await this.assertTargetInWorkspace(args.targetType, args.targetId, tx);
+      if (args.targetType === 'CANVAS') await this.assertCanvasAccess(args.targetId, args.channelId, tx);
     }
     // Repository membership is structure, not content: only the hub endpoints write it.
     if (args.relationType === SDLC_MEMBERSHIP_RELATION) {
@@ -152,6 +154,39 @@ export class SdlcEntityLinksACL extends BaseACL<'sdlc_entity_links'> {
         throw new MutationACLError(`SDLC entity link target type ${targetType} is not supported`, 'sdlc_entity_links');
     }
     if (!target) {
+      throw new MutationACLError('SDLC entity link target not found in this workspace', 'sdlc_entity_links');
+    }
+  }
+
+  // One of this hub's canvases, or one the caller can open: same rule as the getCanvas query.
+  private async assertCanvasAccess(canvasId: string, hubChannelId: string, tx: Transaction<Schema>): Promise<void> {
+    const userId = this.ctx.userID;
+    const canvas = await tx.run(
+      zql.canvases
+        .where('id', canvasId)
+        .where(({ or, cmp, exists }) =>
+          or(
+            cmp('channelId', hubChannelId),
+            cmp('createdBy', userId),
+            ...(this.ctx.role === WorkspaceRole.GUEST ? [] : [cmp('visibility', CanvasVisibility.PUBLIC)]),
+            exists('participants', participant =>
+              participant.where(({ or, cmp, exists }) =>
+                or(
+                  cmp('userId', userId),
+                  exists('userGroup', group =>
+                    group.whereExists('userGroupMappings', mapping => mapping.where('userId', userId)),
+                  ),
+                  exists('channel', channel =>
+                    channel.whereExists('participants', member => member.where('userId', userId)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+        .one(),
+    );
+    if (!canvas) {
       throw new MutationACLError('SDLC entity link target not found in this workspace', 'sdlc_entity_links');
     }
   }

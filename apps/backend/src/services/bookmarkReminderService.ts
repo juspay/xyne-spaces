@@ -3,6 +3,7 @@ import { processBookmarkReminderInWorkspace } from '@/bypassAcl/serviceLayerServ
 import { Prisma } from '@prisma/client';
 import { BookmarkEntityType, NotificationType } from '@xyne/shared';
 import { db } from '@/database/client';
+import { MessagesACL } from '@/database/acl/tables/messages-acl';
 import { notificationService } from '@/services/notificationService';
 import { composeNotificationPreview } from '@/services/encryption/notificationPreview';
 import { logger } from '@/utils/logger';
@@ -207,7 +208,7 @@ class BookmarkReminderService {
       reminder: activeReminder,
       workspaceId,
     });
-    const preview = entityType === BookmarkEntityType.MESSAGE ? await this.messagePreviewOf(entityId, workspaceId) : undefined;
+    const preview = entityType === BookmarkEntityType.MESSAGE ? await this.messagePreviewOf(entityId, userId, workspaceId) : undefined;
 
     await notificationService.createNotification(
       bookmark.userId,
@@ -237,10 +238,26 @@ class BookmarkReminderService {
     }
   }
 
-  /** The bookmarked message as its notification shows it (composed, never read here); undefined when gone. */
-  private async messagePreviewOf(messageId: string, workspaceId: string): Promise<UnreadableString | undefined> {
-    const message = await db.message.findUnique({
-      where: { messageId },
+  /**
+   * The bookmarked message as its notification shows it (composed, never read here); undefined when
+   * gone, or when the user cannot open it. The job has workspace scope only, so the message ACL is
+   * applied here.
+   */
+  private async messagePreviewOf(
+    messageId: string,
+    userId: string,
+    workspaceId: string,
+  ): Promise<UnreadableString | undefined> {
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: { role: true, workspaceId: true, leftAt: true },
+    });
+    if (!user || user.leftAt || user.workspaceId !== workspaceId) {
+      return undefined;
+    }
+    const visible = await new MessagesACL({ userId, workspaceId, role: user.role }, db).getWhereClause();
+    const message = await db.message.findFirst({
+      where: { AND: [{ messageId }, visible] },
       select: { content: true, msgType: true, hasAttachment: true, isDeleted: true },
     });
     if (!message || message.isDeleted) {
