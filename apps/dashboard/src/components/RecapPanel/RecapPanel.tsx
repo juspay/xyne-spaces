@@ -523,7 +523,7 @@ const RecapPanel = (): ReactElement => {
                       dangerouslySetInnerHTML={{
                         __html: DOMPurify.sanitize(
                           point.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>'),
-                          { ALLOWED_TAGS: ['strong'] },
+                          { ALLOWED_TAGS: ['strong'], ALLOWED_ATTR: [] },
                         ),
                       }}
                     />

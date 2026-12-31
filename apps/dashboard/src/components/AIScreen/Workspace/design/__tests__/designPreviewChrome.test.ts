@@ -5,6 +5,7 @@ import {
   nextCanvasBackground,
   sandboxedPreviewPage,
 } from '../designPreviewChrome';
+import { framedHtml } from '../../../../../utils/framedHtml';
 
 describe('canvas background', () => {
   it('cycles light → dark → checkerboard → light', () => {
@@ -34,8 +35,8 @@ describe('sandboxed new-tab page', () => {
   it('holds the design in the frame itself, without an address', () => {
     const frame = parsed.querySelector('iframe');
     expect(frame?.hasAttribute('src')).toBe(false);
-    expect(frame?.getAttribute('srcdoc')).toBe(`<base href="about:srcdoc">${design}`);
-    expect(page).not.toContain('blob:');
+    expect(frame?.getAttribute('srcdoc')).toBe(framedHtml(design));
+    expect(page).not.toMatch(/blob:[^;]/);
   });
 
   it('runs no script in the outer page, whatever the title and design hold', () => {

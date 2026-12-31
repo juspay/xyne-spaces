@@ -42,7 +42,7 @@ import { mutators } from '../../../zero/mutators';
 // import { MessageTags } from '../../tags/MessageTags';
 // import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
 import { convertHtmlToBlocks } from './ChatBubble.utils';
-import { sanitizeHtmlString } from '../../../utils/sanitizer';
+import { sanitizeHtmlString, withoutRemoteLoads } from '../../../utils/sanitizer';
 import { isSlashCommandArtifactMessage } from '../SlashCommandArtifacts';
 import { cn } from '../../../utils/classNames';
 import { copyHtmlToClipboard, markdownToHtml } from '../../../utils/clipboardUtils';
@@ -750,18 +750,19 @@ export const ChatBubble: React.FC<ChatBubbleProps> = ({
           : message.content;
 
       // Convert markdown to HTML if needed, then normalize headings to bold paragraphs
+      // A paste target renders this HTML, so it carries no remote image.
       const copyPromise = isMarkdownContent
         ? markdownToHtml(contentToCopy)
-            .then(html => copyHtmlToClipboard(html))
+            .then(html => copyHtmlToClipboard(withoutRemoteLoads(html)))
             .catch(error => {
               logger.warn(Event.FRONTEND_ERROR, {
                 type: 'migrated_console_warn',
                 message: String('Markdown processing failed, falling back to raw content:'),
                 context: [error],
               });
-              return copyHtmlToClipboard(contentToCopy);
+              return copyHtmlToClipboard(withoutRemoteLoads(contentToCopy));
             })
-        : copyHtmlToClipboard(contentToCopy);
+        : copyHtmlToClipboard(withoutRemoteLoads(contentToCopy));
 
       copyPromise
         .then(() => {

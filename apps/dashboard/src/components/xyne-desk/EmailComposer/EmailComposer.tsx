@@ -65,6 +65,7 @@ import type { DeskDraftTrackingSnapshot } from '../../../hooks/useDeskAIDraft';
 
 import { apiInstance, BASE_URL } from '../../../services/clients/apiClient';
 import { markdownToHtml } from '../../../utils/clipboardUtils';
+import { withoutRemoteLoads } from '../../../utils/sanitizer';
 import { useCachedQuery } from '../../../hooks/useCachedQuery';
 import { queries } from '../../../zero/queries';
 import { useUsers } from '../../../hooks/useUsers';
@@ -2390,7 +2391,7 @@ export const EmailComposer = ({
                     <div
                       className='prose prose-sm dark:prose-invert max-w-none text-sm text-foreground wrap-anywhere'
                       dangerouslySetInnerHTML={{
-                        __html: DOMPurify.sanitize(emailContent),
+                        __html: withoutRemoteLoads(DOMPurify.sanitize(emailContent)),
                       }}
                     />
                   ) : (
@@ -2965,7 +2966,10 @@ export const EmailComposer = ({
                 onAccept={() => {
                   const content = aiDraft.acceptDraft();
                   void (async (): Promise<void> => {
-                    const html = content ? await markdownToHtml(stripCitationMarks(content)) : '';
+                    // The editor loads any image it is given, and an AI draft needs no remote one.
+                    const html = content
+                      ? withoutRemoteLoads(await markdownToHtml(stripCitationMarks(content)))
+                      : '';
                     setEmailContent(html);
                     if (html) saveReplyDraft(html);
                   })();
@@ -2995,7 +2999,9 @@ export const EmailComposer = ({
                   {hasEmailBody && (
                     <div
                       className='px-1 pb-3 text-sm leading-relaxed text-foreground/90 wrap-break-word [&_p]:my-1'
-                      dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(emailContent) }}
+                      dangerouslySetInnerHTML={{
+                        __html: withoutRemoteLoads(DOMPurify.sanitize(emailContent)),
+                      }}
                     />
                   )}
                   {aiPaneOpen ? (

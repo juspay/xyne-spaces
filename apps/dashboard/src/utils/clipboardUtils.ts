@@ -1,3 +1,4 @@
+import { withoutRemoteLoads } from './sanitizer';
 import { logger, Event as LogEvent } from './logger';
 /**
  * Clipboard utilities for copying HTML content with proper formatting preservation
@@ -86,7 +87,8 @@ export const markdownToHtml = async (markdown: string): Promise<string> => {
       .use(rehypeStringify)
       .process(markdown);
 
-    return String(file);
+    // Into a draft, a mail or the clipboard: a remote image there would load where it lands.
+    return withoutRemoteLoads(String(file));
   } catch (error) {
     logger.error(LogEvent.FRONTEND_ERROR, {
       type: 'migrated_console_error',

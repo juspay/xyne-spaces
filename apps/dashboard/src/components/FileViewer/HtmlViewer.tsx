@@ -1,62 +1,33 @@
 import React, { useEffect, useState, useCallback, memo } from 'react';
 import { BaseViewerProps } from './utils';
-import { inlineAuthenticatedImages } from '../../utils/inlineAuthenticatedImages';
-import { framedHtml, readHtmlFile } from '../../utils/framedHtml';
+import { HtmlFrame } from '../HtmlFrame/HtmlFrame';
+import { readHtmlFile } from '../../utils/framedHtml';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
 
 const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
-  const [page, setPage] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadFile = useCallback(async (): Promise<void> => {
     if (!source) {
       setError('No file source provided');
-      setLoading(false);
       return;
     }
 
-    setLoading(true);
+    setHtml(null);
     setError(null);
 
     try {
       if (source.size === 0) throw new Error('File is empty');
-
-      // The sandbox='allow-scripts' iframe below runs from an opaque origin —
-      // its <img> loads send no cookies, so authenticated-origin images would
-      // 401 (broken render, and in Electron a session-killing 401). Inline
-      // them first.
-      let html = await readHtmlFile(source);
-      try {
-        const inlined = await inlineAuthenticatedImages(html);
-        if (inlined.changed) html = inlined.html;
-      } catch {
-        // Fall back to the original document.
-      }
-
-      // Given as srcdoc, so the file has no address of its own.
-      setPage(framedHtml(html));
+      setHtml(await readHtmlFile(source));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load HTML file');
-    } finally {
-      setLoading(false);
     }
   }, [source]);
 
   useEffect(() => {
     void loadFile();
   }, [loadFile]);
-
-  if (loading) {
-    return (
-      <div className='flex items-center justify-center h-full min-h-[200px]'>
-        <div className='text-center'>
-          <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-action-primary mx-auto mb-3'></div>
-          <p className='text-muted-foreground dark:text-muted text-sm'>Loading HTML file...</p>
-        </div>
-      </div>
-    );
-  }
 
   if (error) {
     return (
@@ -80,17 +51,23 @@ const HtmlViewer: React.FC<BaseViewerProps> = memo(({ source }) => {
     );
   }
 
-  if (page === null) return null;
-
   // Its scripts stop under full-page search, as leaving the page stopped them.
   return (
     <UnmountWhenCovered fallback={<div className='w-full h-full bg-white' />}>
-      <iframe
-        srcDoc={page}
-        sandbox='allow-scripts'
+      <HtmlFrame
+        html={html}
+        inlineImages
         title='HTML Document'
         className='w-full h-full border-0 bg-white'
         style={{ minHeight: '100%' }}
+        fallback={
+          <div className='flex items-center justify-center h-full min-h-[200px]'>
+            <div className='text-center'>
+              <div className='animate-spin rounded-full h-8 w-8 border-b-2 border-action-primary mx-auto mb-3'></div>
+              <p className='text-muted-foreground dark:text-muted text-sm'>Loading HTML file...</p>
+            </div>
+          </div>
+        }
       />
     </UnmountWhenCovered>
   );

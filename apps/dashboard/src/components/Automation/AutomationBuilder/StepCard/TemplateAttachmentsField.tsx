@@ -27,7 +27,7 @@ import {
 } from '../../../../api/automationsApi';
 import { VariablePicker } from '../VariablePicker/VariablePicker';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
-import { inlineAuthenticatedImages } from '../../../../utils/inlineAuthenticatedImages';
+import { HtmlFrame } from '../../../HtmlFrame/HtmlFrame';
 
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -512,29 +512,26 @@ function PaneHeader({ icon, label }: { icon: React.ReactNode; label: string }): 
 }
 
 function HtmlTemplatePreview({ content }: { content: string }): React.ReactElement {
-  const [doc, setDoc] = useState('');
+  const [html, setHtml] = useState('');
 
-  // Debounced: the editor re-renders on every keystroke, and inlining images
-  // does credentialed fetches. Inlining is required because the sandbox=''
-  // iframe below runs from an opaque origin — its <img> loads send no
-  // cookies, so authenticated-origin images would 401 (broken preview, and
-  // in Electron a session-killing 401).
+  // Debounced: the editor re-renders on every keystroke, and the frame fetches
+  // the page's images each time it is given a new one.
   useEffect(() => {
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      const sanitized = DOMPurify.sanitize(content, { WHOLE_DOCUMENT: true });
-      void inlineAuthenticatedImages(sanitized).then(({ html }) => {
-        if (!cancelled) setDoc(html);
-      });
-    }, 300);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    const timer = setTimeout(
+      () => setHtml(DOMPurify.sanitize(content, { WHOLE_DOCUMENT: true })),
+      300,
+    );
+    return () => clearTimeout(timer);
   }, [content]);
 
   return (
-    <iframe title='HTML file preview' sandbox='' srcDoc={doc} className='min-h-0 flex-1 bg-white' />
+    <HtmlFrame
+      title='HTML file preview'
+      html={html}
+      scripts={false}
+      inlineImages
+      className='min-h-0 flex-1 bg-white'
+    />
   );
 }
 

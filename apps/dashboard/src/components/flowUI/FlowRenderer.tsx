@@ -8,6 +8,7 @@ import {
   type FlowMessageContext,
 } from './FlowContext';
 import { NodeRegistry } from './nodes/NodeRegistry';
+import { withoutStyleLoads } from '../../utils/sanitizer';
 import type {
   FlowComponent,
   FlowState,
@@ -500,8 +501,11 @@ export const FlowRenderer: React.FC<FlowRendererProps> = ({
         </details>
       );
     }
+    // A card is written by an agent or a bot: its style may not name an address to fetch.
+    const style = component.style ? withoutStyleLoads(component.style) : undefined;
+    const node = style && style !== component.style ? { ...component, style } : component;
     return (
-      <Component key={component.id} node={component}>
+      <Component key={component.id} node={node}>
         {component.children?.map(renderComponent)}
       </Component>
     );

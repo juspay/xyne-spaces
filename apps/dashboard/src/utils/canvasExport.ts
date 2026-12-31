@@ -1,6 +1,8 @@
 import type { PartialBlock } from '@blocknote/core';
 import DOMPurify from 'dompurify';
+import { isOwnImageSrc } from '../components/Markdown/AnswerImage';
 import { blobToBase64, createPreviewUrl } from '../services/clients/fileFetchService';
+import { withoutRemoteLoads } from './sanitizer';
 
 /**
  * Minimal shape of a BlockNote editor instance required to export a canvas.
@@ -76,11 +78,15 @@ const getImageSource = (props: Record<string, unknown> | undefined): string | nu
 // detached print window. Existing data URIs are already self-contained.
 async function resolveImageSourceForExport(source: string): Promise<string | null> {
   if (source.startsWith('data:')) return source;
+  // Fetching a remote address would leak what it encodes; it stays a link in the export.
+  // Anything not absolute is an id or path on our API, whatever this page's own scheme.
+  if (/^([a-z][a-z\d+.-]*:)?\/\//i.test(source) && !isOwnImageSrc(source)) return null;
 
   try {
     const blob = await createPreviewUrl(source);
     const base64 = await blobToBase64(blob);
-    const mimeType = blob.type || 'image/png';
+    // Only a data:image URI counts as our own; the browser sniffs the real format.
+    const mimeType = blob.type.startsWith('image/') ? blob.type : 'image/png';
     return base64 ? `data:${mimeType};base64,${base64}` : null;
   } catch {
     return null;
@@ -274,12 +280,18 @@ const PRINT_CSS = `
   @media print{body{padding:0;}@page{margin:18mm;}}
 `;
 
+// The canvas can carry agent-written addresses, so only embedded and same-origin images load.
+// Inline script is the web window's print call.
+const PRINT_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: 'self'";
+
 function buildPdfHtml(title: string, bodyHtml: string): string {
   const safeTitle = escapeHtml(title || 'Untitled Canvas');
   const dateStr = new Date().toLocaleString();
 
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+    `<meta http-equiv="Content-Security-Policy" content="${PRINT_CSP}">` +
     `<title>${safeTitle}</title><style>${PRINT_CSS}</style></head><body>` +
     `<h1 class="canvas-export-title">${safeTitle}</h1>` +
     `<div class="canvas-export-meta">Exported from Xyne Canvas · ${escapeHtml(dateStr)}</div>` +
@@ -304,10 +316,12 @@ export async function exportCanvasAsPDF(
   // The canvas body is user-controlled, so sanitize the serialized HTML before
   // it is written into the print document. Embedded export images use base64
   // data URIs, which must stay allowed for whiteboard/image blocks to render.
-  const bodyHtml = DOMPurify.sanitize(rawBodyHtml, {
-    USE_PROFILES: { html: true },
-    ADD_DATA_URI_TAGS: ['img'],
-  });
+  const bodyHtml = withoutRemoteLoads(
+    DOMPurify.sanitize(rawBodyHtml, {
+      USE_PROFILES: { html: true },
+      ADD_DATA_URI_TAGS: ['img'],
+    }),
+  );
   const html = buildPdfHtml(title, bodyHtml);
   const filename = `${sanitizeFilename(title)}.pdf`;
 

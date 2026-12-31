@@ -44,6 +44,7 @@ import { UserHoverWrapper } from '../../ui/UserMentionPopover/UserMentionPopover
 import { useChannel } from '../../../hooks/useChannels';
 import { GenericMentionHoverPopover } from '../../ui/GenericMentionPopover/GenericMentionPopover';
 import { ALLOWED_TAGS, isValidURL, sanitizeDomTree } from '../../../utils/sanitizer';
+import { isOwnImageSrc } from '../../Markdown/AnswerImage';
 import { CopyCopied, CopyDefault, MaximizeTwoArrow, PhoneDefault } from '@xyne/icons';
 import { copyTextToClipboard } from '../../../utils/clipboardUtils';
 import { tokenizeMessage, isEmojiOnlyFromDom } from '../../../utils/emojiUtils';
@@ -1330,13 +1331,14 @@ const parseNode = (
       // Always use current window origin for cross-platform compatibility
       (props as { src: string; alt?: string; title?: string }).src =
         `${API_BASE_URL}/emojis/${emojiId}/stream`;
-    } else if (src && isValidURL(src)) {
+    } else if (src) {
       // Fallback: try to extract emojiId from old-style URL
       const match = src.match(/\/api\/emojis\/([^/]+)\/stream/);
       if (match && match[1]) {
         (props as { src: string; alt?: string; title?: string }).src =
           `${API_BASE_URL}/emojis/${match[1]}/stream`;
-      } else {
+      } else if (isOwnImageSrc(src)) {
+        // A message author can set data-emoji, so only our own images load.
         (props as { src: string; alt?: string; title?: string }).src = src;
       }
     }
@@ -1354,7 +1356,8 @@ const parseNode = (
     const src = el.getAttribute('src');
     const alt = el.getAttribute('alt');
 
-    if (src && isValidURL(src)) {
+    // data-slack can be forged too.
+    if (src && isOwnImageSrc(src)) {
       (props as { src: string; alt?: string }).src = src;
     }
     if (alt) {

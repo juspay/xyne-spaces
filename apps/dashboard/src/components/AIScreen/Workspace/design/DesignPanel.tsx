@@ -48,6 +48,7 @@ import {
 } from './designDocument';
 import { designSelectionPayload, useDesignStudio } from './designStudioContext';
 import { DesignShareButton } from './DesignShareButton';
+import { HtmlFrame } from '../../../HtmlFrame/HtmlFrame';
 import { UnmountWhenCovered } from '../../../../hooks/usePageCoverage';
 import {
   CANVAS_BACKGROUNDS,
@@ -251,7 +252,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
     if (changed) setManualEdits(applied.edits);
   }, [applied, manualEdits]);
 
-  const srcDoc = useMemo(
+  const page = useMemo(
     () => (editedHtml === null ? null : withDesignInspector(editedHtml)),
     [editedHtml],
   );
@@ -337,7 +338,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
       { type: DESIGN_INSPECTOR_MODE_EVENT, enabled: inspecting },
       '*',
     );
-  }, [inspecting, srcDoc]);
+  }, [inspecting, page]);
 
   const scrollRef = useRef(0);
   const selectionRef = useRef<DesignNodeSelection | null>(null);
@@ -408,6 +409,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
   const frameStyle: CSSProperties = presetWidth
     ? { width: `${presetWidth}px`, maxWidth: '100%', height: '100%' }
     : { width: '100%', height: '100%' };
+  const blankFrame = <div style={frameStyle} className='bg-white' />;
 
   const heading = title ?? artifact?.title ?? 'Design preview';
   const activeAttachmentId =
@@ -555,7 +557,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
             ))}
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              disabled={!srcDoc}
+              disabled={!page}
               onSelect={() => setReloadKey(key => key + 1)}
               data-track-category='AskAI'
               data-track-name='design-refresh'
@@ -602,7 +604,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         data-testid='design-canvas'
         data-background={canvasBackground}
       >
-        {loading && !srcDoc ? (
+        {loading && !page ? (
           <div className='flex h-full items-center justify-center'>
             <div className='h-6 w-6 animate-spin rounded-full border-b-2 border-ring' />
           </div>
@@ -610,7 +612,7 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
           <div className='flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground'>
             {error}
           </div>
-        ) : !srcDoc ? (
+        ) : !page ? (
           <div className='flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground'>
             No design to preview yet.
           </div>
@@ -633,17 +635,16 @@ export function DesignPanel({ artifact, title }: DesignPanelProps): ReactElement
         ) : (
           <div className='flex h-full w-full justify-center overflow-auto'>
             {/* Its scripts stop under full-page search, as leaving the page stopped them. */}
-            <UnmountWhenCovered fallback={<div style={frameStyle} className='bg-white' />}>
-              <iframe
+            <UnmountWhenCovered fallback={blankFrame}>
+              <HtmlFrame
                 key={reloadKey}
                 ref={iframeRef}
                 title={heading}
-                srcDoc={srcDoc}
+                html={page}
                 onLoad={onFrameLoad}
-                sandbox='allow-scripts'
-                referrerPolicy='no-referrer'
                 style={frameStyle}
                 className='border-0 bg-white'
+                fallback={blankFrame}
               />
             </UnmountWhenCovered>
           </div>

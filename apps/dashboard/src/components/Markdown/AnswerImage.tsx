@@ -95,6 +95,9 @@ export function AnswerImage({
   node: _node,
   src,
   alt,
+  // Raw HTML can name other images here, which the check above never sees.
+  srcSet: _srcSet,
+  sizes: _sizes,
   ...rest
 }: ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }): ReactElement {
   const source = typeof src === 'string' ? src : undefined;

@@ -15,11 +15,12 @@ import { ChannelScopeType } from '@xyne/shared';
 import { decryptSocketPayload } from '../../services/encryptionInterceptors';
 
 // AI keypoints are markdown; convert **bold** → <strong>, then run through
-// DOMPurify with only <strong> allowed, so any HTML smuggled into the (prompt-injection-
-// reachable) summary can't run via the dangerouslySetInnerHTML below.
+// DOMPurify with only a bare <strong> allowed, so any HTML smuggled into the (prompt-injection-
+// reachable) summary can't run, or load by a style, via the dangerouslySetInnerHTML below.
 export const sanitizeBoldMarkdown = (text: string): string =>
   DOMPurify.sanitize(text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>'), {
     ALLOWED_TAGS: ['strong'],
+    ALLOWED_ATTR: [],
   });
 
 // ============================================================================
