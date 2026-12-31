@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight } from '@xyne/icons';
 import { ResizableGroup, Panel, Separator } from '../../ui/Resizable/Resizable';
 import {
@@ -63,6 +63,7 @@ import {
 import {
   DEFAULT_SEARCH_FILTERS,
   saveLastSearchState,
+  useSearchPageParams,
   type SearchResultsFilters,
 } from '../../../hooks/useSearchResultsScreen';
 import {
@@ -221,9 +222,9 @@ const FOCUSABLE_CONTROL =
   'input, textarea, select, button, a[href], [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="button"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"], [role="tab"]';
 
 /**
- * URL ⇄ filter-bar state. The palette hands the page its whole search through these params,
- * and every bar/popover change is written back, so a results URL is a complete, shareable
- * description of the search (UX-5). `query` and `display` are owned by the header input and
+ * Params ⇄ filter-bar state. The palette hands the page its whole search through these params,
+ * and every bar/popover change is written back, so they are a complete description of the search
+ * (UX-5). They live in the history entry, not the address (useSearchPageParams). `query` and `display` are owned by the header input and
  * handled separately.
  */
 const SORT_VALUES: ReadonlyArray<SearchResultsFilters['sortBy']> = [
@@ -282,7 +283,7 @@ function writeFiltersToParams(filters: SearchResultsFilters, params: URLSearchPa
 }
 
 const SearchResults = (): ReactElement => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams, searchInAddress] = useSearchPageParams();
   const navigate = useNavigate();
   const { isMobile } = usePlatform();
   const [selectedPanel, setSelectedPanel] = useState<SidePanelState>(null);
@@ -746,7 +747,7 @@ const SearchResults = (): ReactElement => {
     [queryTokens, query],
   );
   /**
-   * The complete URL this page's state implies: filter params, the query with any filter
+   * The complete params this page's state implies: filter params, the query with any filter
    * syntax lifted out of it, and the `display` label.
    *
    * Built and written as ONE update on purpose. Splitting it across several effects loses
@@ -769,13 +770,13 @@ const SearchResults = (): ReactElement => {
   // Always replaces: refining the search edits this screen, it doesn't navigate. Back
   // leaves the screen rather than walking every intermediate refinement.
   useEffect(() => {
-    if (desiredSearch === searchParams.toString()) return;
+    if (desiredSearch === searchParams.toString() && !searchInAddress) return;
     setSearchParams(new URLSearchParams(desiredSearch), {
       replace: true,
       preventScrollReset: true,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desiredSearch]);
+  }, [desiredSearch, searchInAddress]);
 
   const handleFiltersChange = useCallback(
     (newFilters: SearchResultsFilters) => {

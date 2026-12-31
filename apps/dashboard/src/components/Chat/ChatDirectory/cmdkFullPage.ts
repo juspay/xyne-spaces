@@ -529,7 +529,7 @@ export interface FullPageOrigin {
 }
 
 export interface CollapseToCmdkDetail {
-  /** The results page's `location.search`, i.e. the search as it stands, not as it launched. */
+  /** The results page's params, i.e. the search as it stands, not as it launched. */
   search: string;
   /** How the session of the full page collapsing started: a Cmd+F one reopens as one. */
   openedFrom: CmdkOpenOrigin;

@@ -8,7 +8,7 @@ import type {
   VespaSearchResponse,
   VespaSearchResultsPage,
 } from '@/src/types/search';
-import { apiGet } from './apiClient';
+import { apiPost } from './apiClient';
 
 export class GlobalSearchService {
   private vespaBasePath = '/vespaSearch';
@@ -23,11 +23,8 @@ export class GlobalSearchService {
       };
 
       const params = buildVespaSearchParams(sanitizedFilters);
-      const queryString = new URLSearchParams(params).toString();
-      const path =
-        queryString.length > 0 ? `${this.vespaBasePath}?${queryString}` : this.vespaBasePath;
-
-      const response = await apiGet<VespaSearchResponse>(path);
+      // POST: search words in a URL end up in access logs.
+      const response = await apiPost<VespaSearchResponse>(this.vespaBasePath, params);
 
       if (!response.success || !response.data) {
         throw new Error(response.error || 'Global search request failed');

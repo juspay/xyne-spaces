@@ -989,12 +989,12 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         }
     });
 
-    searchItems = controller(api.collections.search, async (input) => {
-        try {
-            const { collectionId } = input.params;
-            const { query } = input.query;
-            const user = input.user;
+    searchItems = controller(api.collections.search, ({ params, query, user }) => this.searchIn(params.collectionId, query.query, user));
 
+    searchItemsByBody = controller(api.collections.searchByBody, ({ params, body, user }) => this.searchIn(params.collectionId, body.query, user));
+
+    private async searchIn(collectionId: string, query: unknown, user: AuthenticatedUser | undefined) {
+        try {
             if (!user) throw new ContractError(401, { error: 'Unauthorized' });
             if (!collectionId || typeof collectionId !== 'string' || collectionId.trim() === '') {
                 throw new ContractError(400, { error: 'Collection ID is required' });
@@ -1019,7 +1019,7 @@ uploadFiles = controller(api.collections.upload, { upload: collectionUpload.arra
         } catch (error) {
             throw internal(error, 'Error searching items:');
         }
-    });
+    }
 
     // ── Version history endpoints ──────────────────────────────────────────
 

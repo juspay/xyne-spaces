@@ -64,6 +64,14 @@ export const collections = route('/collections', {
     query: z.object({ query: z.unknown().optional() }),
     response: z.object({ success: z.literal(true), items: z.array(searchItem), query: z.string() }),
   },
+  /** `search` with `query` in the body, so the words never land in a URL. */
+  searchByBody: {
+    method: 'POST',
+    path: '/:collectionId/search',
+    params: collectionId,
+    body: z.object({ query: z.unknown().optional() }),
+    response: z.object({ success: z.literal(true), items: z.array(searchItem), query: z.string() }),
+  },
   /**
    * Uploads files (multipart `files`, up to 50; ZIPs are extracted). `paths` is a JSON array of
    * each file's folder path. Answers 500 with this same shape when every file failed.

@@ -171,15 +171,13 @@ export interface MerchantsResponse {
 export const getMerchants = async (
   params: { q?: string; limit?: number } = {},
 ): Promise<MerchantsResponse> => {
-  const response = await apiInstance.get<{
+  const response = await apiInstance.post<{
     success: boolean;
     merchants: Merchant[];
     hasMore: boolean;
-  }>('/merchants', {
-    params: {
-      ...(params.q ? { q: params.q } : {}),
-      ...(params.limit ? { limit: params.limit } : {}),
-    },
+  }>('/merchants/search', {
+    ...(params.q ? { q: params.q } : {}),
+    ...(params.limit ? { limit: params.limit } : {}),
   });
   return { merchants: response.data.merchants ?? [], hasMore: response.data.hasMore ?? false };
 };

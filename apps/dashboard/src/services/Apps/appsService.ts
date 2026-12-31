@@ -234,11 +234,11 @@ export class AppsService {
     limit = 50,
     offset = 0,
   ): Promise<{ results: AppSearchHit[]; total: number }> {
-    const response = await apiInstance.get<{
+    const response = await apiInstance.post<{
       success: boolean;
       results: AppSearchHit[];
       total: number;
-    }>('/vespaSearch', { params: { q: query, apps: 'xyneapp', view, limit, offset } });
+    }>('/vespaSearch', { q: query, apps: 'xyneapp', view, limit, offset });
     return { results: response.data?.results ?? [], total: response.data?.total ?? 0 };
   }
 

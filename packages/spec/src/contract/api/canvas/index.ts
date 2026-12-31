@@ -98,6 +98,13 @@ export const canvas = route('/canvas', {
     query: z.object({ query: z.unknown().optional(), offset: z.unknown().optional(), limit: z.unknown().optional() }),
     response: z.object({ labels: z.array(z.string()), offset: z.number(), limit: z.number() }),
   },
+  /** `labelSuggestions` with its params in the body, so the words never land in a URL. */
+  labelSuggestionsByBody: {
+    method: 'POST',
+    path: '/labels/suggestions',
+    body: z.object({ query: z.unknown().optional(), offset: z.unknown().optional(), limit: z.unknown().optional() }),
+    response: z.object({ labels: z.array(z.string()), offset: z.number(), limit: z.number() }),
+  },
   /** Labels of the canvases in `canvasIds` (comma-separated; up to 200), keyed by the id asked for. */
   labels: {
     method: 'GET',

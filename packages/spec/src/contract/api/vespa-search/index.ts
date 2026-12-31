@@ -15,6 +15,76 @@ import { searchAnswerSchema } from './hits.js';
 
 const anyQuery = z.record(z.string(), z.unknown());
 
+const param = z.unknown().optional();
+
+/**
+ * A search's params as a POST body, checked by the same Joi schema (vespaSearchQuerySchema). Listed
+ * one by one because a client encrypts every body field its manifest rule does not name: a new param
+ * goes here, in the Joi schema and in private apps/encryption/manifest.json (`vespaSearch.searchByBody`).
+ */
+const searchParams = z.object({
+  q: param,
+  apps: param,
+  offset: param,
+  limit: param,
+  rankProfile: param,
+  alpha: param,
+  type: param,
+  from: param,
+  withUser: param,
+  fromEmail: param,
+  toEmail: param,
+  in: param,
+  mentions: param,
+  channelMentions: param,
+  groupMentions: param,
+  mentionHighlights: param,
+  projectId: param,
+  status: param,
+  ticketId: param,
+  priority: param,
+  created: param,
+  board: param,
+  target: param,
+  fieldKey: param,
+  ticketType: param,
+  excludeTicketType: param,
+  tags: param,
+  threadType: param,
+  messageActs: param,
+  entity: param,
+  hasLink: param,
+  dynamicFieldValues: param,
+  dynamicFieldDateRanges: param,
+  before: param,
+  after: param,
+  on: param,
+  range: param,
+  callStatus: param,
+  callStartsAt: param,
+  callEndsAt: param,
+  stage: param,
+  assignee: param,
+  userGroup: param,
+  subApp: param,
+  collectionId: param,
+  fileId: param,
+  callType: param,
+  presentationSummary: param,
+  filterOnly: param,
+  includeBotMessages: param,
+  onlyMyChannels: param,
+  excludeArchived: param,
+  includeDebugInfo: param,
+  searchId: param,
+  groupBy: param,
+  orderBy: param,
+  view: param,
+  includeChunkLevel: param,
+  startChunkIndex: param,
+  chunkLimit: param,
+});
+
 /** `/vespaSearch`. Key order is the mount order. */
 export const vespaSearch = route('/vespaSearch', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
@@ -43,11 +113,25 @@ export const vespaSearch = route('/vespaSearch', {
     // Always a JSON object, of several shapes; passed through whole, with the hits' sealed text marked.
     response: searchAnswerSchema,
   },
+  /** `search` with its params in the body, so the words searched for never land in a URL. */
+  searchByBody: {
+    method: 'POST',
+    path: '',
+    body: searchParams,
+    response: searchAnswerSchema,
+  },
   /** Whether `q` is a keyword lookup or a question for AI; `data` is null when there is no verdict. */
   intent: {
     method: 'GET',
     path: '/intent',
     query: anyQuery,
+    response: z.object({ success: z.literal(true), data: z.unknown() }),
+  },
+  /** `intent` with `q` in the body. */
+  intentByBody: {
+    method: 'POST',
+    path: '/intent',
+    body: z.object({ q: param }),
     response: z.object({ success: z.literal(true), data: z.unknown() }),
   },
   /**

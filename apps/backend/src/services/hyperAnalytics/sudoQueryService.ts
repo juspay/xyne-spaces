@@ -17,6 +17,12 @@ type JSONSerializable =
   | { [key: string]: JSONSerializable };
 type EventProperties = Record<string, JSONSerializable>;
 
+/** What people type into search never goes to sudo-query, only its length in words. Older apps still send `queryText`. */
+function withoutQueryText({ queryText, ...properties }: EventProperties): EventProperties {
+  if (typeof queryText !== 'string') return properties;
+  return { ...properties, queryLength: queryText.split(/\s+/).filter(Boolean).length };
+}
+
 class SudoQueryService {
   private isInitialized = false;
 
@@ -78,7 +84,7 @@ class SudoQueryService {
     }
 
     try {
-      SudoQuery.track(eventName, properties || {});
+      SudoQuery.track(eventName, withoutQueryText(properties || {}));
     } catch (error) {
       logger.error('[SudoQuery] Track failed:', error);
     }

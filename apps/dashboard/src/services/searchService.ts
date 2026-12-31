@@ -60,6 +60,7 @@ export interface MatchIdsSearchFilters {
   limit?: number | undefined;
 }
 
+/** Every search is a POST: words in a URL end up in access logs. */
 export class SearchService {
   private vespaBaseUrl = '/vespaSearch';
 
@@ -96,10 +97,11 @@ export class SearchService {
         return cachedVespaSearch.value;
       }
 
-      const response = await apiInstance.get<VespaSearchResponse>(this.vespaBaseUrl, {
+      const response = await apiInstance.post<VespaSearchResponse>(
+        this.vespaBaseUrl,
         params,
-        ...(signal ? { signal } : {}),
-      });
+        signal ? { signal } : {},
+      );
 
       if (!response.data.success || !response.data.data) {
         throw new Error(response.data.error || 'Vespa search request failed');
@@ -168,9 +170,10 @@ export class SearchService {
     if (cachedQueryIntent?.query === query && cachedQueryIntent.expiresAt > Date.now()) {
       return cachedQueryIntent.value;
     }
-    const response = await apiInstance.get<{ success: boolean; data: QueryIntent | null }>(
+    const response = await apiInstance.post<{ success: boolean; data: QueryIntent | null }>(
       `${this.vespaBaseUrl}/intent`,
-      { params: { q: query }, ...(signal ? { signal } : {}) },
+      { q: query },
+      signal ? { signal } : {},
     );
     if (!response.data.success) return null;
     cachedQueryIntent = {
@@ -436,10 +439,11 @@ export class SearchService {
         params['limit'] = filters.limit.toString();
       }
 
-      const response = await apiInstance.get<VespaTagSearchResponse>(this.vespaBaseUrl, {
+      const response = await apiInstance.post<VespaTagSearchResponse>(
+        this.vespaBaseUrl,
         params,
-        ...(signal ? { signal } : {}),
-      });
+        signal ? { signal } : {},
+      );
 
       if (!response.data.success || !response.data.data) {
         throw new Error(response.data.error || 'Vespa tag search request failed');
@@ -472,10 +476,11 @@ export class SearchService {
       params['excludeTicketType'] = filters.excludeTicketTypes.join(',');
     if (filters.limit !== undefined) params['limit'] = filters.limit.toString();
 
-    const response = await apiInstance.get<MatchIdsSearchResponse>(this.vespaBaseUrl, {
+    const response = await apiInstance.post<MatchIdsSearchResponse>(
+      this.vespaBaseUrl,
       params,
-      ...(signal ? { signal } : {}),
-    });
+      signal ? { signal } : {},
+    );
     if (!response.data.success || !response.data.data) {
       throw new Error(response.data.error || 'Match ids search request failed');
     }

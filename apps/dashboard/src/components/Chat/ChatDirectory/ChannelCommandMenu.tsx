@@ -162,6 +162,8 @@ import { searchMetricsService } from '../../../services/searchMetricsService';
 import { useHistoryBackedOverlay } from '../../../hooks/useHistoryBackedOverlay';
 import {
   clearLastSearchState,
+  currentPageHref,
+  searchPageState,
   type SearchResultsFilters,
 } from '../../../hooks/useSearchResultsScreen';
 import { buildTokens, type ResultsMention } from '../../../search/filterRegistry';
@@ -740,7 +742,7 @@ const ChannelCommandMenuContent = ({
   const openedAtHrefRef = useRef('');
   useEffect(() => {
     if (open) {
-      openedAtHrefRef.current = window.location.pathname + window.location.search;
+      openedAtHrefRef.current = currentPageHref();
     }
   }, [open]);
 
@@ -1758,7 +1760,8 @@ const ChannelCommandMenuContent = ({
         ?.querySelector('[cmdk-item][aria-selected="true"][data-result-id]')
         ?.getAttribute('data-result-id') ?? lastHighlightedResultIdRef.current;
     if (selectedResultId) resultsParams.set(SELECTED_RESULT_PARAM, selectedResultId);
-    const resultsUrl = `/search-results?${resultsParams.toString()}`;
+    const openResults = (): void =>
+      void navigate('/search-results', { state: searchPageState(resultsParams) });
     const leave = (): void => {
       growingToFullPageRef.current = false;
       setGrowingToFullPage(false);
@@ -1780,7 +1783,7 @@ const ChannelCommandMenuContent = ({
     const root = commandRef.current;
     if (!root || !fullPageSearch || isMobile || inline || isFullPageSearchPath(location.pathname)) {
       leave();
-      void navigate(resultsUrl);
+      openResults();
       return;
     }
     // The palette holds still while the page gets ready behind it, then full page opens out of it
@@ -1793,7 +1796,7 @@ const ChannelCommandMenuContent = ({
     holdForFullPage(root);
     pendingHandOffRef.current = leave;
     expectFullPageReady();
-    void navigate(resultsUrl);
+    openResults();
     // A navigation that never lands must not strand the user in a palette that no longer responds.
     setTimeout(() => {
       if (pendingHandOffRef.current !== leave) return;
@@ -6272,8 +6275,7 @@ const ChannelCommandMenuContent = ({
               }
             }}
             onCloseAutoFocus={e => {
-              const href = window.location.pathname + window.location.search;
-              if (href !== openedAtHrefRef.current) e.preventDefault();
+              if (currentPageHref() !== openedAtHrefRef.current) e.preventDefault();
             }}
           >
             <Command

@@ -136,7 +136,7 @@ async function assertCanvasAccess(user: AuthenticatedUser | undefined, canvasId:
   return canvas.id;
 }
 
-/** GET /canvas/labels/suggestions (and Claw's /canvas/claw/labels/suggestions) */
+/** GET and POST /canvas/labels/suggestions (and Claw's /canvas/claw/labels/suggestions) */
 export async function suggestCanvasLabels(user: AuthenticatedUser | undefined, input: { query?: unknown; offset?: unknown; limit?: unknown }): Promise<RouteResponse<typeof api.canvas.labelSuggestions>> {
   try {
     const workspaceId = user?.workspaceId;
@@ -179,6 +179,8 @@ export async function suggestCanvasLabels(user: AuthenticatedUser | undefined, i
 }
 
 export const canvasLabelSuggestions = controller(api.canvas.labelSuggestions, async ({ query, user }) => suggestCanvasLabels(user, query));
+
+export const canvasLabelSuggestionsByBody = controller(api.canvas.labelSuggestionsByBody, async ({ body, user }) => suggestCanvasLabels(user, body));
 
 /** GET /canvas/labels?canvasIds=a,b: labels of the canvases the caller can view, keyed by the id asked for. */
 export async function labelsOfCanvases(user: AuthenticatedUser | undefined, query: { canvasIds?: unknown }): Promise<RouteResponse<typeof api.canvas.labels>> {

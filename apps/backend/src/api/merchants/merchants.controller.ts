@@ -2,6 +2,7 @@ import { api } from '@xyne/spec';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
+import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
 
 /** The merchant search on the typed framework: same answers as the Express handler it replaces. */
@@ -15,19 +16,19 @@ const ListMerchantsQuerySchema = z.object({
 });
 
 /**
- * GET /merchants: search merchants for the tickets Merchant ID filter.
+ * GET /merchants and POST /merchants/search: search merchants for the tickets Merchant ID filter.
  *
  * The table grows a row per distinct merchantId ever seen on a ticket and is never
  * pruned, so this is a bounded search (`q` + `limit`) rather than a full dump: the
  * client queries as the user types instead of holding the whole table.
  */
-export const listMerchants = controller(api.merchants.list, async (input) => {
+async function findMerchants(params: { q?: unknown; limit?: unknown }, user: AuthenticatedUser | undefined) {
   try {
-    if (!input.user?.id) {
+    if (!user?.id) {
       throw new ContractError(401, { success: false, error: 'Unauthorized' });
     }
 
-    const parsed = ListMerchantsQuerySchema.safeParse(input.query);
+    const parsed = ListMerchantsQuerySchema.safeParse(params);
     if (!parsed.success) {
       throw new ContractError(400, {
         success: false,
@@ -56,4 +57,8 @@ export const listMerchants = controller(api.merchants.list, async (input) => {
     logger.error('[MerchantRoutes] Failed to list merchants:', error);
     throw new ContractError(500, { success: false, error: 'Internal server error' });
   }
-});
+}
+
+export const listMerchants = controller(api.merchants.list, ({ query, user }) => findMerchants(query, user));
+
+export const searchMerchants = controller(api.merchants.search, ({ body, user }) => findMerchants(body, user));

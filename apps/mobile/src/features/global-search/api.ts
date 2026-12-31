@@ -1,4 +1,4 @@
-import { apiGet } from '@/src/services/apiClient';
+import { apiPost } from '@/src/services/apiClient';
 import type { VespaSearchResponse, VespaSearchResultsPage } from '@/src/types/search';
 import { normalizeVespaSearchResponseData } from '@/src/utils/search';
 import { toSearchParams, type SearchRequest } from './utils/search-request';
@@ -11,12 +11,12 @@ export async function fetchSearchResultsPage(
   offset: number,
   signal: AbortSignal,
 ): Promise<VespaSearchResultsPage> {
-  const queryString = new URLSearchParams(toSearchParams(request, { offset })).toString();
-
-  const response = await apiGet<VespaSearchResponse>(`/vespaSearch?${queryString}`, {
-    signal,
-    timeoutMs: SEARCH_TIMEOUT_MS,
-  });
+  // POST: search words in a URL end up in access logs.
+  const response = await apiPost<VespaSearchResponse>(
+    '/vespaSearch',
+    toSearchParams(request, { offset }),
+    { signal, timeoutMs: SEARCH_TIMEOUT_MS },
+  );
 
   if (!response.success || !response.data) {
     throw new Error(response.error || 'Search request failed');

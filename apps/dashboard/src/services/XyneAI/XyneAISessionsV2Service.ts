@@ -71,8 +71,6 @@ export interface AgentConversationCount {
 export interface V2ConversationListQuery {
   /** Keep only the conversations this agent answered in. */
   agentSlug?: string | null;
-  /** Title search. */
-  q?: string;
   /** `nextCursor` of the previous page. */
   cursor?: string | null;
   /** Rows per page; the server defaults to 50. */
@@ -167,7 +165,6 @@ export async function fetchV2Conversations(
 ): Promise<V2ConversationPage> {
   const params = new URLSearchParams({ allAgents: '1' });
   if (query.agentSlug) params.set('agentSlug', query.agentSlug);
-  if (query.q) params.set('q', query.q);
   if (query.cursor) params.set('cursor', query.cursor);
   if (query.limit) params.set('limit', String(query.limit));
   if (query.projectId) params.set('projectId', query.projectId);

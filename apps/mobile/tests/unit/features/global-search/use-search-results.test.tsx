@@ -1,6 +1,6 @@
 /**
  * The real `useSearchResults` and request builder over a mocked HTTP layer, so what
- * is asserted is the signal and URL that `apiGet` actually receives.
+ * is asserted is the signal and params that `apiPost` actually receives.
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
@@ -13,18 +13,18 @@ import {
   type SearchRequest,
 } from '@/src/features/global-search/utils/search-request';
 import type { GlobalSearchTab } from '@/src/features/global-search/utils/search-tabs';
-import { apiGet } from '@/src/services/apiClient';
+import { apiPost } from '@/src/services/apiClient';
 
-jest.mock('@/src/services/apiClient', () => ({ apiGet: jest.fn() }));
+jest.mock('@/src/services/apiClient', () => ({ apiPost: jest.fn() }));
 
 type Call = {
-  path: string;
+  params: Record<string, string>;
   signal: AbortSignal;
   respond: (titles: string[], meta?: { totalCount?: number; offset?: number }) => void;
   fail: (error: unknown) => void;
 };
 
-const mockedApiGet = apiGet as jest.MockedFunction<typeof apiGet>;
+const mockedApiPost = apiPost as jest.MockedFunction<typeof apiPost>;
 let calls: Call[] = [];
 
 function requestFor(query: string, tab: GlobalSearchTab = 'messages'): SearchRequest {
@@ -42,7 +42,7 @@ function requestFor(query: string, tab: GlobalSearchTab = 'messages'): SearchReq
 }
 
 function callFor(query: string): Call {
-  const call = calls.find(candidate => candidate.path.includes(`q=${query}&`));
+  const call = calls.find(candidate => candidate.params['q'] === query);
   if (!call) throw new Error(`no request was sent for "${query}"`);
   return call;
 }
@@ -66,10 +66,14 @@ function titles(result: { current: ReturnType<typeof useSearchResults> }): strin
 
 beforeEach(() => {
   calls = [];
-  const respondWith = (path: string, options?: { signal?: AbortSignal }): Promise<unknown> =>
+  const respondWith = (
+    _path: string,
+    params: Record<string, string>,
+    options?: { signal?: AbortSignal },
+  ): Promise<unknown> =>
     new Promise<unknown>((resolve, reject) => {
       calls.push({
-        path,
+        params,
         signal: options?.signal as AbortSignal,
         respond: (rows, meta) =>
           resolve({
@@ -84,7 +88,7 @@ beforeEach(() => {
         fail: reject,
       });
     });
-  mockedApiGet.mockImplementation(respondWith as typeof apiGet);
+  mockedApiPost.mockImplementation(respondWith as typeof apiPost);
 });
 
 describe('useSearchResults', () => {
@@ -223,7 +227,7 @@ describe('useSearchResults', () => {
 
       act(() => result.current.loadMore());
       await waitFor(() => expect(calls).toHaveLength(2));
-      expect(calls[1]?.path).toContain('offset=25');
+      expect(calls[1]?.params['offset']).toBe('25');
 
       await act(async () => {
         calls[1]?.respond(['m25', 'm26'], { totalCount: 40, offset: 25 });

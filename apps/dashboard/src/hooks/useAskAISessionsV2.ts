@@ -71,7 +71,7 @@ function mapSessionRows(
 interface V2SessionsListOptions {
   /** Keep only this agent's conversations (server-side). */
   agentSlug?: string | null;
-  /** Title search (server-side). */
+  /** Title search. Never sent: titles are sealed, so the backend ignores it. */
   query?: string;
   enabled?: boolean;
   /** Refetch whenever the list mounts — for panels the user opens to look. */
@@ -97,8 +97,7 @@ export function useV2SessionsList({
     // The project filter is part of the key so each view caches separately —
     // and so the optimistic move can tell which views a chat still belongs in.
     queryKey: [...V2_SESSIONS_KEY, agentSlug ?? '', query, projectId ?? ''],
-    queryFn: ({ pageParam }) =>
-      fetchV2Conversations({ agentSlug, q: query, cursor: pageParam, projectId }),
+    queryFn: ({ pageParam }) => fetchV2Conversations({ agentSlug, cursor: pageParam, projectId }),
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor ?? undefined,
     // Changing the filter or search keeps the current rows on screen until

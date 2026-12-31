@@ -29,7 +29,7 @@ import { TabType } from '../components/Chat/ChatDirectory/ChannelCommandMenu.typ
  * @param text - The text to count words in
  * @returns The number of words
  */
-function countWords(text: string): number {
+export function countWords(text: string): number {
   return text
     .trim()
     .split(/\s+/)

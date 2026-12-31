@@ -14,9 +14,9 @@ import {
   type SearchState,
 } from '@/src/features/global-search/hooks/use-search-state';
 import type { SearchFilterChip, SearchScope } from '@/src/features/global-search/types';
-import { apiGet } from '@/src/services/apiClient';
+import { apiPost } from '@/src/services/apiClient';
 
-jest.mock('@/src/services/apiClient', () => ({ apiGet: jest.fn() }));
+jest.mock('@/src/services/apiClient', () => ({ apiPost: jest.fn() }));
 
 jest.mock('@/src/features/global-search/hooks/use-directory-search', () => ({
   usePeopleSearch: () => [{ id: 'u1', title: 'Ada Lovelace' }],
@@ -107,7 +107,7 @@ jest.mock('@/src/theme/useBubbleAccent', () => ({
 }));
 jest.mock('@/src/utils/haptics', () => ({ haptics: { buttonTap: jest.fn() } }));
 
-const mockedApiGet = apiGet as jest.MockedFunction<typeof apiGet>;
+const mockedApiPost = apiPost as jest.MockedFunction<typeof apiPost>;
 
 const scope: SearchScope = { channelId: 'chan-1', label: 'engineering' };
 const fromAda: SearchFilterChip = { id: 'u1', label: 'Ada', prefix: 'from:', entityType: 'user' };
@@ -133,13 +133,13 @@ function renderResults(
   );
 }
 
-function sentParams(): URLSearchParams[] {
-  return mockedApiGet.mock.calls.map(([path]) => new URLSearchParams(path.split('?')[1]));
+function sentParams(): Record<string, string>[] {
+  return mockedApiPost.mock.calls.map(([, params]) => params as Record<string, string>);
 }
 
 beforeEach(() => {
-  const respond = (path: string): Promise<unknown> => {
-    const type = new URLSearchParams(path.split('?')[1]).get('type');
+  const respond = (_path: string, params: Record<string, string>): Promise<unknown> => {
+    const type = params['type'];
     return Promise.resolve({
       success: true,
       data: {
@@ -150,7 +150,7 @@ beforeEach(() => {
       },
     });
   };
-  mockedApiGet.mockImplementation(respond as typeof apiGet);
+  mockedApiPost.mockImplementation(respond as typeof apiPost);
 });
 
 describe('SearchResults', () => {
@@ -160,20 +160,20 @@ describe('SearchResults', () => {
 
       expect(screen.getByText('Ada Lovelace')).toBeTruthy();
       expect(screen.getByText('Ada, Grace')).toBeTruthy();
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('lists channels on Channels without a request', () => {
       renderResults({ tab: 'channels', query: 'eng' });
 
       expect(screen.getByText('#engineering')).toBeTruthy();
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('sends no request for filters either', () => {
       renderResults({ tab: 'chats', chips: [fromAda] });
 
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('shows nothing when only filters are set, which these lists cannot apply', () => {
@@ -198,7 +198,7 @@ describe('SearchResults', () => {
         renderResults({ tab, query: 'deploy' });
 
         await waitFor(() => expect(screen.getByText(`a ${tab} hit`)).toBeTruthy());
-        expect(sentParams().map(params => params.get('type'))).toEqual([tab]);
+        expect(sentParams().map(params => params['type'])).toEqual([tab]);
       });
     }
 
@@ -206,19 +206,19 @@ describe('SearchResults', () => {
       renderResults({ tab: 'messages' });
 
       expect(screen.getByText('Search messages')).toBeTruthy();
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('searches on filters alone', async () => {
       renderResults({ tab: 'messages', chips: [fromAda] });
 
-      await waitFor(() => expect(mockedApiGet).toHaveBeenCalledTimes(1));
-      expect(sentParams()[0]?.get('from')).toBe('u1');
-      expect(sentParams()[0]?.get('filterOnly')).toBe('true');
+      await waitFor(() => expect(mockedApiPost).toHaveBeenCalledTimes(1));
+      expect(sentParams()[0]?.['from']).toBe('u1');
+      expect(sentParams()[0]?.['filterOnly']).toBe('true');
     });
 
     it('says so when nothing matches', async () => {
-      mockedApiGet.mockResolvedValue({
+      mockedApiPost.mockResolvedValue({
         success: true,
         data: { results: [], totalCount: 0, offset: 0, limit: 25 },
       } as never);
@@ -236,7 +236,7 @@ describe('SearchResults', () => {
       renderResults({ tab: 'messages', query: 'urgent', trigger });
 
       expect(screen.getByText('Ada Lovelace')).toBeTruthy();
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('hands the picked person back as a from: chip', () => {
@@ -278,7 +278,7 @@ describe('SearchResults', () => {
 
       expect(screen.getByText('Search messages in engineering')).toBeTruthy();
       expect(screen.queryByText('No matching messages')).toBeNull();
-      expect(mockedApiGet).not.toHaveBeenCalled();
+      expect(mockedApiPost).not.toHaveBeenCalled();
     });
 
     it('searches messages in that conversation once there is text', async () => {
@@ -286,8 +286,8 @@ describe('SearchResults', () => {
 
       await waitFor(() => expect(screen.getByText('a messages hit')).toBeTruthy());
       expect(sentParams()).toHaveLength(1);
-      expect(sentParams()[0]?.get('type')).toBe('messages');
-      expect(sentParams()[0]?.get('in')).toBe('chan-1');
+      expect(sentParams()[0]?.['type']).toBe('messages');
+      expect(sentParams()[0]?.['in']).toBe('chan-1');
     });
   });
 });
