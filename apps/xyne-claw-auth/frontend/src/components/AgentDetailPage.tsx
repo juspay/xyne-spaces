@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Trash2, ChevronDown, ChevronRight, Link2, Save, X, Plus, Settings, Sparkles, Loader2, Share2, UserPlus, Brain, Plug, Cpu } from "lucide-react";
-import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type SandboxRepoOption } from "../lib/api";
+import { listAgents, getAgentDetail, updateAgent, listScheduledJobs, deleteScheduledJob, updateScheduledJob, listScheduledJobRuns, getUserChainConfig, setUserChainConfig, listAgentShares, addAgentShare, removeAgentShare, listSandboxRepos, type AgentProviderCredentialStatus, type SandboxRepoOption } from "../lib/api";
 import { isCurrentUser } from "../lib/identity";
 import { PromptVersionHistory } from "./PromptVersionHistory";
 import { CollapsibleSection } from "./CollapsibleSection";
@@ -583,11 +583,12 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
     }
   };
 
-  const remove = async (provider: string) => {
+  const remove = async (cred: AgentProviderCredentialStatus) => {
+    const { provider } = cred;
     if (!confirm(`Remove ${provider} credentials from this agent? Users who run the agent without their own ${provider} key will fall back to the platform default.`)) return;
     try {
       const { deleteAgentProviderCredential } = await import("../lib/api");
-      await deleteAgentProviderCredential(agent.slug, provider);
+      await deleteAgentProviderCredential(agent, cred);
       await reload();
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
@@ -700,7 +701,7 @@ function ProviderTab({ agent, onSave }: { agent: Agent; onSave: () => void }) {
                   </div>
                 </div>
                 <button
-                  onClick={() => void remove(c.provider)}
+                  onClick={() => void remove(c)}
                   title={`Remove ${c.provider} credentials`}
                   className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-400 hover:border-red-700 hover:bg-red-950/30 hover:text-red-400"
                 >
@@ -970,7 +971,7 @@ function ContributorsPanel({ agent, userId, onUpdate }: { agent: Agent; userId: 
     setAdding(true);
     setError(null);
     try {
-      await addAgentShare(agent.slug, userId, selected.id, newRole);
+      await addAgentShare(agent, userId, selected.id, newRole);
       setQuery("");
       setSelected(null);
       setResults([]);

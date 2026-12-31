@@ -8,6 +8,7 @@ import {
 import { useAuth } from './useAuth';
 import {
   addClawOrganizationMember,
+  addClawOrganizationMembers,
   getClawOrganization,
   listClawOrganizationSurfaces,
   listClawOrganizations,
@@ -151,37 +152,52 @@ const useInvalidateClawOrganization = (orgId: string) => {
   };
 };
 
-export const useAddClawOrganizationMember = (
+/** Add these people: one as before, several with one approval. Who couldn't be added, and why. */
+export const useAddClawOrganizationMembers = (
   orgId: string,
-): UseMutationResult<void, Error, { userIdOrEmail: string; role: AddableOrgRole }> => {
+): UseMutationResult<
+  { id: string; error: string }[],
+  Error,
+  { people: { id: string; name: string }[]; role: AddableOrgRole }
+> => {
   const { user } = useAuth();
   const invalidate = useInvalidateClawOrganization(orgId);
   return useMutation({
-    mutationFn: ({ userIdOrEmail, role }) =>
-      addClawOrganizationMember(orgId, userIdOrEmail, role, user!.id),
-    onSuccess: invalidate,
+    mutationFn: async ({ people, role }) => {
+      const [only] = people;
+      if (only && people.length === 1) {
+        await addClawOrganizationMember(orgId, only, role, user!.id);
+        return [];
+      }
+      const results = await addClawOrganizationMembers(orgId, people, role, user!.id);
+      return results
+        .filter(result => !result.ok)
+        .map(({ id, error }) => ({ id, error: error ?? 'Try again.' }));
+    },
+    onSettled: invalidate,
   });
 };
 
 export const useUpdateClawOrganizationMemberRole = (
   orgId: string,
-): UseMutationResult<void, Error, { targetUserId: string; role: OrgRole }> => {
+): UseMutationResult<void, Error, { member: OrgMemberRow; role: OrgRole }> => {
   const { user } = useAuth();
   const invalidate = useInvalidateClawOrganization(orgId);
   return useMutation({
-    mutationFn: ({ targetUserId, role }) =>
-      updateClawOrganizationMemberRole(orgId, targetUserId, role, user!.id),
-    onSuccess: invalidate,
+    mutationFn: ({ member, role }) =>
+      updateClawOrganizationMemberRole(orgId, member, role, user!.id),
+    // Also when it stops half way: the member may be an admin already.
+    onSettled: invalidate,
   });
 };
 
 export const useRemoveClawOrganizationMember = (
   orgId: string,
-): UseMutationResult<void, Error, string> => {
+): UseMutationResult<void, Error, OrgMemberRow> => {
   const { user } = useAuth();
   const invalidate = useInvalidateClawOrganization(orgId);
   return useMutation({
-    mutationFn: targetUserId => removeClawOrganizationMember(orgId, targetUserId, user!.id),
+    mutationFn: member => removeClawOrganizationMember(orgId, member, user!.id),
     onSuccess: invalidate,
   });
 };

@@ -43,6 +43,8 @@ vi.mock("../repositories/index.js", async (original) => ({
   subagentDefinitionRepository: { findByName: async () => ({ id: "sd-1", name: "triage", orgId: "org-1" }) },
 }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({}) } }));
+// The save of an org's connection asks for it: admin-passkey.routes.test.ts.
+vi.mock("../lib/admin-passkey.js", () => ({ requireAdminPasskey: async () => undefined }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: async () => undefined }));
 vi.mock("../mcp/runner.js", async (original) => ({ ...(await original<object>()), evictSession: async () => undefined }));
 vi.mock("../mcp/connector-definitions.js", async (original) => ({

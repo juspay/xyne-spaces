@@ -12,7 +12,7 @@ import type {
 import { sealedNote } from './clawAdminService';
 import { clawApiRequest, clawRequest } from './clawRequest';
 import { parseTextMarker } from '../../../../../packages/xyne-claw-shared/src/text-refs';
-import { clawTextActivateSignature, withSealedClawTexts } from './clawDevice';
+import { clawTextActivateSignature, withSealedClawTexts, type ClawHandle } from './clawDevice';
 export { ClawApiError } from './clawRequest';
 
 /**
@@ -49,10 +49,12 @@ export async function updateClawAgent(slug: string, payload: UpdateAgentPayload)
 }
 
 /** Deletes an agent (owner only). */
-export async function deleteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}`, {
+export async function deleteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
     method: 'DELETE',
+    approves: 'agent-delete',
     userId,
+    shown: agent,
   });
 }
 
@@ -99,14 +101,16 @@ export async function listClawAgentShares(slug: string, userId: string): Promise
 
 /** Adds (or updates) a contributor share. Owner-gated server-side. */
 export async function addClawAgentShare(
-  slug: string,
+  agent: ClawHandle,
   requesterId: string,
   targetUserId: string,
   role: AgentShareRole,
 ): Promise<AgentShare> {
-  return clawApiRequest<AgentShare>(`/agents/${encodeURIComponent(slug)}/shares`, {
+  return clawApiRequest<AgentShare>(`/agents/${encodeURIComponent(agent.slug)}/shares`, {
     method: 'POST',
+    approves: 'agent-share',
     userId: requesterId,
+    shown: agent,
     body: JSON.stringify({ userId: targetUserId, role }),
   });
 }
@@ -125,13 +129,15 @@ export async function removeClawAgentShare(
 
 /** Owner/admin only. The previous owner is kept on as an EDITOR. */
 export async function transferClawAgentOwnership(
-  slug: string,
+  agent: ClawHandle,
   requesterId: string,
   newOwnerUserId: string,
 ): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/transfer-ownership`, {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/transfer-ownership`, {
     method: 'POST',
+    approves: 'agent-transfer',
     userId: requesterId,
+    shown: agent,
     body: JSON.stringify({ newOwnerUserId }),
   });
 }
@@ -147,17 +153,21 @@ export async function searchClawUsers(query: string, requesterId: string): Promi
   });
 }
 
-export async function promoteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/promote`, {
+export async function promoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
     method: 'POST',
+    approves: 'agent-promote',
     userId,
+    shown: agent,
   });
 }
 
-export async function demoteClawAgent(slug: string, userId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/demote`, {
+export async function demoteClawAgent(agent: ClawHandle, userId: string): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
     method: 'POST',
+    approves: 'agent-demote',
     userId,
+    shown: agent,
   });
 }
 
@@ -169,10 +179,13 @@ export function listOutgoingCloneRequests(userId: string): Promise<CloneRequestI
   return clawApiRequest<CloneRequestItem[]>('/agents/clone-requests/outgoing', { userId });
 }
 
-export function approveCloneRequest(requestId: string, userId: string): Promise<Agent | null> {
+export function approveCloneRequest(
+  asked: CloneRequestItem,
+  userId: string,
+): Promise<Agent | null> {
   return clawApiRequest<Agent | null>(
-    `/agents/clone-requests/${encodeURIComponent(requestId)}/approve`,
-    { method: 'POST', userId },
+    `/agents/clone-requests/${encodeURIComponent(asked.id)}/approve`,
+    { method: 'POST', userId, shown: asked, approves: 'clone-approve' },
   );
 }
 

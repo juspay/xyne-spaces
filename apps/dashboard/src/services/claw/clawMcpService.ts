@@ -420,6 +420,7 @@ export function updateMcpDefinition(
   const url = patch.url !== undefined && patch.url !== server.url ? patch.url : undefined;
   return clawApiRequest<McpServer>('/servers', {
     method: 'POST',
+    approves: 'mcp-connector-edit',
     body: JSON.stringify({
       type: server.type,
       transport: server.transport,
@@ -502,8 +503,16 @@ export function createMcpConnector(userId: string, draft: McpConnectorDraft): Pr
 }
 
 /** Owner or CLAW_ADMIN only; the server removes the definition and its connections. */
-export async function deleteMcpServer(userId: string, serverId: string): Promise<void> {
-  await clawApiRequest(`/servers/${encodeURIComponent(serverId)}`, { method: 'DELETE', userId });
+export async function deleteMcpServer(
+  userId: string,
+  server: { id: string; type: string },
+): Promise<void> {
+  await clawApiRequest(`/servers/${encodeURIComponent(server.id)}`, {
+    method: 'DELETE',
+    approves: 'mcp-connector-delete',
+    userId,
+    shown: server,
+  });
 }
 
 /** Author-only; flips `publishStatus` to pending for the Admin -> Requests queue. */

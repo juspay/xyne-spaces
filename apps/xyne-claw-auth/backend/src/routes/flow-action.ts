@@ -2347,7 +2347,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       const { resolveSkillUpdateRequest } = await import("./skills.js");
       const decision = actionId === "skill-update-approve" ? "approve" : "reject";
-      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined);
+      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined, () =>
+        Promise.reject(new Error("a skill update is approved on the web")));
 
       if (!result.ok) {
         resp = { type: "close_screen", finalMessage: result.error };

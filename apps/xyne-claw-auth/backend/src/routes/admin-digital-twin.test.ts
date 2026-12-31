@@ -38,6 +38,9 @@ vi.mock("../services/adminDigitalTwinControl.js", () => ({
   summarizeAdminBackfill: () => ({ status: "not_started" }),
 }));
 
+// Every change here asks for it: admin-passkey.routes.test.ts.
+vi.mock("../lib/admin-passkey.js", () => ({ requireAdminPasskey: vi.fn(async () => undefined) }));
+
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));

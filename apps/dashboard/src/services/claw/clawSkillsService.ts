@@ -1,6 +1,11 @@
 import { clawApiRequest } from './clawRequest';
 import { removedFileTexts } from '../../../../../packages/xyne-claw-shared/browser/device';
-import { clawTextDeleteSignature, sealedClawCreate, withSealedClawTexts } from './clawDevice';
+import {
+  clawTextDeleteSignature,
+  sealedClawCreate,
+  withSealedClawTexts,
+  type ClawHandle,
+} from './clawDevice';
 import type { Skill, SkillFileMeta } from './clawSkillsTypes';
 
 /**
@@ -54,22 +59,28 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
  * edit permission server-side (throws {@link ClawApiError} 403 otherwise).
  */
 export async function updateSkill(
-  slug: string,
+  skill: ClawHandle,
   payload: { name?: string; description?: string; content?: string; enabled?: boolean },
   userId: string,
 ): Promise<Skill> {
-  const body = await withSealedClawTexts(payload, { content: ['skill-body', { skillSlug: slug }] });
-  return clawApiRequest<Skill>(`/skills/${encodeURIComponent(slug)}`, {
+  const body = await withSealedClawTexts(payload, {
+    content: ['skill-body', { skillSlug: skill.slug }],
+  });
+  return clawApiRequest<Skill>(`/skills/${encodeURIComponent(skill.slug)}`, {
     method: 'PUT',
+    approves: 'skill-edit',
     userId,
+    shown: skill,
     body: JSON.stringify(body),
   });
 }
 
 /** Deletes a skill (owner / admin-on-global only). */
-export function deleteSkill(slug: string, userId: string): Promise<void> {
-  return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}`, {
+export function deleteSkill(skill: ClawHandle, userId: string): Promise<void> {
+  return clawApiRequest<void>(`/skills/${encodeURIComponent(skill.slug)}`, {
     method: 'DELETE',
+    approves: 'skill-delete',
+    shown: skill,
     userId,
   });
 }
@@ -80,10 +91,11 @@ export function deleteSkill(slug: string, userId: string): Promise<void> {
  * skill's `content`.
  */
 export async function replaceSkillFiles(
-  slug: string,
+  skill: ClawHandle,
   files: Array<{ relativePath: string; content: string; contentType?: string }>,
   userId: string,
 ): Promise<void> {
+  const { slug } = skill;
   // Every file is a stored text, sealed here: a binary one as its base64.
   const sealed = await Promise.all(
     files.map(file =>
@@ -96,11 +108,15 @@ export async function replaceSkillFiles(
     ),
   );
   const removed = removedFileTexts(await listSkillFiles(slug), files);
-  const deleteSignature = removed.length ? await clawTextDeleteSignature(removed) : undefined;
   return clawApiRequest<void>(`/skills/${encodeURIComponent(slug)}/files`, {
     method: 'PUT',
+    approves: 'skill-files',
     userId,
-    body: JSON.stringify({ files: sealed, deleteSignature }),
+    shown: skill,
+    body: async () => {
+      const deleteSignature = removed.length ? await clawTextDeleteSignature(removed) : undefined;
+      return JSON.stringify({ files: sealed, deleteSignature });
+    },
   });
 }
 

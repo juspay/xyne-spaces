@@ -33,6 +33,8 @@ import { postAgentMessage } from "../surfaces/spaces/post-message.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { LOCAL_HARNESS_PROVIDERS } from "../lib/local-harness.js";
 import { prisma } from "../db.js";
+import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
+import { sharesWithOthers, shareTarget } from "../lib/shared-key-share.js";
 import { DEFAULT_NEW_AGENT_TOOL_SOURCES, mergeNewAgentToolDefaults } from "../lib/new-agent-tool-defaults.js";
 import { grantRequests } from "../lib/agent-grants.js";
 import { CONFIG } from "../config.js";
@@ -629,14 +631,13 @@ router.get("/:slug", guard({ who: ["user"], params: { slug: see } }), asyncHandl
 }));
 
 router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (req: Request, res: Response) => {
-  const { id: sealedRowId, slug, name, description, systemPrompt, scope, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
+  const { id: sealedRowId, slug, name, description, systemPrompt, ownerUserId, color, modelId, config, skills, knowledgeBase, kbScope } = req.body as {
     /** A sealed prompt's row id (texts/intake with create): the agent is made with it. */
     id?: unknown;
     slug?: string;
     name?: string;
     description?: string;
     systemPrompt?: unknown; // TextInput
-    scope?: string;
     ownerUserId?: string;
     color?: string;
     modelId?: string;
@@ -671,10 +672,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     throw badRequest(configCheck.error);
   }
 
-  // Determine scope: only admins can create global agents
   const requesterId = getRequesterId(req);
   const admin = requesterId ? await isRequestAgentAdmin(req) : false;
-  const effectiveScope = scope === "global" && admin ? "global" : "personal";
 
   // The auth boundary retains both representations of the caller, so accept
   // either the canonical Claw id or the verified Spaces id from the session.
@@ -690,8 +689,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     if (matchesAuthenticatedUserId(req, ownerUserId)) return requesterId ?? ownerUserId;
     return ownerUserId; // admin setting a different owner
   })();
-  if (effectiveScope === "personal" && !effectiveOwner) {
-    throw badRequest("ownerUserId or x-user-id header required for personal agents");
+  if (!effectiveOwner) {
+    throw badRequest("ownerUserId or x-user-id header required");
   }
 
   // Normalize the KB scoping mode. Anything other than "USER" → "COLLECTIONS"
@@ -701,7 +700,7 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
 
   const createOrgId = getOrgId(req);
   if (!createOrgId) {
-    log.warn(`[agents/create] orgId is required requesterId=${requesterId ?? "none"} ownerUserId=${ownerUserId ?? "none"} slug=${slug.trim()} scope=${scope ?? "none"}`);
+    log.warn(`[agents/create] orgId is required requesterId=${requesterId ?? "none"} ownerUserId=${ownerUserId ?? "none"} slug=${slug.trim()}`);
     throw badRequest("orgId is required");
   }
 
@@ -724,7 +723,8 @@ router.post("/", guard({ who: ["user"], check: member }), asyncHandler(async (re
     description: description?.trim() ?? "",
     // Filled with the marker once the data plane holds the text (below).
     systemPrompt: "",
-    scope: effectiveScope,
+    // Every agent starts personal; an agent admin promotes it (POST /:slug/promote).
+    scope: "personal",
     color: color ?? "#6366f1",
     modelId: modelId ?? "",
     config: (normalizedConfig ?? {}) as Prisma.InputJsonValue,
@@ -1795,7 +1795,9 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: edit } }), requir
       return;
     }
 
-    await agentRepository.delete(req.params.slug, agent.orgId);
+    // An agent admin deleting another person's agent.
+    if (!isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "agent-delete", handleTarget(agent), "agent-admin");
+    await agentRepository.deleteById(agent.id); // its handle can move to another agent
 
     // An index that still answers for a deleted agent is worse than one missing
     // it — the orchestrator would route to a slug that cannot resolve.
@@ -1812,6 +1814,7 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: edit } }), requir
 
     res.json({ success: true });
   } catch (err: unknown) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
       logAgentScopedMiss(req, "agents/delete", req.params.slug);
       res.status(404).json({ success: false, error: "Agent not found" });
@@ -1893,6 +1896,9 @@ router.get("/requests/pending", guard({ who: ["user"], check: agentAdmin }), asy
       return {
         ...r,
         ...(scope.allOrgs ? withOrgLabel({ orgId: r.orgId }, orgNames) : {}),
+        // As they are called now: approving names them (a handle can change after the request).
+        agentSlug: agent?.slug ?? r.agentSlug,
+        skillSlug: skill?.slug ?? r.skillSlug,
         agentName: agent?.name ?? r.agentSlug,
         skillName: skill?.name,
         requesterName: requester?.name,
@@ -1947,10 +1953,17 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
       return;
     }
 
+    // A proposed text is activated by its own route, with the reviewer's device signature.
+    if (request.requestType === "skill_update") {
+      res.status(400).json({ success: false, error: "Review this change on the Claw admin page in Spaces." });
+      return;
+    }
+
     // Execute the action based on target type
     if (request.targetType === "skill" && request.skillId) {
       const skill = await skillRepository.findById(request.skillId);
       if (!skill) { res.status(404).json({ success: false, error: "Skill not found" }); return; }
+      await requireAdminPasskey(req, "request-approve", `${request.requestType} skill ${handleTarget(skill)}`, "agent-admin");
 
       if (request.requestType === "push_to_global") {
         await skillRepository.update(skill.slug, skill.orgId, { scope: "global", promotedBy: reviewerId, promotedAt: new Date() });
@@ -1966,6 +1979,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
     } else {
       const agent = request.agentId ? await agentRepository.findById(request.agentId) : null;
       if (!agent) { res.status(404).json({ success: false, error: "Agent not found" }); return; }
+      await requireAdminPasskey(req, "request-approve", `${request.requestType} agent ${handleTarget(agent)}`, "agent-admin");
 
       if (request.requestType === "push_to_spaces") {
         // Approved — admin will use Create App / Install / Configure Webhook buttons separately
@@ -1984,6 +1998,7 @@ router.post("/requests/:requestId/approve", guard({ who: ["user"], params: { req
 
     res.json({ success: true });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] approve request error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2265,6 +2280,8 @@ export async function resolveCloneRequest(
   reviewerId: string,
   decision: "approve" | "reject",
   note: RequestNote = null,
+  /** Throws unless the admin's passkey approved `target`; without it (a card in Spaces) only the owner approves. */
+  requirePasskey?: (target: string) => Promise<void>,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean; clone?: unknown }
   | { ok: false; code: 400 | 403 | 404; error: string }
@@ -2306,6 +2323,12 @@ export async function resolveCloneRequest(
       description: `Rejected clone of "${agent.name}"`,
     });
     return { ok: true, status: "rejected" };
+  }
+
+  // An agent admin giving someone a copy of another person's agent.
+  if (!owner) {
+    if (!requirePasskey) return { ok: false, code: 403, error: "Approve this copy in Claw, on the agent's page." };
+    await requirePasskey(`${handleTarget(agent)} ${request.requesterId}`);
   }
 
   // approve → atomically claim the request FIRST, so two concurrent approvals
@@ -2360,10 +2383,12 @@ router.post("/clone-requests/:requestId/approve", guard({ who: ["user"], params:
   try {
     const reviewerId = getRequesterId(req);
     if (!reviewerId) { res.status(401).json({ success: false, error: "x-user-id required" }); return; }
-    const result = await resolveCloneRequest(req.params.requestId, reviewerId, "approve");
+    const result = await resolveCloneRequest(req.params.requestId, reviewerId, "approve", null, (target) =>
+      requireAdminPasskey(req, "clone-approve", target, "agent-admin"));
     if (!result.ok) { res.status(result.code).json({ success: false, error: result.error }); return; }
     res.json({ success: true, data: result.clone ?? null, alreadyResolved: result.alreadyResolved ?? false });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] approve clone request error:", err);
     res.status(500).json({ success: false, error: describeCloneError(err) });
   }
@@ -2402,7 +2427,8 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
       return;
     }
 
-    const updated = await agentRepository.update(req.params.slug, agent.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
+    await requireAdminPasskey(req, "agent-promote", handleTarget(agent), "agent-admin");
+    const updated = await agentRepository.updateById(agent.id, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
     await writeAuditLog({
       actorUserId: requesterId,
@@ -2415,6 +2441,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: see }, chec
     log.info(`[agents] ${req.params.slug} promoted to global by ${requesterId}`);
     res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] promote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2435,7 +2462,8 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
       return;
     }
 
-    const updated = await agentRepository.update(req.params.slug, agent.orgId, { scope: "personal", promotedBy: null, promotedAt: null });
+    await requireAdminPasskey(req, "agent-demote", handleTarget(agent), "agent-admin");
+    const updated = await agentRepository.updateById(agent.id, { scope: "personal", promotedBy: null, promotedAt: null });
 
     await writeAuditLog({
       actorUserId: requesterId,
@@ -2448,6 +2476,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: see }, check
     log.info(`[agents] ${req.params.slug} demoted from global by ${requesterId}`);
     res.json({ success: true, data: await agentForViewer(req, updated) });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] demote error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2508,6 +2537,8 @@ router.post("/:slug/shares", guard({ who: ["user"], params: { slug: edit } }), r
 
     const VALID_ROLES = ["VIEWER", "EDITOR", "CONTRIBUTOR"];
     const shareRole = VALID_ROLES.includes(role ?? "") ? (role as string) : "VIEWER";
+    // An agent admin giving someone access to another person's agent; its owner and contributors aren't asked.
+    if (ctx.isAdmin && !isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "agent-share", `${handleTarget(agent)} ${userId} ${shareRole}`, "agent-admin");
     const share = await agentShareRepository.upsert(agent.id, targetUser.id, shareRole, requesterId);
 
     await writeAuditLog({
@@ -2520,6 +2551,7 @@ router.post("/:slug/shares", guard({ who: ["user"], params: { slug: edit } }), r
 
     res.status(201).json({ success: true, data: share });
   } catch (err) {
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[agents] share error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -2640,6 +2672,12 @@ router.post(
     if (agent.orgId && target.orgId !== agent.orgId) {
       throw forbidden("Cannot transfer an agent to a user in a different organization");
     }
+
+    // An agent admin giving away another person's agent, or taking it. The approval names the new
+    // owner alone, so the owner until now stays an editor.
+    const others = !isSelf(principalOf(req), agent.ownerUserId);
+    if (others && !keepPreviousOwnerAsEditor) throw badRequest("Only the owner can hand over an agent without staying an editor");
+    if (others) await requireAdminPasskey(req, "agent-transfer", `${handleTarget(agent)} ${newOwnerUserId}`, "agent-admin");
 
     const previousOwnerId = agent.ownerUserId;
 
@@ -3782,6 +3820,14 @@ const AGENT_CONNECTS: Record<string, { start: string; finish: string; fields: ()
   copilot: { start: "copilot/github-login", finish: "copilot/github-poll", fields: () => ({ authType: "oauth_token", baseUrl: "https://api.githubcopilot.com" }) },
 };
 
+/** An agent admin taking another person's agent off a shared key approves it, also by giving the agent a key of its own. */
+async function approveLeavingSharedKey(req: Request, provider: string): Promise<void> {
+  const { agent } = req.agentContext!;
+  if (isSelf(principalOf(req), agent.ownerUserId)) return;
+  const bound = (await agentProviderCredentialsRepository.findByAgentAndProvider(agent.id, provider))?.sharedCredentialId;
+  if (bound) await requireAdminPasskey(req, "shared-key-unbind", `${bound} ${agent.id}`, "agent-admin");
+}
+
 /** A pasted code: a bare code, `code#state`, or the full redirect URL (which also names the flow). */
 function pastedCode(raw: string | undefined): { code?: string; flow?: string } {
   const text = (raw ?? "").trim();
@@ -3800,10 +3846,13 @@ for (const [provider, connect] of Object.entries(AGENT_CONNECTS)) {
     try {
       const agent = req.agentContext!.agent;
       const requesterId = requireRequester(req);
+      // Asked here, at the click: finishing replaces the key, and a device flow finishes by itself.
+      await approveLeavingSharedKey(req, provider);
       const flow = await startConnect({ orgId: agent.orgId, userId: requesterId }, agentCredentialScope(agent.orgId, agent.id, provider), provider);
       // `state` is the flow id too, for callers that read the old field.
       res.json({ success: true, data: { ...flow, state: flow["flow"] } });
     } catch (err) {
+      if (err instanceof HttpError) return errorMiddleware(err, req, res, () => {});
       log.error(`[agents] ${provider} connect start error:`, err);
       res.status(dataPlaneStatus(err)).json({ success: false, error: `Failed to start ${provider} login` });
     }
@@ -4048,6 +4097,10 @@ router.post(
         return;
       }
 
+      // Said before the key is copied or a passkey asked.
+      const othersAgents = await sharesWithOthers(principalOf(req), agent.orgId, targetAgentIds);
+      if (othersAgents && !admin) throw forbidden("Only an org admin can add other people's agents. Choose your own.");
+
       let sharedId = raw.sharedCredentialId;
       if (!sharedId) {
         if (!raw.encryptedKey) {
@@ -4091,6 +4144,10 @@ router.post(
         });
       }
 
+      // The key's owner approved the copy above. An admin using another person's key, or adding other
+      // people's agents, confirms these agents too; the page then sends this again, with the key shared.
+      if (othersAgents || !isSelf(principalOf(req), agent.ownerUserId)) await requireAdminPasskey(req, "shared-key-share", shareTarget(`${handleTarget(agent)} ${provider}`, targetAgentIds), admin ? "org-admin" : "agent-admin");
+
       // Scope check depends on the SHARED credential (it may be a reused
       // one), not the source agent's org.
       const sharedRow = await sharedProviderCredentialRepository.findById(sharedId);
@@ -4127,10 +4184,7 @@ router.post(
         res.status(409).json({ success: false, error: "This credential changed meanwhile. Try again." });
         return;
       }
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ success: false, error: err.message });
-        return;
-      }
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] share provider-credential error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -4218,6 +4272,7 @@ router.post(
       }
 
       if (keyBox) {
+        await approveLeavingSharedKey(req, provider);
         const verification = await saveTypedKey({
           actor: { orgId: agent.orgId, userId: requesterId ?? "" },
           credential: agentCredentialScope(agent.orgId, agent.id, provider),
@@ -4259,6 +4314,7 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof HttpError) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] set provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }
@@ -4363,6 +4419,8 @@ router.delete(
         return;
       }
 
+      await approveLeavingSharedKey(req, provider);
+
       try {
         await agentProviderCredentialsRepository.delete(agent.id, provider);
       } catch (err) {
@@ -4384,6 +4442,7 @@ router.delete(
 
       res.json({ success: true });
     } catch (err) {
+      if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
       log.error("[agents] delete provider-credentials error:", err);
       res.status(500).json({ success: false, error: "Internal server error" });
     }

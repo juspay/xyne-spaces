@@ -12,7 +12,8 @@ import { TextInput, textSource } from "./texts.js";
 import { EXPERIMENT_PROVIDERS } from "../lib/experiment.js";
 import { loadLoopCommandStats } from "../lib/loop-command-stats.js";
 import { guard } from "../acl/guard.js";
-import { principalOf } from "../acl/principal.js";
+import { isSelf, principalOf } from "../acl/principal.js";
+import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { member } from "../acl/policies/org.js";
 import { edit, read } from "../acl/policies/loop-command.js";
 
@@ -240,6 +241,7 @@ router.post("/:id/rollback", guard({ who: ["user"], params: { id: edit } }), asy
 router.post("/:id/publish", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row, userId } = await editable(req);
   const published = (req.body as Record<string, unknown>)?.["published"] !== false;
+  if (!isSelf(principalOf(req), row.createdByUserId)) await requireAdminPasskey(req, published ? "loop-command-publish" : "loop-command-unpublish", handleTarget({ id: row.id, slug: row.name }), "agent-admin");
   const updated = await prisma.loopCommandDefinition.update({ where: { id: row.id }, data: { published } });
   log.info(`[loop-commands] /${row.name} published=${published} by=${userId}`);
   ok(res, view(updated, userId));
@@ -247,6 +249,7 @@ router.post("/:id/publish", guard({ who: ["user"], params: { id: edit } }), asyn
 
 router.delete("/:id", guard({ who: ["user"], params: { id: edit } }), asyncHandler(async (req: Request, res: Response) => {
   const { row } = await editable(req);
+  if (!isSelf(principalOf(req), row.createdByUserId)) await requireAdminPasskey(req, "loop-command-delete", handleTarget({ id: row.id, slug: row.name }), "agent-admin");
   await prisma.loopCommandDefinition.delete({ where: { id: row.id } });
   ok(res);
 }));

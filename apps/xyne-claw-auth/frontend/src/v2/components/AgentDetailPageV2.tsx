@@ -618,7 +618,7 @@ export function AgentDetailPageV2({ userId, isAgentAdmin }: Props) {
           {isOwner && (
             <ActionBtn variant="danger" onClick={async () => {
               if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
-              try { await deleteAgent(agent.slug, userId); navigate("/v2"); }
+              try { await deleteAgent(agent, userId); navigate("/v2"); }
               catch (e) { setError(e instanceof Error ? e.message : "Delete failed"); }
             }}>
               <Trash2 size={14} /> Delete
