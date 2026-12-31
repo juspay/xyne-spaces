@@ -40,6 +40,16 @@ const mergeAttachmentsById = (
   return merged;
 };
 
+/** Deletes the text input's copy of a pasted picture, also for a box that takes no pictures. */
+const deletePastedImage = ({ uri }: Pick<PastedImageLike, 'uri'>): void => {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // The system clears its temporary folder in the end.
+  }
+};
+
 /**
  * The text input saves a pasted picture in the system's temporary folder, which sign-out does not
  * clear. Moved into a folder of the app's own that it does (clearPickedFiles); when that fails the
@@ -54,11 +64,7 @@ const keepPastedImage = (uri: string): string | null => {
     file.moveSync(destination, { overwrite: true });
     return destination.uri;
   } catch {
-    try {
-      if (file.exists) file.delete();
-    } catch {
-      // The system clears its temporary folder in the end.
-    }
+    deletePastedImage({ uri });
     return null;
   }
 };
@@ -144,5 +150,10 @@ const ingestComposerAttachments = async ({
   }
 };
 
-export { ingestComposerAttachments, mergeAttachmentsById, pastedImagesToComposerAttachments };
+export {
+  deletePastedImage,
+  ingestComposerAttachments,
+  mergeAttachmentsById,
+  pastedImagesToComposerAttachments,
+};
 export type { PastedImageLike };

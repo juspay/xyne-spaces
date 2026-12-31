@@ -46,6 +46,7 @@ import {
 import {
   EnrichedTextInput,
   type EnrichedTextInputInstance,
+  type OnPasteImagesEvent,
   type HtmlStyle,
   type OnChangeHtmlEvent,
   type OnChangeStateEvent,
@@ -64,6 +65,7 @@ import {
 } from '@/src/components/chat/message/message-attachments.utils';
 import { getFileTypeConfig } from '@/src/components/chat/file-attachment-card';
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
+import { deletePastedImage } from '@/src/components/input-composer/utils/pasteComposerAttachments';
 import { withAlpha } from '@/src/utils/color';
 import { showMessageToast } from '@/src/utils/toast';
 import { Event, logger } from '@/src/utils/logger';
@@ -964,6 +966,10 @@ function Subject(): ReactElement {
   );
 }
 
+/** A mail takes no pasted picture, but the text input has saved a copy of it by now. */
+const deletePastedImages = (event: NativeSyntheticEvent<OnPasteImagesEvent>): void =>
+  event.nativeEvent.images.forEach(deletePastedImage);
+
 function Body(): ReactElement {
   const {
     bodyInputRef,
@@ -1107,6 +1113,7 @@ function Body(): ReactElement {
         onChangeText={handleChangeText}
         onChangeHtml={handleChangeHtml}
         onChangeState={handleChangeState}
+        onPasteImages={deletePastedImages}
         androidExperimentalSynchronousEvents
         style={inputStyle}
         {...(initialBodyHtml ? { defaultValue: initialBodyHtml } : {})}
