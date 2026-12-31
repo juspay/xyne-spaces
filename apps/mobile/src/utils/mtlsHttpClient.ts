@@ -780,7 +780,6 @@ async function sendMtlsRequest(url: string, options?: MtlsFetchOptions): Promise
   if (bodyIsFormData) {
     // eslint-disable-next-line no-console
     console.warn('[mtlsFetch] Falling back to serialized FormData bridge', {
-      url,
       hasNativeMultipart: !!CertificateModule?.performMtlsMultipartUpload,
     });
   }
