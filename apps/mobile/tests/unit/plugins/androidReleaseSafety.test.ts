@@ -146,4 +146,21 @@ describe('Android integrity checks in store builds', () => {
       await assert.doesNotReject(generate(extra));
     }
   });
+
+  it('refuses a store bundle from a project prepared with its checks off', async () => {
+    process.env['LOTUS_INTEGRITY_LOCAL_BUILD'] = 'true';
+    const refusal = /in \['bundleProdRelease', 'bundleCommunityRelease'\]/g;
+    const count = (contents: string): number => contents.match(refusal)?.length ?? 0;
+    const again = async (contents: string, extra: Record<string, unknown>): Promise<string> =>
+      ((await runMod(integrity, 'appBuildGradle', { ...gradle, contents }, extra)) as typeof gradle)
+        .contents;
+
+    assert.equal(count(await generate(protectedBuild)), 0);
+    for (const extra of [...weakened, { appVariant: 'dev', lotusIntegrityEnforced: false }]) {
+      const off = await generate(extra);
+      assert.equal(count(off), 1);
+      assert.equal(count(await again(off, extra)), 1, 'added once');
+      assert.equal(count(await again(off, protectedBuild)), 0, 'removed once the checks are on');
+    }
+  });
 });

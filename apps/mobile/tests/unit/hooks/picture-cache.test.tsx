@@ -14,21 +14,30 @@ jest.mock('expo-file-system', () => ({
   File: function File(uri: string) {
     return { uri };
   },
-  Directory: function Directory(root: string, name?: string) {
-    if (name) return { exists: mockFolders.has(name) };
-    const names = mockOpened.get(root) ?? [];
-    return {
-      exists: mockOpened.has(root),
-      list: () =>
-        names.map(file => ({
-          name: file,
-          delete: () =>
-            mockOpened.set(
-              root,
-              (mockOpened.get(root) ?? []).filter(n => n !== file),
-            ),
-        })),
-    };
+  Directory: class Directory {
+    exists: boolean;
+    root: string;
+    constructor(root: string, name?: string) {
+      this.root = root;
+      this.exists = name
+        ? mockFolders.has(name)
+        : [...mockOpened.keys()].some(folder => folder.startsWith(root));
+    }
+    list(): unknown[] {
+      const names = mockOpened.get(this.root);
+      if (!names) {
+        const inside = [...mockOpened.keys()].filter(folder => folder.startsWith(`${this.root}/`));
+        return inside.map(folder => new Directory(folder));
+      }
+      return names.map(file => ({
+        name: file,
+        delete: () =>
+          mockOpened.set(
+            this.root,
+            (mockOpened.get(this.root) ?? []).filter(n => n !== file),
+          ),
+      }));
+    }
   },
 }));
 jest.mock('expo-file-system/legacy', () => ({
@@ -113,13 +122,14 @@ describe('where pictures are kept', () => {
 });
 
 describe('an opened file', () => {
-  it('is deleted by its attachment, whatever its name', async () => {
+  it('is deleted by its attachment, whatever its name or session', async () => {
     signIn('user-a', 'ws-1');
     const nonce = pathOf()?.split('/')[7];
-    const folder = `file:///cache/attachments/user-a/ws-1/${nonce}/g${mockGeneration}`;
-    mockOpened.set(folder, ['pic-plan.pdf', 'pic2-plan.pdf']);
+    const sessions = `file:///cache/attachments/user-a/ws-1/${nonce}`;
+    const folders = [`${sessions}/g${mockGeneration}`, `${sessions}/g0`];
+    for (const folder of folders) mockOpened.set(folder, ['pic-plan.pdf', 'pic2-plan.pdf']);
     deleteOpenedAttachment('pic');
-    expect(mockOpened.get(folder)).toEqual(['pic2-plan.pdf']);
+    for (const folder of folders) expect(mockOpened.get(folder)).toEqual(['pic2-plan.pdf']);
     expect(() => deleteOpenedAttachment('../x')).not.toThrow();
   });
 });

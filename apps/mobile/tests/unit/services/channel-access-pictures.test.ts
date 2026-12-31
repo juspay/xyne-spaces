@@ -59,7 +59,7 @@ describe('losing a channel', () => {
   it('looks at saved chats only once they are loaded', () => {
     assert.match(
       read('src/providers/InitialStateLoader.tsx'),
-      /if \(hasQueryCacheHydrated\) void forgetUnreadableChats\(zero, channelIds, lostChannelIds\)/,
+      /if \(!hasQueryCacheHydrated\) return;\n\s*void forgetUnreadableChats\(zero, channelIds, lostChannelIds\)/,
     );
   });
 

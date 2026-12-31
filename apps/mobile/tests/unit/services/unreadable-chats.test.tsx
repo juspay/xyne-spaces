@@ -6,6 +6,7 @@ const mockForgetChannel = jest.fn();
 const mockForgetThread = jest.fn();
 const mockForgetRows = jest.fn();
 const mockForgetActivities = jest.fn();
+const mockStorage = new Map<string, unknown>();
 let mockSaved: SavedChat[];
 let mockGeneration: number;
 
@@ -13,10 +14,19 @@ jest.mock('@xyne/shared', () => ({ ChannelVisibility: { PUBLIC: 'PUBLIC' } }));
 jest.mock('@/src/utils/activitySnapshotCache', () => ({
   removeFromActivitySnapshots: (...args: unknown[]) => mockForgetActivities(...args),
 }));
-jest.mock('expo-image', () => ({ Image: {} }));
-jest.mock('@/src/features/chat/v2/media/mediaPreviewCache', () => ({}));
-jest.mock('@/src/hooks/useMtlsAttachmentFile', () => ({}));
-jest.mock('@/src/services/localStorage', () => ({}));
+jest.mock('expo-image', () => ({
+  Image: { clearDiskCache: () => Promise.resolve(), clearMemoryCache: () => Promise.resolve() },
+}));
+jest.mock('@/src/features/chat/v2/media/mediaPreviewCache', () => ({
+  clearMediaPreviewCache: () => Promise.resolve(),
+}));
+jest.mock('@/src/hooks/useMtlsAttachmentFile', () => ({
+  clearMtlsAttachmentCache: () => Promise.resolve(),
+}));
+jest.mock('@/src/services/localStorage', () => ({
+  getJson: (key: string) => mockStorage.get(key) ?? null,
+  setJson: (key: string, value: unknown) => void mockStorage.set(key, value),
+}));
 jest.mock('@/src/machines/queryCacheMachine', () => ({
   listSavedChats: () => Promise.resolve(mockSaved),
   forgetSavedChannel: (id: string) => mockForgetChannel(id),
@@ -34,7 +44,7 @@ jest.mock('@/src/zero/queries', () => ({
   },
 }));
 
-import { forgetUnreadableChats } from '@/src/services/channelAccessWatch';
+import { forgetUnreadableChats, noteVisibleChannels } from '@/src/services/channelAccessWatch';
 
 let clients = 0;
 const run = jest.fn<(channelId: string, options: unknown) => Promise<unknown>>();
@@ -49,6 +59,7 @@ const settle = (): Promise<void> => jest.advanceTimersByTimeAsync(2_000);
 beforeEach(() => {
   jest.useFakeTimers();
   mockGeneration = 1;
+  mockStorage.clear();
   mockSaved = [
     { kind: 'channel', id: 'mine', channelId: 'mine' },
     { kind: 'channel', id: 'other', channelId: 'other' },
@@ -144,6 +155,41 @@ it('looks once per session, and again when a channel is lost', async () => {
   await forgetUnreadableChats(zero, ['mine'], []);
   await forgetUnreadableChats(zero, ['mine'], []);
   expect(run).toHaveBeenCalledTimes(1);
-  await forgetUnreadableChats(zero, ['mine'], ['other']);
+  // Later only the lost channel is asked about, not every saved chat again.
+  await forgetUnreadableChats(zero, ['mine'], ['lost']);
+  expect(run.mock.calls.map(([channelId]) => channelId)).toEqual(['other', 'lost']);
+});
+
+it('does not start a second check of a channel while one is running', async () => {
+  mockSaved = [];
+  run.mockResolvedValue(undefined);
+  const zero = newZero();
+  void forgetUnreadableChats(zero, ['a'], ['b']);
+  void forgetUnreadableChats(zero, ['a'], ['b']);
+  await settle();
   expect(run).toHaveBeenCalledTimes(2);
+  expect(mockForgetRows).toHaveBeenCalledTimes(1);
+});
+
+it.each<[string, () => void, string[]]>([
+  [
+    'the app closed before the check ended',
+    () => run.mockReturnValue(new Promise(() => {})),
+    ['b'],
+  ],
+  ['the check failed', () => run.mockRejectedValue(new Error('failed')), ['b']],
+  ['it was checked and deleted', () => run.mockResolvedValue(undefined), []],
+  ['it was checked and can be read', () => run.mockResolvedValue({ visibility: 'PUBLIC' }), []],
+])('remembers a lost channel until it is checked: %s', async (_name, answer, expected) => {
+  mockSaved = [];
+  const list = (...ids: string[]): string[] => noteVisibleChannels('w1', 'u1', ids);
+  expect(list('a', 'b')).toEqual([]);
+  const lost = list('a');
+  expect(lost).toEqual(['b']);
+  answer();
+  void forgetUnreadableChats(newZero(), ['a'], lost);
+  await settle();
+  expect(list('a', 'c')).toEqual(expected);
+  // Joining it again settles it too.
+  expect(list('a', 'b', 'c')).toEqual([]);
 });
