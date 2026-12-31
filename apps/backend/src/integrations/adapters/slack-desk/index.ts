@@ -11,7 +11,7 @@
 
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { SlackAuthenticator } from '../slack-webhook-tickets/authenticator';
+import { SlackAuthenticator } from '@/auth/core/external/slackTicketsAuthenticator';
 import { SlackDeskTransformer } from './transformer';
 import { SlackDeskFlow } from './flow';
 import { SlackDeskPostprocessor } from './postprocessor';

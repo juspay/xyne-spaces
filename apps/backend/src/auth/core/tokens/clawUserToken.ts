@@ -1,9 +1,9 @@
 import { config } from '@/config/env';
-import { signToken, tokenSignKey, verifySignedToken } from '@/services/tokenSignKey';
+import { signToken, tokenSignKey, verifySignedToken } from '@/auth/core/tokens/tokenSignKey';
 
 /**
  * The token the backend gives a Claw agent run for its user: minted (EdDSA, typ `xyne-claw-user`, with
- * the user token key, services/tokenSignKey.ts) when a user runs an agent (the Xyne AI page, the
+ * the user token key, auth/core/tokens/tokenSignKey.ts) when a user runs an agent (the Xyne AI page, the
  * dashboard AI, the daily brief) or mentions one in a channel. Its own type and audience keep it off
  * every other route. Claw's own calls as a
  * user (/internal/claw/user/...) carry a token inside the envelope only Claw can encrypt:

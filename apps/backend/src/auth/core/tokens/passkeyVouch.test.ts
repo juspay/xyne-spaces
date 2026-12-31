@@ -51,7 +51,7 @@ jest.mock('@/database/client', () => ({
 }));
 
 import { api, clawSessionRoutes } from '@xyne/spec';
-import { bindClawUser, mintPasskeyVouch, VouchBody } from './passkeyVouch';
+import { bindClawUser, mintPasskeyVouch, VouchBody } from '@/auth/core/tokens/passkeyVouch';
 
 const claimsOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
 const headerOf = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[0], 'base64url').toString());

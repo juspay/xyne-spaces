@@ -3,8 +3,8 @@
  * Validates the clientState token sent by Graph in webhook notifications
  */
 
-import { BaseAuthenticator } from '../../core/baseAuthenticator';
-import { AuthResult } from '../../core/types';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import { AuthResult } from '@/integrations/core/types';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 

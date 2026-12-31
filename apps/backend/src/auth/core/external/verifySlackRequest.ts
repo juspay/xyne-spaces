@@ -8,8 +8,8 @@ export {};
 //
 // import { Request, Response, NextFunction } from 'express';
 // import crypto from 'crypto';
-// import { logger } from '../../../utils/logger';
-// import { getBotConfigByTeamId } from '../slackMigrationBotConfig';
+// import { logger } from '@/utils/logger';
+// import { getBotConfigByTeamId } from '@/migration/slack/slackMigrationBotConfig';
 //
 // /**
 //  * Middleware to verify Slack request signatures

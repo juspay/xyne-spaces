@@ -4,7 +4,7 @@
 
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { GoogleAuthenticator } from './authenticator';
+import { GoogleAuthenticator } from '@/auth/core/external/googleAuthenticator';
 import { GoogleTransformer } from './transformer';
 import { GoogleFlow } from './flow';
 import { GooglePostprocessor } from './postprocessor';
@@ -21,7 +21,7 @@ export const googleAdapter = AdapterFactory.create(
   new GoogleMailReplySender(),
 );
 
-export { GoogleAuthenticator } from './authenticator';
+export { GoogleAuthenticator } from '@/auth/core/external/googleAuthenticator';
 export { GoogleTransformer } from './transformer';
 export { GoogleFlow } from './flow';
 export { GooglePostprocessor } from './postprocessor';

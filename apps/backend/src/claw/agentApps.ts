@@ -4,7 +4,7 @@
  *
  * - No long-lived token. The app's HS256 JWT (no expiry) is refused for an AGENT install; claw-auth
  *   asks for a 10-minute ES256 token signed by Spaces (POST /api/claw-agents/service/app-token,
- *   claw-auth's service assertion) each time it needs one and stores nothing.
+ *   claw-auth's service assertion) each time it needs one and stores nothing (auth/core/tokens/agentAppToken.ts).
  *   Header typ "claw-app+jwt", claims { iss "xyne-spaces", aud "xyne-spaces-api", appId,
  *   userId (the bot), iid (installed app), ws, iat, exp, jti }. Same appId / userId claims as an
  *   app JWT, so the app middlewares route it the same way.
@@ -21,9 +21,6 @@ import { isBrainScope } from '@xyne/brain-core';
 import { CollectionRole, UserStatus, UserType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { CLAW_SHARE_ID } from '@/database/acl/util/collection-access-helper';
-import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
-import { SPACES_API_AUDIENCE, SPACES_ISSUER, signSpacesJwt, spacesPublicKey, verifyEs256 } from '../auth/core/s2s/es256';
-import { CLAW_APP_TYP } from '@/auth/core/credentials';
 
 export class ClawAgentError extends Error {
   constructor(
@@ -33,8 +30,6 @@ export class ClawAgentError extends Error {
     super(message);
   }
 }
-const TOKEN_LIFETIME_SECONDS = 600;
-
 export interface AgentInstall {
   appId: string;
   installedAppId: string;
@@ -53,53 +48,6 @@ export async function findAgentInstall(appId: string, workspaceId: string): Prom
     select: { id: true, userId: true },
   });
   return row ? { appId, installedAppId: row.id, botUserId: row.userId, workspaceId } : null;
-}
-
-/** A 10-minute token for the agent install, or undefined when Spaces has no signing key. */
-export function mintAgentAppToken(install: AgentInstall): { token: string; expiresAt: number } | undefined {
-  const now = Math.floor(Date.now() / 1000);
-  const exp = now + TOKEN_LIFETIME_SECONDS;
-  const token = signSpacesJwt(
-    {
-      iss: SPACES_ISSUER,
-      aud: SPACES_API_AUDIENCE,
-      appId: install.appId,
-      userId: install.botUserId,
-      iid: install.installedAppId,
-      ws: install.workspaceId,
-      iat: now,
-      exp,
-      jti: randomUUID(),
-    },
-    CLAW_APP_TYP
-  );
-  return token ? { token, expiresAt: exp } : undefined;
-}
-
-const AgentClaims = z.object({
-  appId: z.string().min(1),
-  userId: z.string().min(1),
-  iid: z.string().min(1),
-  ws: z.string().min(1),
-});
-
-/**
- * The agent install an agent app token is for: signature, expiry, and that the install still
- * exists with that bot, in that workspace, as an AGENT. Null otherwise.
- */
-export async function verifyAgentAppToken(token: string): Promise<AgentInstall | null> {
-  const result = verifyEs256(token, spacesPublicKey, {
-    issuer: SPACES_ISSUER,
-    audience: SPACES_API_AUDIENCE,
-    typ: CLAW_APP_TYP,
-    maxLifetimeSeconds: TOKEN_LIFETIME_SECONDS,
-  });
-  if (typeof result === 'string') return null;
-  const claims = AgentClaims.safeParse(result.payload);
-  if (!claims.success) return null;
-  const { appId, userId, iid, ws } = claims.data;
-  const install = await findAgentBotInstall({ appId, botUserId: userId, workspaceId: ws });
-  return install && install.installedAppId === iid ? install : null;
 }
 
 /** claw-auth's Spaces connectors ask for Claw's data plane's transit lane with this header. */

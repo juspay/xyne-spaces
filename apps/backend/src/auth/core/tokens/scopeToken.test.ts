@@ -24,11 +24,11 @@ import {
   scopeTokenWorkspace,
   ScopeTokenError,
   verifyScopeToken,
-} from './scopeToken';
+} from '@/auth/core/tokens/scopeToken';
 import { runWithJobScope } from '@/services/scopeContext';
 import { callScopeToken, scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
 import * as scopeHeaders from '@/services/scopeHeaders';
-import { ed25519KeyFromSeed, signEdJws } from '@/services/edJws';
+import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/edJws';
 
 const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(PUBLIC, 'hex')]), format: 'der', type: 'spki' });
 

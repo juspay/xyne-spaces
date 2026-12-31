@@ -7,7 +7,7 @@
 
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { SlackAuthenticator } from './authenticator';
+import { SlackAuthenticator } from '@/auth/core/external/slackTicketsAuthenticator';
 import { SlackTransformer } from './transformer';
 import { SlackPostprocessor } from './postprocessor';
 import { SlackFlow } from './flow';
@@ -20,7 +20,7 @@ export const slackAdapter = AdapterFactory.create(
   new SlackPostprocessor()
 );
 
-export { SlackAuthenticator } from './authenticator';
+export { SlackAuthenticator } from '@/auth/core/external/slackTicketsAuthenticator';
 export { SlackTransformer } from './transformer';
 export { SlackPostprocessor } from './postprocessor';
 export { SlackFlow } from './flow';

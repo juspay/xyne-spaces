@@ -1,5 +1,5 @@
-import { BaseAuthenticator } from '../../core/baseAuthenticator';
-import { AuthResult } from '../../core/types';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import { AuthResult } from '@/integrations/core/types';
 
 interface OzonetelCredentials {
   webhookSecret?: string;

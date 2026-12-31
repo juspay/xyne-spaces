@@ -22,8 +22,8 @@
 
 import jwt from 'jsonwebtoken';
 import NodeRSA from 'node-rsa';
-import { BaseAuthenticator } from '../../core/baseAuthenticator';
-import { AuthResult } from '../../core/types';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import { AuthResult } from '@/integrations/core/types';
 import { logger } from '@/utils/logger';
 
 interface JWK {

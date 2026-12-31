@@ -3,7 +3,7 @@ import { createServer, Server as HttpServer } from 'http';
 
 import { config } from '@/config/env';
 import '@/queues/jobScopeHooks';
-import { scopeSigningKey } from '@/services/encryption/scopeToken';
+import { scopeSigningKey } from '@/auth/core/tokens/scopeToken';
 import { logger } from '@/utils/logger';
 import { errorHandler, notFoundHandler } from '@/middleware/errorHandler';
 import { DatabaseClient } from '@/database/client';

@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 
 
 /**
  * Compact JWS signed with Ed25519 (`{ alg: 'EdDSA', typ }`), for the backend's own tokens: scope tokens,
- * users' access tokens and Claw user tokens, all with the one key of services/tokenSignKey.ts.
+ * users' access tokens and Claw user tokens, all with the one key of auth/core/tokens/tokenSignKey.ts.
  */
 export interface Ed25519Key {
   privateKey: KeyObject;

@@ -13,8 +13,8 @@ jest.mock('@/database/tenant/context', () => ({
   currentRequest: () => context.request ?? null,
 }));
 
-import { mintScopeToken, ScopeTokenError, SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
-import { ed25519KeyFromSeed, signEdJws } from '@/services/edJws';
+import { mintScopeToken, ScopeTokenError, SCOPE_TOKEN_HEADER } from '@/auth/core/tokens/scopeToken';
+import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/edJws';
 import { runWithJobScope } from '@/services/scopeContext';
 import { callScopeToken, scopeHeadersFor, scopeTokenFor } from './scopeHeaders';
 

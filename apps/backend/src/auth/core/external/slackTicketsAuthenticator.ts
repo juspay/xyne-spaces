@@ -17,12 +17,12 @@ import crypto from 'crypto';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { SlackDeskTriggerMode } from '@xyne/shared';
-import { BaseAuthenticator } from '../../core/baseAuthenticator';
-import { AuthResult } from '../../core/types';
-import { ExternalSourceRepository } from '../../../database/repositories/externalSourceRepository';
-import { ExternalMessageRepository } from '../../../database/repositories/externalMessageRepository';
-import { DESK_SOURCE_PREFIXES } from '../../core/deskSources';
-import { SlackWebhookPayload, SlackEventType } from './types';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import { AuthResult } from '@/integrations/core/types';
+import { ExternalSourceRepository } from '@/database/repositories/externalSourceRepository';
+import { ExternalMessageRepository } from '@/database/repositories/externalMessageRepository';
+import { DESK_SOURCE_PREFIXES } from '@/integrations/core/deskSources';
+import { SlackWebhookPayload, SlackEventType } from '@/integrations/adapters/slack-webhook-tickets/types';
 
 export class SlackAuthenticator extends BaseAuthenticator {
   private readonly MAX_TIMESTAMP_AGE = 60 * 5; // 5 minutes

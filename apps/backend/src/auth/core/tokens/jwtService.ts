@@ -2,9 +2,9 @@ import jwt from 'jsonwebtoken';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { issuedBeforeForceLogout, verifyHs256 } from '@/auth/core/verify';
-import { decodeJwsUnverified } from '@/services/edJws';
-import { signToken, tokenSignKey, verifySignedToken } from '@/services/tokenSignKey';
-import { ACCESS_TOKEN_TYP } from '@/services/encryption/scopeToken';
+import { decodeJwsUnverified } from '@/auth/core/tokens/edJws';
+import { signToken, tokenSignKey, verifySignedToken } from '@/auth/core/tokens/tokenSignKey';
+import { ACCESS_TOKEN_TYP } from '@/auth/core/tokens/scopeToken';
 
 export interface JwtPayload {
   sub: string;
@@ -78,7 +78,7 @@ export class JwtService {
   ): string {
     try {
       const iat = Math.floor(Date.now() / 1000);
-      // Signed with the user token key (EdDSA, typ `xyne-access`, services/tokenSignKey.ts): anyone with its public
+      // Signed with the user token key (EdDSA, typ `xyne-access`, auth/core/tokens/tokenSignKey.ts): anyone with its public
       // half can check a token, no one without the key can make one.
       const token = signToken('user', ACCESS_TOKEN_TYP, {
         sub: payload.sub,

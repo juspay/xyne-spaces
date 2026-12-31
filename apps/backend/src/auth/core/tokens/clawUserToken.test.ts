@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { config } from '@/config/env';
-import { signEdJws, ed25519KeyFromSeed } from '@/services/edJws';
+import { signEdJws, ed25519KeyFromSeed } from '@/auth/core/tokens/edJws';
 import { clawUserTokenClaims, mintClawUserToken } from './clawUserToken';
 
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';

@@ -1,6 +1,6 @@
 import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
 import type { AuthResult } from '@/integrations/core/types';
-import { metaGraphClient } from '../instagram/metaGraphClient';
+import { metaGraphClient } from '@/integrations/adapters/social-media/instagram/metaGraphClient';
 
 /** Verifies Meta's x-hub-signature-256 header; each provider supplies the app secret that signs its webhooks. */
 export class MetaWebhookAuthenticator extends BaseAuthenticator {

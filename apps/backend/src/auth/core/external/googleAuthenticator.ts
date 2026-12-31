@@ -1,11 +1,11 @@
-import { BaseAuthenticator } from '../../core/baseAuthenticator';
-import { AuthResult } from '../../core/types';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import { AuthResult } from '@/integrations/core/types';
 import { logger } from '@/utils/logger';
 import { OAuth2Client } from 'google-auth-library';
-import { GoogleCredentials } from './types';
+import { GoogleCredentials } from '@/integrations/adapters/google/types';
 import { SHARED_GOOGLE_WEBHOOK_PATH } from '@/services/googleService';
 import { config } from '@/config/env';
-import { checkNotificationMailbox } from './pubsubNotification';
+import { checkNotificationMailbox } from '@/integrations/adapters/google/pubsubNotification';
 
 const TAG = '[GoogleAuthenticator]';
 const FAIL: AuthResult = { authenticated: false };

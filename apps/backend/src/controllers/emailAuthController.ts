@@ -30,6 +30,7 @@ import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
 import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessTokenService';
+import { resetCodeHash, resetCodeMatches } from '@/auth/core/sessions/passwordResetCode';
 import { ContractError, controller } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
@@ -43,17 +44,6 @@ interface ResetCodePayload {
 const PASSWORD_RESET_REQUEST_MESSAGE = 'If an account exists, a reset code has been sent.';
 const MAX_RESET_CODE_ATTEMPTS = 3;
 const MAX_RESET_CODES_PER_DAY = 5;
-
-/** Redis keeps only this keyed hash of a reset code, never the code: a 6-digit code's plain hash is guessed at once. */
-const resetCodeHash = (email: string, code: string): string =>
-  crypto.createHmac('sha256', config.jwt.secret).update(`pwdreset:${email}:${code}`).digest('hex');
-
-const resetCodeMatches = (email: string, expectedHash: unknown, presented: unknown): boolean => {
-  if (typeof expectedHash !== 'string' || typeof presented !== 'string') return false;
-  const a = Buffer.from(expectedHash);
-  const b = Buffer.from(resetCodeHash(email, presented));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
 
 export class EmailAuthController {
   private userService: UserService;

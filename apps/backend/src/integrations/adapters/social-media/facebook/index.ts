@@ -1,7 +1,7 @@
 import { AdapterFactory } from '@/integrations/core/adapterFactory';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import { MetaPostprocessor } from '../shared/metaPostprocessor';
-import { MetaWebhookAuthenticator } from '../shared/metaWebhookAuthenticator';
+import { MetaWebhookAuthenticator } from '@/auth/core/external/metaWebhookAuthenticator';
 import { config } from '@/config/env';
 import { FacebookFlow } from './flow';
 import { FacebookTransformer } from './transformer';

@@ -26,7 +26,7 @@ import {
   SCOPE_TOKEN_HEADER,
   scopeTokenWorkspace,
   ScopeTokenError,
-} from '@/services/encryption/scopeToken';
+} from '@/auth/core/tokens/scopeToken';
 import { currentJobQueue, currentJobScopeToken } from '@/services/scopeContext';
 import { scopeCompat } from '@/utils/scopeCompat';
 

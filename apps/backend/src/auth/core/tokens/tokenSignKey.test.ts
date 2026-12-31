@@ -4,8 +4,8 @@ const SCOPE_SEED = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8
 const mockConfig = { internal: { userTokenSigningKey: '', userTokenVerifyKey: '', scopeTokenSigningKey: '', scopeTokenVerifyKey: '' } };
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 
-import { ed25519KeyFromSeed, ed25519PublicKeyHex } from '@/services/edJws';
-import { signToken, tokenKeyEnv, tokenSignKey, tokenVerifyKey, verifySignedToken } from './tokenSignKey';
+import { ed25519KeyFromSeed, ed25519PublicKeyHex } from '@/auth/core/tokens/edJws';
+import { signToken, tokenKeyEnv, tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/auth/core/tokens/tokenSignKey';
 
 beforeEach(() => {
   mockConfig.internal.userTokenSigningKey = USER_SEED;

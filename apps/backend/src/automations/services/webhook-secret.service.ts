@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { WorkflowMappingEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { encrypt, decrypt } from '@/services/encryptionService';
+import { keysMatch } from '@/auth/core/secrets';
 
 const ENTITY_TYPE = WorkflowMappingEntityType.AUTOMATION_WEBHOOK;
 
@@ -33,9 +34,7 @@ export async function storedSecretMatches(seriesId: string, secret: string): Pro
   } catch {
     return false;
   }
-  const a = Buffer.from(secret, 'utf8');
-  const b = Buffer.from(stored, 'utf8');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  return keysMatch(stored, secret);
 }
 
 export async function rotateWebhookSecret(seriesId: string): Promise<string> {

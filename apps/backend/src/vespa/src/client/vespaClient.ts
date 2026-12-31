@@ -9,7 +9,7 @@ import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/tr
 import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
-import { SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
+import { SCOPE_TOKEN_HEADER } from '@/auth/core/tokens/scopeToken';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {

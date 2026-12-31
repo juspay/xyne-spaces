@@ -99,7 +99,7 @@ const BINDING_PATH = "/api/claw-agents/claw-user-binding";
 
 /**
  * Bind Claw user `clawUserId` to the person `clawSession` names (their Claw session token),
- * so Spaces' first-passkey vouch names it (Spaces claw/passkeyVouch.ts). Idempotent. Throws
+ * so Spaces' first-passkey vouch names it (Spaces auth/core/tokens/passkeyVouch.ts). Idempotent. Throws
  * SpacesAgentError: 403 "sign-in-again" (no fresh sign-in), 409 "bound-to-another-person".
  */
 export async function bindClawUserInSpaces(clawSession: string, clawUserId: string): Promise<void> {

@@ -1,5 +1,5 @@
-import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/services/edJws';
-import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/services/tokenSignKey';
+import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/auth/core/tokens/edJws';
+import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/auth/core/tokens/tokenSignKey';
 
 /**
  * The backend's signed statement to the services it calls (header `x-scope-token`): which workspace (or
@@ -34,7 +34,7 @@ export const SCOPE_TOKEN_HEADER = 'x-scope-token';
 /** Header `typ` of a scope token. */
 export const SCOPE_TOKEN_TYP = 'enc-scope';
 
-/** The key that signs scope tokens (services/tokenSignKey.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
+/** The key that signs scope tokens (auth/core/tokens/tokenSignKey.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
 export function scopeSigningKey(): ScopeSigningKey | null {
   return tokenSignKey('scope');
 }

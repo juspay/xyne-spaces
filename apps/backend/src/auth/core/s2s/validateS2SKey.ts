@@ -1,7 +1,7 @@
 import { keysMatch } from '@/auth/core/secrets';
 import { Request, Response, NextFunction } from 'express';
 import { config } from '@/config/env';
-import { adoptScopeToken } from '@/middleware/adoptScopeToken';
+import { adoptScopeToken } from '@/auth/core/s2s/adoptScopeToken';
 
 /**
  * Service-to-service key validation middleware.

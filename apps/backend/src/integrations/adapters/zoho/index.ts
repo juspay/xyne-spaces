@@ -5,7 +5,7 @@
 
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { ZohoAuthenticator } from './authenticator';
+import { ZohoAuthenticator } from '@/auth/core/external/zohoAuthenticator';
 import { ZohoTransformer } from './transformer';
 import { ZohoFlow } from './flow';
 
@@ -24,7 +24,7 @@ export const zohoAdapter = AdapterFactory.create(
 );
 
 // Export components for testing
-export { ZohoAuthenticator } from './authenticator';
+export { ZohoAuthenticator } from '@/auth/core/external/zohoAuthenticator';
 export { ZohoTransformer } from './transformer';
 export { ZohoFlow } from './flow';
 export * from './types';

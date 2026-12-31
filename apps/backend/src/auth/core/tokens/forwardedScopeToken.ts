@@ -1,4 +1,4 @@
-import { isAccessToken, verifyScopeToken } from '@/services/encryption/scopeToken';
+import { isAccessToken, verifyScopeToken } from '@/auth/core/tokens/scopeToken';
 import { jwtService } from '@/auth/core/tokens/jwtService';
 
 /** What a checked `x-scope-token` says: the workspace (or org) the work is in. */

@@ -4,7 +4,7 @@
 
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { MicrosoftAuthenticator } from './authenticator';
+import { MicrosoftAuthenticator } from '@/auth/core/external/microsoftAuthenticator';
 import { MicrosoftTransformer } from './transformer';
 import { MicrosoftFlow } from './flow';
 import { MicrosoftPostprocessor } from './postprocessor';
@@ -21,7 +21,7 @@ export const microsoftAdapter = AdapterFactory.create(
   new MicrosoftMailReplySender(),
 );
 
-export { MicrosoftAuthenticator } from './authenticator';
+export { MicrosoftAuthenticator } from '@/auth/core/external/microsoftAuthenticator';
 export { MicrosoftTransformer } from './transformer';
 export { MicrosoftFlow } from './flow';
 export { MicrosoftPostprocessor } from './postprocessor';

@@ -22,7 +22,7 @@ import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { db } from '@/database/client';
 import { AuthSessionStatus } from '@/auth/core/sessions/authSessionService';
-import { DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from '../auth/core/s2s/es256';
+import { DATA_PLANE_AUDIENCE, SPACES_ISSUER, signSpacesJwt } from '@/auth/core/s2s/es256';
 
 const VOUCH_TYP = 'claw-passkey-vouch+jwt';
 const LIFETIME_SECONDS = 300;

@@ -1,12 +1,12 @@
 import { config } from '@/config/env';
-import { ed25519KeyFromSeed, ed25519PublicKeyFromHex, signEdJws, verifyEdJws, type Ed25519Key } from '@/services/edJws';
+import { ed25519KeyFromSeed, ed25519PublicKeyFromHex, signEdJws, verifyEdJws, type Ed25519Key } from '@/auth/core/tokens/edJws';
 
 /**
  * The backend's two token keys, each a 64 hex Ed25519 seed, read only here:
  *
  * - `user`: USER_TOKEN_SIGNING_KEY signs users' access tokens (typ `xyne-access`, auth/core/tokens/jwtService.ts) and
  *   Claw user tokens (typ `xyne-claw-user`, auth/core/tokens/clawUserToken.ts).
- * - `scope`: SCOPE_TOKEN_SIGNING_KEY signs scope tokens (typ `enc-scope`, services/encryption/scopeToken.ts), the
+ * - `scope`: SCOPE_TOKEN_SIGNING_KEY signs scope tokens (typ `enc-scope`, auth/core/tokens/scopeToken.ts), the
  *   backend's statement of which workspace an internal call or a queued job works in.
  *
  * A process without a key verifies with its public half (USER_TOKEN_VERIFY_KEY, SCOPE_TOKEN_VERIFY_KEY, 64 hex

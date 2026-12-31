@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import { verifyMetaSignedRequest, verifyMetaWebhookSignature } from '@/auth/core/external/metaSignature';
 import axios from 'axios';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -340,31 +340,7 @@ export const metaGraphClient = {
     return response.data;
   },
 
-  verifySignedRequest(signedRequest: string, appSecret: string): { user_id?: string } | null {
-    const parts = signedRequest.split('.');
-    if (parts.length !== 2) return null;
-    const [sigB64, payloadB64] = parts as [string, string];
-    const expected = crypto.createHmac('sha256', appSecret).update(payloadB64).digest('base64url');
-    const expectedBuf = Buffer.from(expected, 'base64url');
-    const sigBuf = Buffer.from(sigB64, 'base64url');
-    if (expectedBuf.length !== sigBuf.length) return null;
-    if (!crypto.timingSafeEqual(expectedBuf, sigBuf)) return null;
-    try {
-      return JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-        user_id?: string;
-      };
-    } catch {
-      return null;
-    }
-  },
+  verifySignedRequest: verifyMetaSignedRequest,
 
-  verifyWebhookSignature(rawBody: string, signature: string, appSecret: string): boolean {
-    if (!signature.startsWith('sha256=')) return false;
-    const expected = crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex');
-    const received = signature.slice('sha256='.length);
-    const expectedBuf = Buffer.from(expected);
-    const receivedBuf = Buffer.from(received);
-    if (expectedBuf.length !== receivedBuf.length) return false;
-    return crypto.timingSafeEqual(expectedBuf, receivedBuf);
-  },
+  verifyWebhookSignature: verifyMetaWebhookSignature,
 };

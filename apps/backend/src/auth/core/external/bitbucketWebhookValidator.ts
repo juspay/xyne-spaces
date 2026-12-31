@@ -1,7 +1,7 @@
 import crypto from 'crypto';
-import { logger } from '../utils/logger';
+import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
-import { refuseWebhook, type WebhookVerdict } from './webhookVerdict';
+import { refuseWebhook, type WebhookVerdict } from '@/middleware/webhookVerdict';
 
 class BitbucketWebhookMiddleware {
   private readonly webhookSecret: string;

@@ -4,7 +4,8 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
-import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, verifyAgentAppToken } from '@/claw/agentApps';
+import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane } from '@/claw/agentApps';
+import { verifyAgentAppToken } from '@/auth/core/tokens/agentAppToken';
 import { bearerToken, isAgentAppToken } from '@/auth/core/credentials';
 import {
   findAppForAppTokenData,

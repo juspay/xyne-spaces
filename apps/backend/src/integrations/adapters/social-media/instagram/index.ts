@@ -1,6 +1,6 @@
 import { AdapterFactory } from '@/integrations/core/adapterFactory';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
-import { MetaWebhookAuthenticator } from '../shared/metaWebhookAuthenticator';
+import { MetaWebhookAuthenticator } from '@/auth/core/external/metaWebhookAuthenticator';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { InstagramFlow } from './flow';

@@ -4,8 +4,9 @@ import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
-import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
-import { ClawAgentError, mintAgentAppToken, shareCollectionsWithAgentBot } from '@/claw/agentApps';
+import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/auth/core/tokens/passkeyVouch';
+import { ClawAgentError, shareCollectionsWithAgentBot } from '@/claw/agentApps';
+import { mintAgentAppToken } from '@/auth/core/tokens/agentAppToken';
 import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/auth/core/tokens/botNote';
 
 /**
@@ -133,7 +134,7 @@ export const clawAgentDirectoryGroups = controller(api.clawAgents.groups, async 
 
 /**
  * POST /api/claw-agents/passkey-vouch: Spaces' vouch for the user's first Claw passkey
- * (claw/passkeyVouch.ts), for that passkey and the data plane's register challenge. On the user's
+ * (auth/core/tokens/passkeyVouch.ts), for that passkey and the data plane's register challenge. On the user's
  * own Spaces session only; 403 "sign-in-again" when it has ended.
  */
 export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, async ({ body, user }) =>
@@ -157,7 +158,7 @@ export const clawAgentWebOrigin = controller(api.clawAgents.webOrigin, async () 
 
 /**
  * POST /api/claw-agents/claw-user-binding: binds the user's Claw user id to them, once
- * (claw/passkeyVouch.ts), so their first-passkey vouch names it. claw-auth calls it on the user's
+ * (auth/core/tokens/passkeyVouch.ts), so their first-passkey vouch names it. claw-auth calls it on the user's
  * Claw session token, signed as claw-auth (the `claw-session` login): a browser alone can't bind
  * an id to itself. An id bound to someone else is refused with 409.
  */
