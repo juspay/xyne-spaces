@@ -176,15 +176,17 @@ export const twinDestinationName = (
 /**
  * Where approving the draft sends its reply. `source` names the draft's own chat, for
  * places outside it; `destination` is its `twinDestinationName`; `isSent` words the label as done.
+ * A reaction sent with the reply comes first, where a long label is not cut.
  */
 export const formatTwinDestinationLabel = (
   view: TwinReplyDraftView,
-  {
-    source,
-    destination,
-    isSent = false,
-  }: { source?: string; destination?: string | undefined; isSent?: boolean } = {},
+  options: { source?: string; destination?: string | undefined; isSent?: boolean } = {},
 ): string => {
+  const { source, destination, isSent = false } = options;
+  if (view.action === 'react_and_reply' && view.emoji) {
+    const replyLabel = formatTwinDestinationLabel({ ...view, action: 'reply' }, options);
+    return `${isSent ? 'Reacted' : 'React'} ${view.emoji} · ${replyLabel}`;
+  }
   const [post, send, reply] = isSent ? ['Posted', 'Sent', 'Replied'] : ['Post', 'Send', 'Reply'];
   switch (view.destinationKind) {
     case 'origin_channel':
