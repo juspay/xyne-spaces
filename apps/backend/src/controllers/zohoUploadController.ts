@@ -3,10 +3,11 @@
  *
  * POST /api/email/:conversationId/upload-attachments
  *
- * Works for every desk type, whatever it is connected to:
- *   • Zoho mailbox    → posts to Zoho's `/api/v1/uploads`, returns Zoho-native ids.
- *   • Any other desk  → uploads to our storage and stages a `MessageAttachment`
- *                       row; returns the row id, which the desk's reply reads.
+ * Provider-agnostic: dispatches each request to a strategy based on the
+ * channel's connected source.
+ *   • Zoho            → posts to Zoho's `/api/v1/uploads`, returns Zoho-native ids.
+ *   • Any other desk  → streams to GCS via the shared storage service and
+ *                        stages a `MessageAttachment` row; returns the row id.
  *
  * (Filename kept as `zohoUploadController` for route-import stability.)
  */
@@ -25,6 +26,7 @@ import { ConversationRepository } from '@/database/repositories/conversationRepo
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { decrypt } from '@/services/encryptionService';
 import { uploadFiles } from '@/services/fileUploadService';
+import { emailAttachmentStream } from '@/middleware/upload';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -45,6 +47,8 @@ const upload = multer({
     files: MAX_ATTACHMENT_FILES,
   },
 });
+
+const streamUpload = emailAttachmentStream({ fileSize: MAX_ATTACHMENT_FILE_SIZE_BYTES, files: MAX_ATTACHMENT_FILES });
 
 // Translate Multer's limit errors into actionable 400s the frontend can toast.
 const handleAttachmentUploadErrors = (
@@ -70,10 +74,13 @@ const handleAttachmentUploadErrors = (
 };
 
 /** The email upload routes' upload step: up to 10 `files`, 25MB each, limit errors as 400s. */
-const emailAttachmentUpload: RequestHandler = (req, res, next) =>
-  upload.array('files', MAX_ATTACHMENT_FILES)(req, res, err =>
-    handleAttachmentUploadErrors(err, req, res, next),
-  );
+const emailAttachmentUpload: RequestHandler = (req, res, next) => {
+  zohoUploadController.canStream(req).then(stream =>
+    (stream ? streamUpload : upload).array('files', MAX_ATTACHMENT_FILES)(req, res, err =>
+      handleAttachmentUploadErrors(err, req, res, next),
+    ),
+  ).catch(next);
+};
 
 interface UploadContext {
   files: Express.Multer.File[];
@@ -197,12 +204,20 @@ export class ZohoUploadController {
     }
   });
 
+  /** Not for Zoho, which needs the bytes, nor a non-member, whom the handler refuses before anything is stored. */
+  async canStream(req: Request): Promise<boolean> {
+    const channelId = req.params.channelId ?? (await this.conversationRepo.findById(req.params.conversationId))?.channelId;
+    if (!channelId || !req.user || !(await this.channelParticipantRepo.isParticipant(channelId, req.user.id))) return false;
+    const mailbox = await this.channelExternalSourceResolver.resolveForChannel(channelId);
+    return mailbox?.sourceType !== ExternalSourcePlatform.ZOHO;
+  }
+
   /** Only a Zoho mailbox takes the files itself; no other desk needs a connected source to stage them. */
   private async upload(ctx: UploadContext): Promise<UploadOutcome> {
     const mailbox = await this.channelExternalSourceResolver.resolveForChannel(ctx.channelId);
     return mailbox?.sourceType === ExternalSourcePlatform.ZOHO
       ? this.uploadToZoho(ctx, mailbox)
-      : this.uploadToStorageAndStage(ctx);
+      : this.uploadToGcsAndStage(ctx);
   }
 
   // ─── Zoho strategy (unchanged behavior) ────────────────────────────────────
@@ -284,13 +299,13 @@ export class ZohoUploadController {
     }
   }
 
-  // ─── Storage strategy (every other desk) ─────────────────────────────────────
+  // ─── GCS strategy (every other desk) ─────────────────────────────────────
 
-  // Uploads to our storage and stages a MessageAttachment row with a sentinel
+  // Uploads to GCS and stages a MessageAttachment row with a sentinel
   // entityId. The reply-send path resolves these by id, fetches the bytes
   // back from GCS, attaches them to the outbound mail, and rewires the row's
   // entityId to the new Email.id so the file shows under the sent message.
-  private async uploadToStorageAndStage(ctx: UploadContext): Promise<UploadOutcome> {
+  private async uploadToGcsAndStage(ctx: UploadContext): Promise<UploadOutcome> {
     const uploaded = await uploadFiles(ctx.files);
     if (uploaded.length === 0) return { ids: [], failures: [] };
 

@@ -10,6 +10,7 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import { UploadedFileResult } from '@/services/fileUploadService';
+import { AttachmentUploadError } from '@/integrations/core/baseMailReplySender';
 
 export interface ExternalAttachment {
   fileName: string;
@@ -523,6 +524,8 @@ export class ExternalAttachmentService {
         stagedRowIds.push(result.value.row.id);
         return [result.value.attachment];
       });
+      const missing = ids.length - stagedRowIds.length;
+      if (missing > 0) throw new AttachmentUploadError(Array(missing).fill({ name: 'attachment', reason: 'could not be read' }));
     }
 
     // Staged rows dedupe by id; caller files (plain names) by name + type.
