@@ -1,9 +1,10 @@
 import type { Query } from '@rocicorp/zero';
 import type { Schema, Context } from '../../schema';
-import { CallType, CallVisibility, EntityUserAccess, ShareableEntityType } from '../../schema';
+import { CallStatus, CallType, CallVisibility, EntityUserAccess, ShareableEntityType } from '../../schema';
 import { BaseQueryACL } from '../core/base-acl';
 import type { SelectArgs } from '../core/types';
 import { SCALAR, channelAccessArgs, scalarChannelBody } from '../core/channel-access';
+import { participantRowWithCallAccess } from '../core/call-participant-access';
 import { guestChannelAccessWhere, isGuestContext } from '../core/guest-acl-utils';
 
 /**
@@ -58,7 +59,12 @@ export class CallsACL extends BaseQueryACL<'calls'> {
             cmp('callType', CallType.HEADLESS),
             cmp('visibility', CallVisibility.PUBLIC),
           ),
-          exists('participants', (p) => p.where('userId', this.ctx.userID)),
+          exists('participants', (p) => participantRowWithCallAccess(p, this.ctx.userID)),
+          // While the call runs, people outside it still load it, to ask to join and see the answer.
+          and(
+            cmp('status', CallStatus.ACTIVE),
+            exists('participants', (p) => p.where('userId', this.ctx.userID)),
+          ),
           exists('channel', (ch) =>
             ch
               .where('workspaceId', '=', this.ctx.workspaceId)
@@ -93,7 +99,12 @@ export class CallsACL extends BaseQueryACL<'calls'> {
             cmp('callType', CallType.HEADLESS),
             cmp('visibility', CallVisibility.PUBLIC),
           ),
-          exists('participants', (p) => p.where('userId', this.ctx.userID)),
+          exists('participants', (p) => participantRowWithCallAccess(p, this.ctx.userID)),
+          // While the call runs, people outside it still load it, to ask to join and see the answer.
+          and(
+            cmp('status', CallStatus.ACTIVE),
+            exists('participants', (p) => p.where('userId', this.ctx.userID)),
+          ),
           exists('channel', scalarChannelBody(this.ctx, channelId, true), SCALAR),
         )
       );
@@ -119,7 +130,12 @@ export class CallsACL extends BaseQueryACL<'calls'> {
           cmp('callType', CallType.HEADLESS),
           cmp('visibility', CallVisibility.PUBLIC),
         ),
-        exists('participants', (p) => p.where('userId', this.ctx.userID)),
+        exists('participants', (p) => participantRowWithCallAccess(p, this.ctx.userID)),
+        // While the call runs, people outside it still load it, to ask to join and see the answer.
+        and(
+          cmp('status', CallStatus.ACTIVE),
+          exists('participants', (p) => p.where('userId', this.ctx.userID)),
+        ),
         exists('channel', (ch) =>
           ch
             .where('workspaceId', '=', this.ctx.workspaceId)

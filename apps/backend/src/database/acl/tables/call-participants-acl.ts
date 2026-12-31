@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import { callsByParticipation } from './call-participant-access'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
@@ -32,7 +33,7 @@ export class CallParticipantsACL extends BaseQueryACL<
           call: {
             OR: [
               { createdByUserId: this.ctx.userId },
-              { participants: { some: { userId: this.ctx.userId } } },
+              ...callsByParticipation(this.ctx.userId),
               {
                 channel: {
                   visibility: 'PUBLIC',

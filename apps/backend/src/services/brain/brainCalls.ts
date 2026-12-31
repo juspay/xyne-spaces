@@ -9,6 +9,7 @@ import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
 import { logger } from '@/utils/logger';
 import { callShareService } from '@/services/callShareService';
+import { participantHasCallAccess } from '@/utils/callParticipantAccess';
 import { ensureBrainCollection } from '@/bypassAcl/brainServices';
 import { addInboxItem } from './brainInbox';
 
@@ -19,10 +20,10 @@ export async function addCallToBrains(callExternalId: string): Promise<void> {
     if (!call?.workspaceId) return;
     const participants = await db.callParticipant.findMany({
       where: { callId: call.id, isExternal: false },
-      select: { userId: true },
+      select: { userId: true, invitedBy: true, response: true, metadata: true },
     });
     const people = new Set(
-      [call.createdByUserId, ...participants.map((p) => p.userId)].filter((u): u is string => !!u),
+      [call.createdByUserId, ...participants.filter(participantHasCallAccess).map((p) => p.userId)].filter((u): u is string => !!u),
     );
     // The build reads the call as the person (writeCallSource): an organizer who isn't in its audience
     // would only get an item that fails every time.

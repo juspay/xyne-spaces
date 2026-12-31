@@ -1912,6 +1912,7 @@ export const callParticipantTable = table("call_participants")
     isExternal: boolean(),
     ringStatus: string().optional(),
     ringNotification: string().optional(),
+    removedBy: string().optional(),
   })
   .primaryKey("id");
 

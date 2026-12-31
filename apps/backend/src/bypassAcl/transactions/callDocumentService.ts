@@ -6,6 +6,7 @@ import { asService, transaction, type TableName } from '../base';
 import { v4 as uuidv4 } from 'uuid';
 import { Prisma } from '@prisma/client';
 import type { Db, DbTx } from '@/database/db';
+import { participantHasCallAccess } from '@/utils/callParticipantAccess';
 
 /**
  * Serializable transaction retried on a write conflict (P2034), same pattern as the sharing
@@ -206,9 +207,10 @@ export async function createCallCanvasAccess(tx: DbTx, params: {
     if (isChannelThreadCall && call) {
       const callParticipants = await tx.callParticipant.findMany({
         where: { callId: call.id, isExternal: false },
-        select: { userId: true },
+        select: { userId: true, invitedBy: true, response: true, metadata: true },
       });
-      const editorUserIds = [...new Set(callParticipants.map(({ userId }) => userId))]
+      // People the host removed or never let in get no access to the call's documents.
+      const editorUserIds = [...new Set(callParticipants.filter(participantHasCallAccess).map(({ userId }) => userId))]
         .filter((userId) => userId !== createdByUserId && userId !== callCreatorUserId);
       if (editorUserIds.length > 0) {
         await tx.canvasParticipant.createMany({

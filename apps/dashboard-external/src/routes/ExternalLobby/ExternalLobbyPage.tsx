@@ -342,7 +342,10 @@ export function ExternalLobbyPage() {
       dispatch({ type: 'SET_CALL_ENDED' });
     } else if (response === InvitationResponse.ACCEPTED && !joinMutation.isPending) {
       startJoin();
-    } else if (response === InvitationResponse.DECLINED) {
+    } else if (
+      response === InvitationResponse.REJECTED ||
+      response === InvitationResponse.DECLINED
+    ) {
       dispatch({ type: 'SET_REJECTED' });
     }
   }, [lobbyStatusQuery.isSuccess, lobbyStatusQuery.data, state.stage, joinMutation.isPending, startJoin]);

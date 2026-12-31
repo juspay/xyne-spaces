@@ -1,5 +1,6 @@
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';
+import { participantHasCallAccess } from '@/utils/callParticipantAccess';
 import { isRecording, shareEntityTypeFor } from '@/utils/callTypeUtils';
 import {
   CallVisibility,
@@ -43,14 +44,16 @@ export class CallShareService {
   /**
    * Whether a caller belongs to a call's audience: its host, anyone who took part, or a
    * member of the channel it happened in. A channel call is offered to the channel, so a
-   * member who could not attend can still read what came out of it.
+   * member who could not attend can still read what came out of it. Someone the host removed,
+   * or who was never let in, is not in it by having a participant row.
    */
   async isCallAudience(
     call: { id: string; channelId: string | null; createdByUserId: string },
     userId: string,
   ): Promise<boolean> {
     if (call.createdByUserId === userId) return true;
-    if (await repositories.calls.findParticipant(call.id, userId)) return true;
+    const participant = await repositories.calls.findParticipant(call.id, userId);
+    if (participant && participantHasCallAccess(participant)) return true;
     if (!call.channelId) return false;
     return repositories.channelParticipants.isParticipant(call.channelId, userId);
   }

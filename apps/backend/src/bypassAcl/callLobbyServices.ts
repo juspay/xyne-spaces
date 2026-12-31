@@ -459,6 +459,7 @@ export async function externalJoinCallInCallWorkspace(input: LobbyInput<typeof a
         await repositories.calls.updateParticipantMetadata(
           participant.id,
           stripRemovedByHostFlag(participant.metadata),
+          { removedBy: null },
         );
       }
 

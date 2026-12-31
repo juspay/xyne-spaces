@@ -36,6 +36,7 @@ import type { TransitCaller } from '@/services/encryption';
 import { clientFileCaller } from '@/middleware/clientFileEncryption';
 import { transitCaller } from '@/middleware/decryptionMiddleware';
 import { currentRequest } from '@/database/tenant/context';
+import { participantHasCallAccess } from '@/utils/callParticipantAccess';
 import { isRecording } from '@/utils/callTypeUtils';
 import { isTranscriptUnlinked } from '@/utils/transcriptUnlink';
 import { logger } from '@/utils/logger';
@@ -349,14 +350,15 @@ export const getCallChatHistory = controller(api.calls.call.chatHistory, async (
   try {
     const call = await db.call.findUnique({
       where: { externalId },
-      select: { id: true },
+      select: { id: true, createdByUserId: true },
     });
     if (!call) throw new ContractError(404, { success: false, error: 'Call not found' });
 
     const participant = await db.callParticipant.findFirst({
       where: { callId: call.id, userId: user!.id },
     });
-    if (!participant) throw new ContractError(404, { success: false, error: 'You are not a participant of this call' });
+    const isHost = call.createdByUserId === user!.id;
+    if (!participant || !(isHost || participantHasCallAccess(participant))) throw new ContractError(404, { success: false, error: 'You are not a participant of this call' });
 
     const messages = await repositories.callMessages.getByCallId(call.id);
     const hasExternalMessages = messages.some(m => m.isExternal);

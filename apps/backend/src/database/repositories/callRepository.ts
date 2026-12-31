@@ -1984,10 +1984,11 @@ export class CallRepository {
   async updateParticipantMetadata(
     participantId: string,
     metadata: Prisma.InputJsonValue,
+    removal?: { removedBy: null },
   ): Promise<CallParticipant> {
     const participant = await DatabaseClient.getInstance().callParticipant.update({
       where: { id: participantId },
-      data: { metadata },
+      data: { metadata, ...removal },
     });
     queueCallVespaFeed(participant.callId, { source: CallVespaFeedSource.CallRepositoryUpdateParticipantMetadata });
     return participant;
@@ -1996,6 +1997,7 @@ export class CallRepository {
   async markParticipantRemovedByHost(params: {
     callId: string;
     participantUserId: string;
+    removedBy: string;
     removedAt: Date;
   }): Promise<CallParticipant | null> {
     const participant = await this.findParticipant(params.callId, params.participantUserId);
@@ -2012,6 +2014,7 @@ export class CallRepository {
         response: InvitationResponse.DECLINED,
         leftAt: params.removedAt,
         metadata: { ...metadata, removedByHost: true } as Prisma.InputJsonValue,
+        removedBy: params.removedBy,
       },
     });
 
@@ -2029,6 +2032,7 @@ export class CallRepository {
           participant.metadata === null
             ? Prisma.DbNull
             : (participant.metadata as Prisma.InputJsonValue),
+        removedBy: participant.removedBy,
       },
     });
     queueCallVespaFeed(restoredParticipant.callId, { source: CallVespaFeedSource.CallRepositoryRestoreParticipantState });

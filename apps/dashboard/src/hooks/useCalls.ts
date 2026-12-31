@@ -64,7 +64,7 @@ export const isCallRecording = (
  * Determines what UI action a user should see for a call:
  * - 'canJoin': User has accepted/invited/left/declined — show "Join" button
  * - 'requested': User has pending request — show "Waiting..."
- * - 'requestToJoin': User is not a participant — show "Request to Join"
+ * - 'requestToJoin': User is not a participant, or their request was turned down — show "Request to Join"
  */
 export const getUserCallAccessLevel = (
   participants: ReadonlyArray<{ userId: string; response?: string | null }>,
@@ -72,7 +72,7 @@ export const getUserCallAccessLevel = (
 ): 'canJoin' | 'requested' | 'requestToJoin' => {
   if (!userId) return 'requestToJoin';
   const p = participants.find(part => part.userId === userId);
-  if (!p) return 'requestToJoin';
+  if (!p || p.response === InvitationResponse.REJECTED) return 'requestToJoin';
   return p.response === InvitationResponse.REQUESTED ? 'requested' : 'canJoin';
 };
 /**

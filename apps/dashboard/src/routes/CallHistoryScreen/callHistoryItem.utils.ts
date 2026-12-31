@@ -160,6 +160,7 @@ export function mapVespaCallResultToCall(result: DisplaySearchResult, workspaceI
         respondedAt: null,
         joinedAt: null,
         leftAt: null,
+        removedBy: null,
         metadata: null,
         displayName: displayName || null,
         email: email || null,

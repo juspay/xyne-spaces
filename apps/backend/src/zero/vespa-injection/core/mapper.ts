@@ -36,6 +36,7 @@ import { chunkPlainText, extractPlainTextFromHtml } from '@/utils/contentUtils';
 import { textForIndex } from '@/vespa/indexText';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
 import { flowMessageSearchText } from '@/utils/flowJson';
+import { participantHasCallAccess } from '@/utils/callParticipantAccess';
 import { extractLinksFromContent } from '@/utils/urlUtils';
 import { messageSignalService } from '@/services/personalization';
 import { logger } from '@/utils/logger';
@@ -1072,11 +1073,14 @@ export const mapTranscriptParts = async (args: InsertValue<TranscriptsSchema>, w
   }
 
   // A recording is opened through its shares, never by having been in it, so its ACL is
-  // the share recipients; a regular call's transcript stays with its participants.
+  // the share recipients; a regular call's transcript stays with its participants, less anyone
+  // the host removed or never let in (as in callShareService.isCallAudience).
   const isRecordingCall = args.callType === CallType.HEADLESS;
   const permissions = isRecordingCall
     ? await computeRecordingPermissions({ id: args.id, workspaceId: args.workspaceId ?? null, callType: args.callType })
-    : (await db.callParticipant.findMany({ where: { callId: args.id, isExternal: false } })).map(p => p.userId);
+    : (await db.callParticipant.findMany({ where: { callId: args.id, isExternal: false } }))
+        .filter(p => p.userId === args.createdByUserId || participantHasCallAccess(p))
+        .map(p => p.userId);
   const labels = isRecordingCall ? await computeRecordingLabels(args.labels ?? []) : [];
 
   const doc: VespaFileDocument = {

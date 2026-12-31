@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { CallType, CallVisibility, EntityUserAccess, ShareableEntityType } from '@xyne/shared'
 import { BaseQueryACL, ACLContext } from '../base-acl'
+import { callsByParticipation } from './call-participant-access'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
 
@@ -83,7 +84,7 @@ export class CallsACL extends BaseQueryACL<
         {
           OR: [
             { createdByUserId: this.ctx.userId },
-            { participants: { some: { userId: this.ctx.userId } } },
+            ...callsByParticipation(this.ctx.userId),
             { channel: { participants: { some: { userId: this.ctx.userId } } } },
             ...(recordingIds.length
               ? [{ callType: CallType.HEADLESS, id: { in: recordingIds } }]
