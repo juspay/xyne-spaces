@@ -284,7 +284,7 @@ REDIS_HOST: {{ include "xyne-root.redisHost" .root | quote }}
 REDIS_PORT: {{ $r.port | default 6379 | toString | quote }}
 REDIS_TLS: {{ ternary "true" "false" ($r.tls | default false) | quote }}
 REDIS_IAM_AUTH: {{ ternary "true" "false" ($r.iamAuth | default false) | quote }}
-{{- if $r.iamAuth }}
+{{- if or $r.iamAuth $r.tlsCa }}
 REDIS_TLS_CA: {{ $r.tlsCa | default "" | quote }}
 {{- end }}
 {{- end }}

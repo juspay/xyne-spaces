@@ -81,7 +81,7 @@ Keys you add through `secretEnv` when you use them: `REDIS_PASSWORD`, `Y_SWEET_S
 | `FRONTEND_URL` | `http://localhost:8080` | public URL of the dashboard; its origin is always accepted for CORS and WebSockets |
 | `BACKEND_URL` | `http://localhost:3001` | public URL of the API; the OAuth redirect URI is `<BACKEND_URL>/api/auth/exchange` |
 | `CORS_ORIGIN` | `http://localhost:8080` | comma-separated allowed origins |
-| `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | Redis for queues, caches and pub/sub; add `REDIS_TLS: "true"` for TLS |
+| `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | Redis for queues, caches and pub/sub; add `REDIS_TLS: "true"` for TLS, and `REDIS_TLS_CA` (base64 of the CA PEM) when a private CA signed the server's certificate, as Memorystore's |
 | `Y_SWEET_URL` | `http://xyne-ysweet:8080` | y-sweet server |
 | `ZERO_MUTATE_URL`, `ZERO_QUERY_URL` | `http://xyne-backend/api/zero/push`, `.../query` | where zero-cache forwards mutations and custom queries: this chart's own Service |
 | `VESPA_FEED_URL`, `VESPA_QUERY_URL` | `http://vespa-feed:8080`, `http://vespa-search:8080` | the two Vespa container clusters (`xyne-vespa` roles) |

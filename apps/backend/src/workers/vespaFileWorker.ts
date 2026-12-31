@@ -3,6 +3,7 @@ import { IngestionStatus } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { VespaJob } from '@/zero/vespa-injection/core/types';
 import { config } from '@/config/env';
+import { redisTlsOptions } from '@/services/redisFactory';
 import {
 	invalidVespaFileJobReason,
 	processVespaFileJob,
@@ -29,11 +30,7 @@ export class VespaFileWorker {
 				port: config.redis.port,
 				maxRetriesPerRequest: 3,
 				...(config.redis.password && { password: config.redis.password }),
-				...(config.redis.tls && {
-					tls: {
-						rejectUnauthorized: false
-					}
-				})
+				...redisTlsOptions
 			};
 
 			// File worker connects to the file-specific queue
