@@ -27,7 +27,7 @@ const isSentFromDesk = (type: string | null): boolean =>
   type === EmailType.REPLY || type === EmailType.REPLY_ALL || type === EmailType.COMPOSE;
 
 /** Where the earlier mail starts that the server adds under a Gmail reply. */
-const QUOTED_MAIL = /<(?:div|blockquote)\b[^>]*\bgmail_quote\b/i;
+const QUOTED_MAIL = /<(?:div|blockquote)\b[^<>]*\bgmail_quote\b/i;
 
 /** Mentions stay only in what was written at the desk: anyone can write one into a mail to us. */
 const emailMarkdown = (body: string, type: string | null): string => {
