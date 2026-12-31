@@ -4,6 +4,8 @@ from dotenv import load_dotenv
 from dataclasses import dataclass
 from typing import Optional
 
+from .kms_secrets import get_secret
+
 
 def _get_bool_env(name: str, default: bool = False) -> bool:
     """Parse common boolean env values."""
@@ -160,7 +162,7 @@ class Config:
     
     @classmethod
     def load(cls) -> 'Config':
-        """Load configuration from environment variables"""
+        """Load configuration from environment variables; secrets from KMS when it is on (kms_secrets)"""
         # Store AGENT_LIVEKIT_URL before loading .env (to prevent override)
         agent_livekit_url = os.getenv("AGENT_LIVEKIT_URL")
         
@@ -175,13 +177,13 @@ class Config:
         return cls(
             # LiveKit
             livekit_url=livekit_url,
-            livekit_api_key=os.getenv("LIVEKIT_API_KEY", ""),
-            livekit_api_secret=os.getenv("LIVEKIT_API_SECRET", ""),
+            livekit_api_key=get_secret("LIVEKIT_API_KEY", ""),
+            livekit_api_secret=get_secret("LIVEKIT_API_SECRET", ""),
             agent_livekit_url=agent_livekit_url,
             
             # Azure OpenAI STT
             azure_stt_endpoint=os.getenv("AZURE_OPENAI_STT_ENDPOINT", ""),
-            azure_stt_api_key=os.getenv("AZURE_OPENAI_STT_API_KEY", ""),
+            azure_stt_api_key=get_secret("AZURE_OPENAI_STT_API_KEY", ""),
             azure_stt_api_version=os.getenv("AZURE_OPENAI_STT_API_VERSION", ""),
             azure_stt_model=os.getenv("AZURE_OPENAI_STT_MODEL", ""),
 
@@ -190,12 +192,12 @@ class Config:
             
             # Chutes.ai STT
             chutes_stt_base_url=os.getenv("CHUTES_STT_BASE_URL"),
-            chutes_stt_api_key=os.getenv("CHUTES_STT_API_KEY"),
+            chutes_stt_api_key=get_secret("CHUTES_STT_API_KEY"),
 
             # STT Provider Configuration (google, azure, or deepgram, default: azure)
             stt_model=os.getenv("STT_MODEL", "azure").lower(),
             voice_input_stt_model=os.getenv("VOICE_INPUT_STT_MODEL", os.getenv("STT_MODEL", "azure")).lower(),
-            google_voice_credentials_json=os.getenv("GOOGLE_VOICE_CREDENTIALS_JSON"),
+            google_voice_credentials_json=get_secret("GOOGLE_VOICE_CREDENTIALS_JSON"),
             google_stt_model=os.getenv("GOOGLE_STT_MODEL", "chirp_3"),
             google_stt_stream_model=os.getenv("GOOGLE_STT_STREAM_MODEL", "chirp_2"),
             google_stt_language=os.getenv("GOOGLE_STT_LANGUAGE", "en-US"),
@@ -208,7 +210,7 @@ class Config:
             google_stt_stream_location=os.getenv("GOOGLE_STT_STREAM_LOCATION", "us-central1"),
             
             # Deepgram STT
-            deepgram_api_key=os.getenv("DEEPGRAM_API_KEY"),
+            deepgram_api_key=get_secret("DEEPGRAM_API_KEY"),
             deepgram_model=os.getenv("DEEPGRAM_MODEL", "nova-3"),
             deepgram_language=os.getenv("DEEPGRAM_LANGUAGE", "en-US"),
 
@@ -226,14 +228,14 @@ class Config:
 
             # Azure OpenAI TTS
             azure_tts_endpoint=os.getenv("AZURE_OPENAI_TTS_ENDPOINT", ""),
-            azure_tts_api_key=os.getenv("AZURE_OPENAI_TTS_API_KEY", ""),
+            azure_tts_api_key=get_secret("AZURE_OPENAI_TTS_API_KEY", ""),
             azure_tts_api_version=os.getenv("AZURE_OPENAI_TTS_API_VERSION", "2025-03-01-preview"),
             azure_tts_deployment=os.getenv("AZURE_OPENAI_TTS_DEPLOYMENT", "gpt-4o-mini-tts"),
             azure_tts_voice=os.getenv("AZURE_OPENAI_TTS_VOICE", "shimmer"),
             
             # Azure OpenAI LLM
             azure_openai_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT", ""),
-            azure_openai_api_key=os.getenv("AZURE_OPENAI_API_KEY", ""),
+            azure_openai_api_key=get_secret("AZURE_OPENAI_API_KEY", ""),
             azure_openai_api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-10-21"),
             azure_openai_model=os.getenv("AZURE_OPENAI_MODEL", "gpt-4o"),
             
@@ -264,19 +266,19 @@ class Config:
             # S3
             s3_bucket_name=os.getenv("S3_BUCKET_NAME") or os.getenv("TRANSCRIPTION_BUCKET_NAME"),
             s3_region=os.getenv("AWS_REGION", "ap-south-1"),
-            s3_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-            s3_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
+            s3_access_key_id=get_secret("AWS_ACCESS_KEY_ID"),
+            s3_secret_access_key=get_secret("AWS_SECRET_ACCESS_KEY"),
             s3_endpoint=os.getenv("S3_ENDPOINT"),
             
             # Backend API
             backend_url=os.getenv("BACKEND_URL", "http://localhost:3001"),
-            transcription_agent_api_key=os.getenv("TRANSCRIPTION_AGENT_API_KEY"),
+            transcription_agent_api_key=get_secret("TRANSCRIPTION_AGENT_API_KEY"),
             transcription_agent_name=os.getenv("LIVEKIT_TRANSCRIPTION_AGENT_NAME", "xyne-automatic"),
 
             # Redis (matching TypeScript: REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_TLS)
             redis_host=os.getenv("REDIS_HOST", "localhost"),
             redis_port=int(os.getenv("REDIS_PORT", "6379")),
-            redis_password=os.getenv("REDIS_PASSWORD"),  # None if not set
+            redis_password=get_secret("REDIS_PASSWORD"),  # None if not set
             redis_tls=_get_bool_env("REDIS_TLS", False),
             
             # Transcript incremental flush cadence (events per GCS upload)

@@ -674,8 +674,12 @@ if __name__ == "__main__":
     cli.run_app(WorkerOptions(
         entrypoint_fnc=entrypoint,
         agent_name=config.transcription_agent_name,
+        # Passed here because with KMS on they are not in the env, where livekit-agents looks.
+        api_key=config.livekit_api_key,
+        api_secret=config.livekit_api_secret,
         shutdown_process_timeout=60.0,
         job_memory_warn_mb=4096,
-        # Decrypts the agent transit key once in the forkserver; job processes inherit it.
-        preload_modules=["infra.agent_transit_preload"],
+        # Decrypt the KMS secrets and the agent transit key once in the forkserver; job processes
+        # inherit them.
+        preload_modules=["config.kms_secrets_preload", "infra.agent_transit_preload"],
     ))

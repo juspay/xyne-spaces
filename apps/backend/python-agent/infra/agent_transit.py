@@ -32,7 +32,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-KMS_CIPHERTEXT_DIR = Path("/etc/secrets/kms")
+from config.kms_secrets import KMS_CIPHERTEXT_DIR, KmsSecretError, kms_decrypt
+
 _CLIENT_KEY_ENV = "AGENT_TRANSIT_CLIENT_KEY"
 _SERVER_KEYS_ENV = "AGENT_TRANSIT_SERVER_KEYS"
 _DERIVE_INFO = b"transit/v1"
@@ -143,27 +144,6 @@ def parse_server_keys(raw: str) -> Dict[int, bytes]:
     return points
 
 
-def _kms_decrypt(key_name: str, ciphertext_b64: str) -> str:
-    """GCP KMS decrypt over REST with the pod's credentials (no extra dependency)."""
-    try:
-        import google.auth
-        from google.auth.transport.requests import AuthorizedSession
-
-        credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloudkms"])
-        response = AuthorizedSession(credentials).post(
-            f"https://cloudkms.googleapis.com/v1/{key_name}:decrypt",
-            json={"ciphertext": ciphertext_b64},
-            timeout=10,
-        )
-        if response.status_code != 200:
-            raise AgentTransitError(f"KMS decrypt of {_CLIENT_KEY_ENV} failed: status={response.status_code}")
-        return base64.b64decode(response.json()["plaintext"]).decode("utf-8")
-    except AgentTransitError:
-        raise
-    except Exception as e:  # credentials, transport, malformed response: name only, never the body
-        raise AgentTransitError(f"KMS decrypt of {_CLIENT_KEY_ENV} failed: {type(e).__name__}") from None
-
-
 def is_configured(env: Optional[Mapping[str, str]] = None, kms_dir: Path = KMS_CIPHERTEXT_DIR) -> bool:
     """Whether this deployment uses service-issued call keys at all (a public-only deploy doesn't)."""
     env = os.environ if env is None else env
@@ -206,7 +186,10 @@ def load_agent_transit(env: Optional[Mapping[str, str]] = None, kms_dir: Path = 
     server_points = parse_server_keys(env.get(_SERVER_KEYS_ENV, ""))
     kms_key_name, text = _client_key_source(env, kms_dir)
     if kms_key_name is not None:
-        text = _kms_decrypt(kms_key_name, text)
+        try:
+            text = kms_decrypt(kms_key_name, _CLIENT_KEY_ENV, text)
+        except KmsSecretError as e:
+            raise AgentTransitError(str(e)) from None
     version, private_key = parse_client_key(text)
     del text  # the plaintext lives on only inside the OpenSSL key object
     return AgentTransit(version, private_key, server_points)

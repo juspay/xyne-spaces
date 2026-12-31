@@ -16,6 +16,8 @@ import logging
 
 import numpy as np
 
+from config import get_secret
+
 logger = logging.getLogger(__name__)
 
 _embedding_inference = None
@@ -45,7 +47,7 @@ def get_embedding_inference():
         raise RuntimeError("Speaker diarization is disabled")
 
     try:
-        hf_token = os.getenv("HUGGINGFACE_TOKEN") or os.getenv("HF_TOKEN")
+        hf_token = get_secret("HUGGINGFACE_TOKEN") or get_secret("HF_TOKEN")
         if not hf_token:
             raise ValueError("HUGGINGFACE_TOKEN env var not set")
 
