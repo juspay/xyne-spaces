@@ -354,6 +354,9 @@ export class CallRepository {
       where: {
         status: CallStatus.PENDING,
         createdAt: { lt: createdBefore },
+        // The Meet bot's carrier stays PENDING, with no room, while the bot waits in a
+        // meeting's lobby (minutes); meetBotService closes the ones its bot lost.
+        callOrigin: { not: CallOrigin.MEET_BOT },
       },
       take,
     });
@@ -400,6 +403,8 @@ export class CallRepository {
     const result = await DatabaseClient.getInstance().call.findMany({
       where: {
         status: CallStatus.ACTIVE,
+        // The Meet bot's calls have no LiveKit room to look for; meetBotService ends them.
+        callOrigin: { notIn: [CallOrigin.MEET_BOT, CallOrigin.MEET_LINK] },
       },
       take,
     });

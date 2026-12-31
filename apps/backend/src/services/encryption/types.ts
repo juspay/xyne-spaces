@@ -194,6 +194,16 @@ export type OpenTranscriptionSessionInput = {
   proxyClient: { role: 'egress'; version: number };
 };
 
+/** The same for a Google Meet, with the backend's tokens for the call agent, which nobody on the way may read. */
+export type OpenMeetTicketInput = Omit<OpenTranscriptionSessionInput, 'proxyClient'> & {
+  /** The Meet relay, which hears the meeting in the bot's place. */
+  proxyClient: { role: 'meet-bot' };
+  /** What the call agent shows the backend for this call (agentSessionToken.ts). */
+  sessionToken: string;
+  /** What it shows the encryption service (scopeHeaders.ts). */
+  scopeToken: string;
+};
+
 /**
  * A call recording's storage key for one of its two pinned clients: the recorder (egress),
  * which encrypts what it uploads, and the stitch worker, which reads it back. `grant` opens
@@ -744,6 +754,11 @@ export interface EncryptionProvider {
   sealCallStorageKey(input: SealCallStorageKeyInput): Promise<CallStorageKey>;
   /** Opens a call for the split transcription pipeline. */
   openTranscriptionSession(input: OpenTranscriptionSessionInput): Promise<TranscriptionSession>;
+  /**
+   * The same for a Google Meet, with the call key, in one ticket only the Meet relay opens: it hears
+   * the meeting. The Meet bot carries the ticket there and can read none of it.
+   */
+  openMeetTicket(input: OpenMeetTicketInput): Promise<{ ticket: string }>;
   /**
    * A call recording's storage key for its recorder or stitch worker: one key per recording
    * under the workspace's storage key, created by the recorder's first request. The backend

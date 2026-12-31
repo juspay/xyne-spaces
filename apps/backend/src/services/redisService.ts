@@ -366,6 +366,20 @@ class RedisService {
     return (await this.redis.get(claimKey)) === agentPublicKey ? 'claimed_by_caller' : 'claimed';
   }
 
+  /**
+   * Holds a Google Meet for the workspace that has the Meet bot in it; false when another one holds
+   * it. The workspace that holds it can set how much longer.
+   */
+  async holdMeeting(meetCode: string, workspaceId: string, ttlSeconds: number): Promise<boolean> {
+    if (!this.redis) throw new Error('Redis not initialized');
+    const script = `
+      local holder = redis.call('GET', KEYS[1])
+      if holder and holder ~= ARGV[1] then return 0 end
+      redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+      return 1`;
+    return (await this.redis.eval(script, 1, `meet-bot:meeting:${meetCode}`, workspaceId, ttlSeconds)) === 1;
+  }
+
   // Session subscription management
   async subscribeToSession(sessionId: string, socketId: string): Promise<void> {
     if (!this.redis) throw new Error('Redis not initialized');

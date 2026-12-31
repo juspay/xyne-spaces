@@ -56,6 +56,20 @@
     "charts": ["xyne-claw-mcp-service"]
   },
   {
+    "name": "meet-bot",
+    "image": "xyne-spaces-meet-bot",
+    "dockerfile": "apps/meet-bot/Dockerfile",
+    "context": ".",
+    "charts": []
+  },
+  {
+    "name": "meet-bot-runner",
+    "image": "xyne-spaces-meet-bot-runner",
+    "dockerfile": "apps/meet-bot-runner/Dockerfile",
+    "context": ".",
+    "charts": []
+  },
+  {
     "name": "lighton-ocr-server",
     "image": "xyne-spaces-lighton-ocr-server",
     "dockerfile": "lighton-ocr-server/Dockerfile",

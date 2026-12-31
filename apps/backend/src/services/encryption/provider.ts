@@ -43,6 +43,7 @@ import type {
   CallStorageKey,
   RecordingStorageKey,
   SealCallStorageKeyInput,
+  OpenMeetTicketInput,
   OpenTranscriptionSessionInput,
   TranscriptionSession,
   SealRecordingStorageKeyInput,
@@ -216,6 +217,10 @@ const provider: EncryptionProvider = {
 
   async openTranscriptionSession(_input: OpenTranscriptionSessionInput): Promise<TranscriptionSession> {
     return unsupported('openTranscriptionSession');
+  },
+
+  async openMeetTicket(_input: OpenMeetTicketInput): Promise<{ ticket: string }> {
+    return unsupported('openMeetTicket');
   },
 
   async sealRecordingStorageKey(_input: SealRecordingStorageKeyInput): Promise<RecordingStorageKey> {

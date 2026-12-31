@@ -109,7 +109,7 @@ step must accept the dialog.
 | Call window | `call-window`, `participant-count`, `mic-toggle-button`, `camera-toggle-button`, `end-call-button`, `end-call-modal`, `add-participant-button`, `participants-request-count`, `call-notes-button`, `transcription-toggle-button` |
 | Participants | `participants-list`, `requested-section`, `raised-hands-section`, `attendees-section`, `invited-section`, `mute-all-button`, `host-controls-button`, `host-control-row-{key}`, `host-control-toggle-{key}` |
 | Invite | `invite-to-call-modal`, `search-user-invite`, `invite-button` |
-| Calls page | `new-call-button`, `start-instant-call-option`, `schedule-call-option`, `call-history-list`, `call-join-button`, `instant-call-modal`, `instant-call-start-button`, `instant-call-cancel-button`, `search-participants-input`, `participant-option` |
+| Calls page | `new-call-button`, `start-instant-call-option`, `schedule-call-option`, `add-meet-notetaker-option`, `call-history-list`, `call-join-button`, `instant-call-modal`, `instant-call-start-button`, `instant-call-cancel-button`, `search-participants-input`, `participant-option` |
 | Details dialogs | `post-call-to-channel-modal`, `post-call-to-email-dialog`, `summary-templates-dialog` |
 
 `/calls` renders v1 (`CallHistoryScreen.tsx`) by default and v2 only when localStorage

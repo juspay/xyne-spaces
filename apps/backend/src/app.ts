@@ -342,7 +342,13 @@ export class App {
 
     // Sweeps and polls whose per-row work needs a scope token: the tick runs here and queues one
     // job per row from the row's workspace; the worker runs those jobs (worker.ts, same flags).
-    if (config.meetTranscripts.enabled) {
+    if (config.meetBot.enabled) {
+      // Xyne Automatic takes the notes instead of Meet's own transcripts. Its whole pass runs here.
+      logger.info('Initializing Meet bot pass...');
+      const { meetBotQueue } = await import('@/queues/meetBotQueue');
+      await meetBotQueue.initialize();
+      this.sweepClosers.push(() => meetBotQueue.close());
+    } else if (config.meetTranscripts.enabled) {
       logger.info('Initializing Meet transcript pass...');
       const { meetTranscriptQueue } = await import('@/queues/meetTranscriptQueue');
       await meetTranscriptQueue.initialize();

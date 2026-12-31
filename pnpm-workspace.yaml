@@ -11,6 +11,8 @@ packages:
   - apps/dashboard
   - apps/dashboard-external
   - apps/electron
+  - apps/meet-bot
+  - apps/meet-bot-runner
   - apps/site
   - apps/xyne-claw
   - apps/xyne-claw-auth/backend
