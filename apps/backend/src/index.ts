@@ -53,7 +53,7 @@ async function startServer() {
       logger.error('[MTLS] MTLS_SPACES_PRIVATE_KEY or MTLS_SERVICE_PUBLIC_KEYS is missing or not valid: calls to or from the mTLS service will fail');
     }
     if (config.mtlsService.url && !mtlsPasswordKeyReady()) {
-      logger.error('[MTLS] MTLS_PASSWORD_PRIVATE_KEY is missing or not valid: email sign-in on the mTLS enrollment site will fail');
+      logger.error('[MTLS] MTLS_PASSWORD_PRIVATE_KEY is missing or has a key that is not valid: email sign-in on the mTLS enrollment site can fail');
     }
     app = new App();
     await app.listen();

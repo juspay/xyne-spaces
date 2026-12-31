@@ -87,6 +87,16 @@ it('opens a box for each configured key, so a key can be replaced', async () => 
   expect(await login(await sealed(PASSWORD, { to: other.publicKey }))).toBe(true);
 });
 
+it('is not ready when one of the keys is damaged, but still opens a box for the good key', async () => {
+  const ec = (key: KeyObject) => key.export({ type: 'sec1', format: 'pem' }).toString();
+  config.mtlsService.passwordPrivateKey = ec(other.privateKey) + ec(spaces.privateKey);
+  expect(mtlsPasswordKeyReady()).toBe(true);
+  expect(await login(await sealed(PASSWORD))).toBe(true);
+  config.mtlsService.passwordPrivateKey = pem(spaces.privateKey) + pem(other.privateKey).replace('KEY-----', 'KEY-----!');
+  expect(mtlsPasswordKeyReady()).toBe(false);
+  expect(await login(await sealed(PASSWORD))).toBe(true);
+});
+
 it('answers a box it cannot open with its own error, and never counts it as a wrong password', async () => {
   const changed = await seal(PASSWORD);
   changed[changed.length - 1] ^= 1;

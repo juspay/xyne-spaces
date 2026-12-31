@@ -6,23 +6,25 @@ const POINT_BYTES = 65;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-function privateScalars(): Buffer[] {
+/** One entry per configured key, null when it is not a usable P-256 private key. */
+function privateScalars(): (Buffer | null)[] {
   return config.mtlsService.passwordPrivateKey
     .replace(/\\n/g, '\n')
-    .split(/(?<=-----END PRIVATE KEY-----)/)
+    .split(/(?<=-----END (?:EC )?PRIVATE KEY-----)/)
     .filter(pem => pem.trim())
-    .flatMap(pem => {
+    .map(pem => {
       try {
         const { crv, d } = createPrivateKey(pem).export({ format: 'jwk' });
-        return crv === 'P-256' && d ? [Buffer.from(d, 'base64url')] : [];
+        return crv === 'P-256' && d ? Buffer.from(d, 'base64url') : null;
       } catch {
-        return [];
+        return null;
       }
     });
 }
 
 export function mtlsPasswordKeyReady(): boolean {
-  return privateScalars().length > 0;
+  const scalars = privateScalars();
+  return scalars.length > 0 && !scalars.includes(null);
 }
 
 /**
@@ -33,6 +35,7 @@ export function openMtlsPassword(sealed: string, email: string): string | null {
   const box = Buffer.from(sealed, 'base64');
   const point = box.subarray(0, POINT_BYTES);
   for (const scalar of privateScalars()) {
+    if (!scalar) continue;
     try {
       const own = createECDH('prime256v1');
       own.setPrivateKey(scalar);
