@@ -1,5 +1,8 @@
-/** The channels last seen for one account in one workspace. */
-export type SeenChannels = { scope: string; ids: string[] };
+/**
+ * The channels last seen for one account in one workspace, and the lost ones not checked yet: the
+ * app can close before the server has said whether they can still be read.
+ */
+export type SeenChannels = { scope: string; ids: string[]; unchecked?: string[] };
 
 export const channelAccessScope = (workspaceId: string, userId: string): string =>
   `${workspaceId}:${userId}`;
@@ -23,6 +26,7 @@ export const nextSeenChannels = (
   seen: SeenChannels | null,
   scope: string,
   ids: readonly string[],
+  unchecked: string[] = [],
 ): SeenChannels | null => {
   const sorted = [...new Set(ids)].sort();
   if (
@@ -33,5 +37,5 @@ export const nextSeenChannels = (
   ) {
     return null;
   }
-  return { scope, ids: sorted };
+  return { scope, ids: sorted, ...(unchecked.length > 0 && { unchecked }) };
 };
