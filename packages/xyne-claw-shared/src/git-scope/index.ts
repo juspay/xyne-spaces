@@ -60,7 +60,7 @@
  *
  *   access     "rw" = fetch and push, "r" = fetch only.
  *   push       the branches a push may touch, one or more, none twice: a branch name
- *              ("dev"), or the start of one followed by "*" ("fix/*"), never main or master. Without
+ *              ("dev"), or the start of one followed by "*" ("fix/*"), never main, master or release*. Without
  *              it: "claw/*" only. See push-branches.ts.
  *   repo       the repository as "host/segment/segment[/segment...]": what
  *              normalizeRepoUrl (../tools/sandbox/repo-url.ts) returns for the

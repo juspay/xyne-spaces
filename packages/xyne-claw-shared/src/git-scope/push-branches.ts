@@ -3,7 +3,7 @@
  * Human explanation of this file :
  *
  * DEFAULT_PUSH_BRANCHES -> what a list with no branches on it means at the gateway: claw/* (lists signed before branchPrefix)
- * NEVER_PUSH_BRANCHES   -> main and master: no sandbox pushes them, whatever its profile says
+ * NEVER_PUSH_BRANCHES   -> main, master and release*: no sandbox pushes them, whatever its profile says
  * matchesPushPattern    -> does one pattern cover one branch name
  * coversBranchAnyCase   -> the same, ignoring case: what main, master and a default branch are checked with
  * isPushBranchPattern   -> is this text a pattern a profile may carry ("dev", "fix/*"; never "*" or "main")
@@ -18,10 +18,10 @@
 export const DEFAULT_PUSH_BRANCHES: readonly string[] = Object.freeze(["claw/*"]);
 
 /** Nobody can allow these, an admin included: a sandbox's work reaches them through a reviewed pull request only. */
-export const NEVER_PUSH_BRANCHES: readonly string[] = Object.freeze(["main", "master"]);
+export const NEVER_PUSH_BRANCHES: readonly string[] = Object.freeze(["main", "master", "release", "release*"]);
 
 export const PUSH_BRANCH_PATTERN_HELP =
-  'a branch name such as "dev", or a start followed by "*" such as "fix/*" (never "*" alone, and nothing that covers main or master)';
+  'a branch name such as "dev", or a start followed by "*" such as "fix/*" (never "*" alone, and nothing that covers main, master or release*)';
 
 const MAX_PATTERN_LENGTH = 200;
 const BRANCH_PREFIX = "refs/heads/";
@@ -48,14 +48,14 @@ export function coversBranchAnyCase(pattern: string, branch: string): boolean {
 /**
  * A branch name without "refs/heads/", or the start of one followed by a single "*" at the very end
  * (which stands for one or more characters, "/" included). No other wildcard, and never "*" alone:
- * a sandbox is not given every branch of a repo. Nor one that covers main or master ("m*").
+ * a sandbox is not given every branch of a repo. Nor one that covers main, master or release* ("m*", "release-1").
  */
 export function isPushBranchPattern(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_PATTERN_LENGTH) return false;
   const start = value.endsWith("*") ? value.slice(0, -1) : value;
   // an empty start ("*" alone) is not branch text; "refs/heads/main" would silently match nothing
   if (!isPlainBranchText(start) || start.startsWith("refs/") || (!value.endsWith("*") && start.endsWith("/"))) return false;
-  return !NEVER_PUSH_BRANCHES.some((branch) => coversBranchAnyCase(value, branch));
+  return !NEVER_PUSH_BRANCHES.some((never) => coversBranchAnyCase(value, never) || coversBranchAnyCase(never, value));
 }
 
 /**
@@ -66,6 +66,6 @@ export function mayPushRef(ref: string, patterns: readonly string[] = DEFAULT_PU
   if (!ref.startsWith(BRANCH_PREFIX)) return false;
   const branch = ref.slice(BRANCH_PREFIX.length);
   // in any case: a host that ignores case would take "Main" for main
-  if (!isPlainBranchText(branch) || NEVER_PUSH_BRANCHES.includes(branch.toLowerCase())) return false;
+  if (!isPlainBranchText(branch) || NEVER_PUSH_BRANCHES.some((never) => coversBranchAnyCase(never, branch))) return false;
   return patterns.some((pattern) => matchesPushPattern(pattern, branch));
 }
