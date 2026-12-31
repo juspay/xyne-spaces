@@ -45,6 +45,7 @@ import {
   messageItemToActionsTarget,
   useMessageActions,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
+import { useChatCurrentUser } from '@/src/features/chat/v2/hooks/use-chat-current-user';
 import { JoinChannelCard } from '@/src/components/chat/join-channel-card';
 import {
   ConversationInput,
@@ -65,8 +66,6 @@ import {
   useIsThreadUnreadable,
   useJoinableChannel,
 } from '@/src/hooks/useJoinableChannel';
-import { useAuth } from '@/src/contexts/AuthContext';
-import { useSelf } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { forgetSavedThread } from '@/src/machines/queryCacheMachine';
 import { stateMachineActor } from '@/src/machines/stateMachine';
@@ -449,10 +448,8 @@ function ChatThreadInner({
   const [datePillLabel, setDatePillLabel] = useState<string | null>(null);
   const [datePillCreatedAt, setDatePillCreatedAt] = useState<number | null>(null);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
-  const currentUser = useSelf();
-  const { user } = useAuth();
-  // Known before the directory has loaded, unlike `currentUser`.
-  const currentUserId = currentUser?.id ?? user?.user_id;
+  const currentUser = useChatCurrentUser();
+  const currentUserId = currentUser?.id;
   const usersForIdentityRefresh = useSelector(stateMachineActor, state => state.context.users);
   const zero = useZero();
   const zeroRef = useRef(zero);
