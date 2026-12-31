@@ -6,7 +6,7 @@ import ReadmeViewer from '../FileViewer/ReadmeViewer';
 import { previewFileFor } from './itemDescriptor';
 import { IFRAME_SANDBOX } from './iframeSandbox';
 import { UnmountWhenCovered } from '../../hooks/usePageCoverage';
-import { framedHtml } from '../../utils/framedHtml';
+import { HtmlFrame } from '../HtmlFrame/HtmlFrame';
 
 export { IFRAME_SANDBOX } from './iframeSandbox';
 
@@ -118,9 +118,10 @@ export function HtmlDocView({
   onFrame?: (frame: HTMLIFrameElement | null) => void;
 }): ReactElement {
   const { file, loading, error } = useRemoteFile(url, title, 'text/html');
-  const [html, setHtml] = useState('');
+  const [html, setHtml] = useState<string | null>(null);
 
   useEffect(() => {
+    setHtml(null);
     if (!file) return;
     let cancelled = false;
     void file.text().then(text => {
@@ -131,17 +132,10 @@ export function HtmlDocView({
     };
   }, [file]);
 
-  const source = useMemo(
-    () =>
-      framedHtml(
-        inject
-          ? html.includes('</body>')
-            ? html.replace('</body>', `${inject}</body>`)
-            : html + inject
-          : html,
-      ),
-    [html, inject],
-  );
+  const page = useMemo(() => {
+    if (html === null || !inject) return html;
+    return html.includes('</body>') ? html.replace('</body>', `${inject}</body>`) : html + inject;
+  }, [html, inject]);
 
   if (loading) return <Spinner />;
   if (error) return <Centered>Could not load this document.</Centered>;
@@ -149,13 +143,13 @@ export function HtmlDocView({
   // Its scripts stop under full-page search, as leaving the page stopped them.
   return (
     <UnmountWhenCovered fallback={<div className='h-full w-full bg-background' />}>
-      <iframe
+      <HtmlFrame
         title={title}
         ref={onFrame}
-        srcDoc={source}
-        sandbox='allow-scripts allow-popups'
-        referrerPolicy='no-referrer'
+        html={page}
+        popups
         className='h-full w-full border-0 bg-background'
+        fallback={<Spinner />}
       />
     </UnmountWhenCovered>
   );

@@ -14,8 +14,7 @@ import { ExternalLinkSquare } from '@xyne/icons';
 import { createPreviewUrl } from '../../../services/clients/fileFetchService';
 import { useIntersectionObserver } from '../../../hooks/useIntersectionObserver';
 import { cn } from '../../../utils/classNames';
-import { framedHtml } from '../../../utils/framedHtml';
-import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedImages';
+import { HtmlFrame } from '../../HtmlFrame/HtmlFrame';
 
 const PREVIEW_BACKDROP = '/images/html-preview-bg.jpg';
 
@@ -97,13 +96,7 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
     void (async (): Promise<void> => {
       try {
         const blob = await createPreviewUrl(attachmentId);
-        // Inline authenticated-origin images before the sandbox='' iframe gets
-        // the document — its opaque origin sends no cookies, so those <img>
-        // loads would 401 (broken glimpse + Electron treats the 401 as an
-        // expired session and logs the user out).
-        const { html: inlined } = await inlineAuthenticatedImages(await blob.text());
-        // No scripts, and nothing from another site: the glimpse loads as the card scrolls by.
-        setHtml(framedHtml(inlined, { scripts: false }));
+        setHtml(await blob.text());
       } catch {
         setFailed(true);
       }
@@ -158,13 +151,11 @@ export const HtmlPreviewCard: React.FC<HtmlPreviewCardProps> = ({
           }}
         >
           {showGlimpse ? (
-            <iframe
-              // `sandbox=''` withholds every capability, including same-origin —
-              // the document cannot reach our DOM, cookies or storage. Never add
-              // allow-same-origin alongside allow-scripts: that combination lets
-              // the frame remove its own sandbox.
-              sandbox=''
-              srcDoc={html}
+            <HtmlFrame
+              html={html}
+              // The glimpse loads as the card scrolls by, so it runs nothing.
+              scripts={false}
+              inlineImages
               scrolling='no'
               tabIndex={-1}
               aria-hidden

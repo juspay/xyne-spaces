@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { framedHtml } from '../../../utils/framedHtml';
-import { inlineAuthenticatedImages } from '../../../utils/inlineAuthenticatedImages';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { HtmlFrame } from '../../HtmlFrame/HtmlFrame';
 import {
   PreviewControls,
   PreviewSegmented,
@@ -20,15 +19,6 @@ const VIEWS = [
   { value: 'rendered', label: 'Preview' },
   { value: 'source', label: 'Source' },
 ] as const;
-
-/**
- * Scripts run, but from an opaque origin: the page can't reach the app, its session
- * or its storage. A link the page itself opens in a new window opens sandboxed too —
- * never `allow-popups-to-escape-sandbox`, which would let an uploaded page open
- * itself unsandboxed — and the page is given as srcdoc rather than a blob: address,
- * which would carry the app's own origin wherever it was opened.
- */
-const SANDBOX = 'allow-scripts allow-popups';
 
 /**
  * The page the file is, drawn in a sandboxed frame — on white, as pages are written
@@ -55,55 +45,32 @@ export default function HtmlPreview(props: PreviewerProps): ReactElement {
 }
 
 function RenderedPage(props: { html: string; title: string }): ReactElement {
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
-  // The page as the frame is given it: its images inline, and the find script in it.
-  const [page, setPage] = useState<string | null>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  const page = useMemo(() => withPageFind(props.html), [props.html]);
   const openFind = usePreviewOpenFind();
   const [finder, setFinder] = useState<FindProvider | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      // A sandboxed page sends no cookies, so images on the app's own, signed-in
-      // addresses would fail: they are brought inline first.
-      let html = props.html;
-      try {
-        html = (await inlineAuthenticatedImages(props.html)).html;
-      } catch {
-        // The page as it is, then.
-      }
-      if (!cancelled) setPage(framedHtml(withPageFind(html)));
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [props.html]);
-
   // The page answers find from inside its own frame.
   useEffect(() => {
-    if (page === null) return;
-    const { finder: pageFinder, dispose } = createPageFinder(
-      () => frameRef.current?.contentWindow ?? null,
-      openFind,
-    );
+    if (!frame) return;
+    const { finder: pageFinder, dispose } = createPageFinder(() => frame.contentWindow, openFind);
     setFinder(pageFinder);
     return () => {
       dispose();
       setFinder(null);
     };
-  }, [page, openFind]);
+  }, [frame, openFind]);
   usePreviewFind(finder);
 
-  return page !== null ? (
-    <iframe
-      ref={frameRef}
-      srcDoc={page}
+  return (
+    <HtmlFrame
+      ref={setFrame}
+      html={page}
       title={props.title}
-      sandbox={SANDBOX}
-      referrerPolicy='no-referrer'
+      popups
+      inlineImages
       className='h-full w-full border-0 bg-white'
+      fallback={<PreviewSkeletonView shape='document' />}
     />
-  ) : (
-    <PreviewSkeletonView shape='document' />
   );
 }
