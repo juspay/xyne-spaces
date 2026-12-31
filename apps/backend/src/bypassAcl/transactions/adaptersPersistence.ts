@@ -1,5 +1,5 @@
 import { sameEmail } from '@/utils/sameEmail';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, WorkflowVersion } from '@prisma/client';
 import { UserType } from '@xyne/shared';
 import { transaction } from '../base';
 import { db } from '@/database/client';
@@ -7,11 +7,12 @@ import type { DbTx } from '@/database/db';
 import { logger } from '@/utils/logger';
 import { APPROVAL_STEP, gateKey } from '@/workflowsV2/permissions';
 import type { StepAssigneeMap } from '@/workflowsV2/stepAssignees';
-import { WORKFLOWS_TYPE } from '@/workflowsV2/constants';
-import type { ExecutionOrigin, ResourceAttributes } from '@xyne/workflow-sdk';
+import { TERMINAL_EXECUTION_STATUSES, WORKFLOWS_TYPE } from '@/workflowsV2/constants';
+import { isEditable } from '@/workflowsV2/utils';
+import { VersionStatus, type ExecutionOrigin, type ResourceAttributes } from '@xyne/workflow-sdk';
 
 
-export function createExecutionTx(workspaceId: string, data: { workflowId: string; status: string; context: string; sourceExecutionId?: string; fireAt?: Date; origin?: ExecutionOrigin; attributes: ResourceAttributes<"workflow">; }) {
+export function createExecutionTx(workspaceId: string, data: { workflowId: string; status: string; context: string; sourceExecutionId?: string; fireAt?: Date; origin?: ExecutionOrigin; workflowVersion?: number | null; attributes: ResourceAttributes<"workflow">; }) {
   return transaction(['WorkflowExecution', 'WorkflowExecutionState'], 'createExecution: workflow execution row and its initial execution state must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const created = await tx.workflowExecution.create({
       data: {
@@ -34,6 +35,7 @@ export function createExecutionTx(workspaceId: string, data: { workflowId: strin
         currentStepIndex: 0,
         ...(data.fireAt !== undefined ? { fireAt: data.fireAt } : {}),
         ...(data.origin !== undefined ? { origin: JSON.stringify(data.origin) } : {}),
+        ...(data.workflowVersion != null ? { workflowVersion: data.workflowVersion } : {}),
       },
     });
 
@@ -42,7 +44,7 @@ export function createExecutionTx(workspaceId: string, data: { workflowId: strin
 }
 
 /**
- * A new SDK workflow and its creator's owner row commit together, so a workflow never exists
+ * A new SDK workflow, its first version (a draft) and its creator's owner row commit together, so a workflow never exists
  * without the grant that lets its creator see it. With no creator to name, the workflow is made
  * public instead of becoming invisible to everyone.
  */
@@ -50,13 +52,15 @@ export function createWorkflowWithOwnerTx(
   workspaceId: string,
   ownerUserId: string | undefined,
   data: Omit<Prisma.WorkflowUncheckedCreateInput, 'workspaceId' | 'isPublic'>,
+  config: string,
   assignees: StepAssigneeMap | null,
 ) {
-  return transaction(['Workflow', 'WorkflowResourcePermission', 'User'], 'createWorkflow: workflow row, its owner grant and its step approvers must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+  return transaction(['Workflow', 'WorkflowVersion', 'WorkflowResourcePermission', 'User'], 'createWorkflow: workflow row, its first version, its owner grant and its step approvers must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
     const created = await tx.workflow.create({
       data: { ...data, workspaceId, isPublic: ownerUserId === undefined },
       select: { id: true },
     });
+    await tx.workflowVersion.create({ data: newDraft(workspaceId, created.id, 1, config) });
     if (ownerUserId !== undefined) {
       await tx.workflowResourcePermission.create({
         data: { workspaceId, userId: ownerUserId, resourceType: 'workflow', resourceId: created.id, role: 'owner' },
@@ -67,29 +71,136 @@ export function createWorkflowWithOwnerTx(
   });
 }
 
+const newDraft = (workspaceId: string, workflowId: string, version: number, config: string) => ({
+  workspaceId,
+  workflowId,
+  version,
+  status: VersionStatus.DRAFT,
+  config,
+});
+
 /**
- * A workflow's definition and its step approvers change together, so the stored approvers are
- * always the ones the saved definition names. Only for a write that carries a definition: a
- * rename or a folder move leaves approvers alone. `assignees` null (an unreadable definition)
- * leaves them as they are.
+ * Every write to a workflow's versions: the workflow's row is locked first (by changing it), so
+ * they happen one after another and what is read here cannot change before the write. `write` gets
+ * the workflow's newest version and its live one. Null, with nothing written, when there is no
+ * such workflow.
  */
-export function updateWorkflowWithAssigneesTx(
+function withVersionsLocked<T>(
+  why: string,
   id: string,
   where: Prisma.WorkflowWhereInput,
   patch: Prisma.WorkflowUpdateManyMutationInput,
-  assignees: StepAssigneeMap | null,
-) {
-  return transaction(['Workflow', 'WorkflowResourcePermission', 'User'], 'updateWorkflow: a definition and the step approvers it names must commit atomically; tx is not ACL-wrapped', db, async (tx) => {
+  write: (tx: DbTx, at: { workspaceId: string; newest: WorkflowVersion | null; live: number | null }) => Promise<T>,
+): Promise<T | null> {
+  return transaction(['Workflow', 'WorkflowVersion', 'WorkflowExecution', 'WorkflowResourcePermission', 'User'], `${why}; tx is not ACL-wrapped`, db, async (tx) => {
     const row = await tx.workflow.findFirst({ where: { ...where, id }, select: { workspaceId: true } });
-    if (!row) return;
-    await tx.workflow.updateMany({ where: { ...where, id, workspaceId: row.workspaceId }, data: patch });
-    await syncStepAssigneesTx(tx, row.workspaceId, id, assignees);
+    if (!row) return null;
+    const { workspaceId } = row;
+    await tx.workflow.updateMany({ where: { ...where, id, workspaceId }, data: { ...patch, updatedAt: new Date() } });
+    const newest = await tx.workflowVersion.findFirst({ where: { workspaceId, workflowId: id }, orderBy: { version: 'desc' } });
+    const live = await tx.workflowVersion.findFirst({ where: { workspaceId, workflowId: id, status: VersionStatus.ACTIVE }, select: { version: true } });
+    return write(tx, { workspaceId, newest, live: live?.version ?? null });
   });
 }
 
 /**
+ * Save a definition into the workflow's editable version, or into a new one after a published one,
+ * with whatever else changes on the workflow. While nothing is live its step approvers are the ones
+ * the saved definition names; after that they change on publishing. `assignees` null (an unreadable
+ * definition) leaves them as they are.
+ */
+export async function saveDraftVersionTx(
+  id: string,
+  where: Prisma.WorkflowWhereInput,
+  patch: Prisma.WorkflowUpdateManyMutationInput,
+  config: string,
+  assignees: StepAssigneeMap | null,
+): Promise<void> {
+  await withVersionsLocked('updateWorkflow: a saved definition and the step approvers it names must commit atomically', id, where, patch, async (tx, { workspaceId, newest, live }) => {
+    if (newest && isEditable(newest.status)) {
+      await tx.workflowVersion.update({
+        where: { workspaceId, workflowId_version: { workflowId: id, version: newest.version } },
+        data: { status: VersionStatus.DRAFT, config, submittedBy: null, rejectReason: null },
+      });
+    } else {
+      await tx.workflowVersion.create({ data: newDraft(workspaceId, id, (newest?.version ?? 0) + 1, config) });
+    }
+    if (live === null) await syncStepAssigneesTx(tx, workspaceId, id, assignees);
+  });
+}
+
+/** Submit or reject a version. False, with nothing written to it, when its status is no longer `from`. */
+export async function setVersionStatusTx(
+  id: string,
+  where: Prisma.WorkflowWhereInput,
+  version: number,
+  from: VersionStatus,
+  to: VersionStatus,
+  extra: { submittedBy?: string; rejectReason?: string } = {},
+): Promise<boolean> {
+  const done = await withVersionsLocked("setVersionStatus: checked and written under the workflow's lock", id, where, {}, async (tx, { workspaceId }) => {
+    const { count } = await tx.workflowVersion.updateMany({
+      where: { workspaceId, workflowId: id, version, status: from },
+      data: { ...extra, status: to },
+    });
+    return count === 1;
+  });
+  return done ?? false;
+}
+
+/**
+ * Make the editable version the live one, with its step approvers. False, with no version changed,
+ * when it is no longer the editable one.
+ */
+export async function publishVersionTx(
+  id: string,
+  where: Prisma.WorkflowWhereInput,
+  version: number,
+  title: string | null,
+  assigneesOf: (config: string) => StepAssigneeMap | null,
+): Promise<boolean> {
+  const done = await withVersionsLocked('publishVersion: the live version, the one it replaces and the step approvers must change together', id, where, {}, async (tx, { workspaceId, newest }) => {
+    if (newest?.version !== version || !isEditable(newest.status)) return false;
+    // The old one first: only one may be live at any moment.
+    await tx.workflowVersion.updateMany({
+      where: { workspaceId, workflowId: id, status: VersionStatus.ACTIVE },
+      data: { status: VersionStatus.ARCHIVED },
+    });
+    await tx.workflowVersion.update({
+      where: { workspaceId, workflowId_version: { workflowId: id, version } },
+      data: { status: VersionStatus.ACTIVE, title, publishedAt: new Date() },
+    });
+    // A run still under way on an earlier version may wait on a step this one dropped: its approvers stay until the
+    // next publish that finds no such run. With none, they lose their access to the workflow's runs now.
+    const older = await tx.workflowExecution.findFirst({
+      where: {
+        workspaceId,
+        workflowId: id,
+        status: { notIn: [...TERMINAL_EXECUTION_STATUSES, 'SKIPPED'] },
+        workflowExecutionState: { workflowVersion: { lt: version } },
+      },
+      select: { id: true },
+    });
+    await syncStepAssigneesTx(tx, workspaceId, id, assigneesOf(newest.config), older ? idsIn(newest.config) : undefined);
+    return true;
+  });
+  return done ?? false;
+}
+
+/** Every `id` in a definition, its steps' among them. */
+const idsIn = (config: string): Set<string> => {
+  const ids = new Set<string>();
+  JSON.parse(config, (key, value: unknown) => {
+    if (key === 'id' && typeof value === 'string') ids.add(value);
+    return value;
+  });
+  return ids;
+};
+
+/**
  * Make a workflow's approver rows match what its definition names, exactly: replace-all, so a
- * cleared or deleted step loses its rows. An email that is not a person in this workspace is
+ * cleared or deleted step loses its rows. With `only`, the rows of steps not in it stay: a run
+ * waiting on an earlier version still needs the approvers of a step the new one dropped. An email that is not a person in this workspace is
  * skipped and logged, never fatal. As xyne-search's syncAssigneesFromConfig.
  */
 async function syncStepAssigneesTx(
@@ -97,12 +208,19 @@ async function syncStepAssigneesTx(
   workspaceId: string,
   workflowId: string,
   assignees: StepAssigneeMap | null,
+  only?: ReadonlySet<string>,
 ): Promise<void> {
   if (assignees === null) return;
 
-  await tx.workflowResourcePermission.deleteMany({
-    where: { workspaceId, resourceType: APPROVAL_STEP, resourceId: { startsWith: `${workflowId}:` } },
-  });
+  const approvers = { workspaceId, resourceType: APPROVAL_STEP, resourceId: { startsWith: `${workflowId}:` } };
+  if (only) {
+    // Matched here: a definition can hold more ids than one query takes.
+    const kept = await tx.workflowResourcePermission.findMany({ where: approvers, select: { resourceId: true }, distinct: ['resourceId'] });
+    const replaced = kept.map(({ resourceId }) => resourceId).filter((key) => only.has(key.slice(workflowId.length + 1)));
+    await tx.workflowResourcePermission.deleteMany({ where: { workspaceId, resourceType: APPROVAL_STEP, resourceId: { in: replaced } } });
+  } else {
+    await tx.workflowResourcePermission.deleteMany({ where: approvers });
+  }
   if (assignees.size === 0) return;
 
   const everyEmail = [...new Set([...assignees.values()].flat())];

@@ -1,7 +1,7 @@
 import type { WorkflowRecord } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import { WORKFLOWS_SCOPE, WORKFLOWS_TYPE } from '@/workflowsV2/constants';
-import { toWorkflowRecord } from '@/workflowsV2/utils';
+import { toWorkflowRecord, WITH_LIVE_VERSION } from '@/workflowsV2/utils';
 import { asService, asSystem } from './base';
 
 /**
@@ -34,7 +34,7 @@ export async function findActiveWorkflowsQuery(
     typeof eventScope['workspaceId'] === 'string' ? eventScope['workspaceId'] : undefined;
 
   return asSystem(
-    ['Workflow'],
+    ['Workflow', 'WorkflowVersion'],
     'dispatched event has no caller — the origin workspace arrives in eventScope and is applied explicitly',
     async () => {
       const rows = await db.workflow.findMany({
@@ -44,6 +44,7 @@ export async function findActiveWorkflowsQuery(
           status: 'ACTIVE',
           ...(workspaceId ? { workspaceId } : {}),
         },
+        include: WITH_LIVE_VERSION,
       });
       return rows.map(toWorkflowRecord);
     },

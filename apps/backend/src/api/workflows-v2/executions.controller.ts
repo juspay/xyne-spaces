@@ -326,8 +326,8 @@ export const workflowEvents = controller(contracts.workflowEvents, { ...common }
  * POST /workflows-v2/conversations: start a conversation, answer its turn, or ask for it; the
  * turn (201 started, 200), or server-sent events with `stream: true`.
  */
-export const converse = controller(contracts.converse, { ...common }, async ({ body, headers, user }, reply) =>
-  conversationAnswer('converse', await run('converse', { body: await conversationTurn(body, ctxOf(user).workspaceId), headers, user }), reply),
+export const converse = controller(contracts.converse, { ...common }, async ({ query, body, headers, user }, reply) =>
+  conversationAnswer('converse', await run('converse', { query, body: await conversationTurn(body, ctxOf(user).workspaceId), headers, user }), reply),
 );
 
 /** GET /workflows-v2/conversations/:id: the current turn, or server-sent events to its end with `?stream`. */
