@@ -116,6 +116,7 @@ type SavedRow = {
   channelId?: string;
   initialMessageId?: string;
   actorAction?: string;
+  updatedAt?: number;
 };
 
 /**

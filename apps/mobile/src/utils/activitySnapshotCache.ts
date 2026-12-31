@@ -51,6 +51,7 @@ export const readActivitySnapshot = <TActivity extends ActivityLike = ActivityLi
   }
 
   if (Date.now() - snapshot.savedAt > ACTIVITY_SNAPSHOT_MAX_AGE_MS) {
+    clearActivitySnapshot(currentUserId, workspaceId, activeTab);
     return null;
   }
 
