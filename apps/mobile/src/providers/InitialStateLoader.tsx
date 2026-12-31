@@ -532,7 +532,8 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
       .filter((id): id is string => Boolean(id));
     const task = deferToNextTask(() => {
       const lostChannelIds = noteVisibleChannels(activeWorkspaceId, userID, channelIds);
-      if (hasQueryCacheHydrated) void forgetUnreadableChats(zero, channelIds, lostChannelIds);
+      if (!hasQueryCacheHydrated) return;
+      void forgetUnreadableChats(zero, channelIds, lostChannelIds).catch(() => undefined);
     });
     return (): void => task.cancel();
     // `useZero` returns a new proxy each render; the client id says when Zero is another one.
