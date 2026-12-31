@@ -458,13 +458,13 @@ class SdkSsoService {
     origin: DeviceAuthOrigin,
     options: { refresh: boolean },
   ): Promise<SdkSsoSessionStart> {
-    // A public route (/poll): no request user, so the lookup runs as system (bypassAcl).
-    const user = await getSdkSsoSignedInUserData(approval.userId);
-    if (!user?.orgMember) {
-      throw new Error(`SDK SSO: user ${approval.userId} has no org membership`);
-    }
-    if (user.workspaceId !== approval.workspaceId) {
+    // A public route (/poll): no request user, so the lookup runs in the approved workspace (bypassAcl).
+    const user = await getSdkSsoSignedInUserData(approval.userId, approval.workspaceId);
+    if (!user) {
       throw new Error(`SDK SSO: user ${approval.userId} is not in workspace ${approval.workspaceId}`);
+    }
+    if (!user.orgMember) {
+      throw new Error(`SDK SSO: user ${approval.userId} has no org membership`);
     }
 
     const refreshToken = newRefreshToken();

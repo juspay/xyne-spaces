@@ -19,7 +19,7 @@ import {
   WorkspaceType,
   UserPresenceStatus,
 } from '@xyne/shared';
-import { asSystem, asService } from './base';
+import { asSystem, asService, inWorkspace } from './base';
 
 interface WorkspaceCreateError extends Error {
   statusCode?: number;
@@ -421,13 +421,14 @@ export interface UserIdentity {
  * middleware/auth.ts makes for a JWT and returns null when the member cannot act: not in the
  * workspace, deactivated, or gone from the workspace or the org.
  *
- * Runs as system: it is the lookup that builds a context, so none exists yet, and org_members
- * has no workspaceId to scope by.
+ * Runs in the given workspace: it is the lookup that builds a context, so none exists yet. The org
+ * member is read through the user row.
  */
 export function getUserIdentityData(userId: string, workspaceId: string): Promise<UserIdentity | null> {
-  return asSystem(
+  return inWorkspace(
     ['User', 'OrgMember'],
     'resolve a member identity (role, org role, member id) before any context exists; keyed by user id + workspace id',
+    { userId, workspaceId },
     async () => {
       const user = await db.user.findFirst({
         where: { id: userId, workspaceId },

@@ -1,12 +1,13 @@
 import { db as prisma } from '@/database/client';
-import { asSystem } from './base';
+import { asSystem, inWorkspace } from './base';
 
 /**
  * The SDK's Xyne SSO device flow (services/sdkSsoService.ts) on its public routes, `/poll`,
  * `/refresh` and `/logout`: no request user exists yet, so there is no tenant context. Each lookup
  * is keyed off what the flow has already verified (an approved device code's user, a refresh
- * token's session) and runs as system, as `/auth/refresh-session` does (authServices.ts
- * getRefreshTargetUserData, appCoreServices.ts validateRefreshSessionData).
+ * token's session) and runs in the workspace that names, as `/auth/refresh-session` does (authServices.ts
+ * getRefreshTargetUserData). Only finding the session by its token runs as system: no workspace is known
+ * yet (as appCoreServices.ts validateRefreshSessionData).
  */
 
 /** The auth session an SDK refresh token renews, by the value `auth_sessions.refreshToken` holds for it. */
@@ -41,11 +42,12 @@ export interface SdkSsoSignedInUser {
   orgMember: { orgId: string } | null;
 }
 
-/** `/poll`: the user whose approval the device code carries, to start its refresh session. */
-export function getSdkSsoSignedInUserData(userId: string): Promise<SdkSsoSignedInUser | null> {
-  return asSystem(
+/** `/poll`: the user whose approval the device code carries, in the workspace it was approved for, to start its refresh session. */
+export function getSdkSsoSignedInUserData(userId: string, workspaceId: string): Promise<SdkSsoSignedInUser | null> {
+  return inWorkspace(
     ['User', 'OrgMember'],
     'SDK SSO poll: the user an approved device code names; no ambient tenant context on a public auth route',
+    { userId, workspaceId },
     async () =>
       await prisma.user.findUnique({
         where: { id: userId },
@@ -69,9 +71,10 @@ export interface SdkSsoRefreshUser {
 
 /** `/refresh`: the member's user in the workspace the refresh token's session last used. */
 export function getSdkSsoRefreshUserData(orgMemberId: string, workspaceId: string): Promise<SdkSsoRefreshUser | null> {
-  return asSystem(
+  return inWorkspace(
     ['User', 'OrgMember'],
     'SDK SSO refresh: workspace-user lookup keyed off the refresh token\'s verified session; no ambient tenant context on a public auth route',
+    { userId: 'sdk-sso-refresh', workspaceId, auditUserId: null },
     async () =>
       await prisma.user.findFirst({
         where: { orgMemberId, workspaceId },

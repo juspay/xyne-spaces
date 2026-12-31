@@ -18,15 +18,13 @@ export function drainGroupInWorkspace(
   opts: { maxClaims?: number; budgetMs?: number },
 ): Promise<DrainResult> {
   const tables: TableName[] = ['UserGroup', 'Ticket', 'TicketActivity', 'Message', 'SubTicket', 'UserWorkloadMapping', 'Activity'];
-  // The drain's workspace comes from the job data and can differ from the group's (a stale queue entry):
-  // drainGroupInScope then finds the group's real workspace and drains it there.
-  return asSystem(tables, "auto-assign drain: crosses workspaces on purpose, the queued workspace may not be the group's", () =>
-    inWorkspace(
-      tables,
-      'auto-assign drain: a background job assigns queued tickets for the workspace, not as any one member',
-      { userId: 'assignment-drain', workspaceId, auditUserId: null },
-      () => drainGroupInScope(userGroupId, opts),
-    ),
+  // A stale queue entry can name another workspace than the group's: drainGroupInScope then finds nothing,
+  // saves the group's real workspace and queues the drain there (the safety net does the same every minute).
+  return inWorkspace(
+    tables,
+    'auto-assign drain: a background job assigns queued tickets for the workspace, not as any one member',
+    { userId: 'assignment-drain', workspaceId, auditUserId: null },
+    () => drainGroupInScope(userGroupId, opts),
   );
 }
 
@@ -39,11 +37,13 @@ export async function findGroupWorkspaceId(userGroupId: string): Promise<string 
   return group?.workspaceId ?? null;
 }
 
-export function readTicketForQueue(ticketId: string) {
-  return asSystem(
+/** The ticket's queue score fields. The workspace is passed in: an in-process retry runs with none, or another ticket's. */
+export function readTicketForQueue(ticketId: string, workspaceId: string) {
+  return inWorkspace(
     ['Ticket'],
-    "auto-assign queue: the ticket gives its own workspace and score, and retries run with no workspace or another one's",
-    async () => await db.ticket.findUnique({ where: { id: ticketId }, select: { priority: true, createdAt: true, workspaceId: true } }),
+    'auto-assign queue: the ticket gives its place in the queue, whoever queued it',
+    { userId: 'assignment-queue', workspaceId, auditUserId: null },
+    async () => await db.ticket.findUnique({ where: { id: ticketId }, select: { priority: true, createdAt: true } }),
   );
 }
 

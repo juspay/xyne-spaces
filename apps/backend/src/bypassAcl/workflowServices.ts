@@ -2,16 +2,19 @@ import type { WorkflowRecord } from '@xyne/workflow-sdk';
 import { db } from '@/database/client';
 import { WORKFLOWS_SCOPE, WORKFLOWS_TYPE } from '@/workflowsV2/constants';
 import { toWorkflowRecord } from '@/workflowsV2/utils';
-import { asService, asSystem } from './base';
+import { currentWorkspaceScope } from '@/database/tenant/context';
+import { asService, asSystem, inWorkspace } from './base';
 
 /**
- * Relocated from workflowsV2/agents/callback.ts. Resolve which tenant to become BEFORE opening
- * a scope — a callback arrives with nothing but an id, same ordering constraint as the worker.
+ * Relocated from workflowsV2/agents/callback.ts. The run a callback answers, when it has no creator
+ * to read it as (cron and event runs). Read in the workspace the callback URL carries: a run of
+ * another workspace is not found.
  */
-export function findWorkflowExecutionForCallback(executionId: string) {
-  return asSystem(
+export function findWorkflowExecutionForCallback(executionId: string, workspaceId: string) {
+  return inWorkspace(
     ['WorkflowExecution'],
-    'callback arrives with only an execution id — workspace must be resolved before a scope can open',
+    'claw callback of a run with no creator to read it as (cron and event runs)',
+    { userId: 'workflows-claw-callback', workspaceId, auditUserId: null },
     async () =>
       await db.workflowExecution.findFirst({
         where: { id: executionId, workflowType: WORKFLOWS_TYPE },
@@ -56,9 +59,10 @@ export async function findActiveWorkflowsQuery(
  * visible rows would let a caller delete a folder out from under someone else's workflows.
  */
 export function countWorkflowsInFolderQuery(folderId: string): Promise<number> {
-  return asSystem(
+  return inWorkspace(
     ['Workflow'],
     'folder deletion must be blocked by every workflow inside it, including ones the caller cannot see',
+    currentWorkspaceScope(),
     async () => await db.workflow.count({ where: { folderId, ...WORKFLOWS_SCOPE } }),
   );
 }
@@ -84,19 +88,19 @@ export function workspaceForExecution(executionId: string): Promise<string | nul
   );
 }
 
-/** Same as workspaceForExecution, for the cron queue's workflowId instead of an executionId. */
-export function workspaceForWorkflow(workflowId: string): Promise<string | null> {
-  return asSystem(
+/** Whether a cron tick's workflow is in the workspace the tick carries. Read in that workspace: another one's is not found. */
+export async function workflowExistsInWorkspace(workflowId: string, workspaceId: string): Promise<boolean> {
+  const row = await inWorkspace(
     ['Workflow'],
-    'worker job carries only a workflow id — workspace must be resolved before any scope opens',
-    async () => {
-      const row = await db.workflow.findFirst({
+    'workflow cron tick: is the workflow in the workspace the tick carries',
+    { userId: 'workflows-worker', workspaceId, auditUserId: null },
+    async () =>
+      await db.workflow.findFirst({
         where: { id: workflowId, workflowType: WORKFLOWS_TYPE },
-        select: { workspaceId: true },
-      });
-      return row?.workspaceId ?? null;
-    },
+        select: { id: true },
+      }),
   );
+  return row !== null;
 }
 
 /**

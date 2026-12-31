@@ -1,13 +1,6 @@
 import { WorkspaceRole } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import {
-  countActiveUsersByEmail,
-  deleteInvitationOrgWide,
-  generateOrgMemberPasswordOrgWide,
-  getInvitationByIdOrgWide,
-  listPendingApprovalInvitations,
-  markInvitationEmailSentOrgWide,
-} from '@/bypassAcl/invitationApprovalServices';
+import { countActiveUsersByEmail } from '@/bypassAcl/invitationApprovalServices';
 import { approveInvitationTx } from '@/bypassAcl/transactions/invitationService';
 import { isOrgAdmin } from '@/bypassAcl/workspace/api';
 import { config } from '@/config/env';
@@ -128,9 +121,7 @@ export const createInvitation = controller(api.invitations.create, async (input,
         throw new Error(`Failed to send invitation email: ${emailResult.error}`);
       }
     }
-    // Email is out (or dev-skipped): stamp delivery so auto-approved invites don't show as
-    // "Email failed to send" in the approval list.
-    await markInvitationEmailSentOrgWide(invitation.id);
+    // inviteEmailSentAt was stamped at insert (invitationService.createInvitation).
     return { success: true as const, invitation: summary };
   } catch (error) {
     if (error instanceof ContractError) throw error;
@@ -164,8 +155,8 @@ export const pendingApprovals = controller(api.invitations.pendingApprovals, asy
     const orgId = input.query.orgId ?? '';
     if (!orgId) throw new ContractError(400, { error: 'orgId is required' });
     if (!(await isOrgAdmin(input.user?.email ?? '', orgId))) throw new ContractError(403, { error: 'Only organization admins can review invitations' });
-    // Org-wide read: the invite may live in any workspace of the org.
-    const { invitations, inviterById } = await listPendingApprovalInvitations(orgId);
+    // Plain reads: the org's pending invites for the workspace the admin is logged in to.
+    const { invitations, inviterById } = await invitationService.listPendingApprovals(orgId);
     return {
       invitations: invitations.map((invitation) => ({
         id: invitation.id,
@@ -193,8 +184,8 @@ export const pendingApprovals = controller(api.invitations.pendingApprovals, asy
  */
 export const approveInvitation = controller(api.invitations.approve, async (input) => {
   try {
-    // Org-wide read: the invite may live in any workspace of the org.
-    const invitation = await getInvitationByIdOrgWide(input.params.id);
+    // Plain read: InvitationsACL shows a workspace or org admin the invites of the workspace they are in.
+    const invitation = await invitationService.getInvitationById(input.params.id);
     if (!invitation) throw new ContractError(404, { error: 'Invitation not found' });
     // null = never went through approval; false = pending; true = approved (email retry).
     if (invitation.isOrgApproved === null) throw new ContractError(400, { error: 'Invitation is not pending approval' });
@@ -218,10 +209,10 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
     // Approval creates the orgMember row (and its password): now the temp password (if needed) and the email.
     if (config.env === 'development') {
       logger.info(`[InvitationController] DEV MODE — approved invitation ${invitation.id} for ${invitation.email}, skipping email`);
-      await markInvitationEmailSentOrgWide(invitation.id);
+      await invitationService.markInviteEmailSent(invitation.id);
     } else {
       const existingWorkspaceUsers = await countActiveUsersByEmail(invitation.email);
-      const tempPassword = existingWorkspaceUsers === 0 ? await generateOrgMemberPasswordOrgWide(invitation.email) : null;
+      const tempPassword = existingWorkspaceUsers === 0 ? await invitationService.generateOrgMemberPassword(invitation.email) : null;
       const publicInvitationId = invitation.invitationId || invitation.id;
       const invitationLink = await buildInvitationLink({ origin: originOf(input.headers), workspaceId: invitation.workspaceId, invitationId: publicInvitationId });
       const emailResult = await invitationService.sendInvitationEmail({
@@ -237,7 +228,7 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
         throw new ContractError(502, { error: 'Invite email failed to send. Click "Resend email" to try again.', emailSent: false });
       }
       // Email is out: the invite leaves the resend list.
-      await markInvitationEmailSentOrgWide(invitation.id);
+      await invitationService.markInviteEmailSent(invitation.id);
     }
     return { success: true as const, emailSent: true as const };
   } catch (error) {
@@ -250,15 +241,19 @@ export const approveInvitation = controller(api.invitations.approve, async (inpu
 /** POST /invitations/:id/reject: deletes a pending invite. */
 export const rejectInvitation = controller(api.invitations.reject, async (input) => {
   try {
-    // Org-wide read: the invite may live in any workspace of the org.
-    const invitation = await getInvitationByIdOrgWide(input.params.id);
+    // Plain read: InvitationsACL shows a workspace or org admin the invites of the workspace they are in.
+    const invitation = await invitationService.getInvitationById(input.params.id);
     if (!invitation) throw new ContractError(404, { error: 'Invitation not found' });
     if (invitation.isOrgApproved !== false) throw new ContractError(400, { error: 'Invitation is not pending approval' });
     if (!invitation.orgId) throw new ContractError(400, { error: 'Invitation has no organization' });
     if (!(await isOrgAdmin(input.user?.email ?? '', invitation.orgId))) {
       throw new ContractError(403, { error: 'Only organization admins can reject invitations' });
     }
-    await deleteInvitationOrgWide(invitation.id);
+    // Rejected from inside the workspace it invites to, as approve requires.
+    if (invitation.workspaceId !== input.user?.workspaceId) {
+      throw new ContractError(403, { error: `Log in to ${invitation.workspace?.name || 'the workspace it is for'} to reject this invitation` });
+    }
+    await invitationService.deleteInvitation(invitation.id);
     return { success: true as const };
   } catch (error) {
     if (error instanceof ContractError) throw error;

@@ -40,7 +40,6 @@ import {
 import {
   switchWorkspaceData,
   ensureSelfDmForUserData,
-  getWorkspaceLandingChannelData,
   getRefreshTargetUserData,
 } from '@/bypassAcl/authServices';
 import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
@@ -1489,7 +1488,6 @@ export class AuthV2Controller {
       // await this.userService.ensureUserPresence(workspaceUser.id, workspace.id);
       // const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspace.id);
 
-      // const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
 
       // await completeLogin(input, reply, {
         // user: { ...workspaceUser, workspaceId: workspace.id },
@@ -1534,7 +1532,7 @@ export class AuthV2Controller {
         // },
         // isNewUser,
         // selfDmChannelId,
-        // landingChannelId: workspaceRecord?.landingChannelId ?? null,
+        // landingChannelId: workspace.landingChannelId ?? null,
       // };
 
     // } catch (error) {
@@ -1779,8 +1777,6 @@ export class AuthV2Controller {
         await this.userService.ensureUserPresence(workspaceUser.id, workspace.id);
         const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspace.id);
 
-        const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
-
         await completeLogin(req, res, {
           user: { ...workspaceUser, workspaceId: workspace.id },
           orgId: organization.orgId,
@@ -1816,7 +1812,7 @@ export class AuthV2Controller {
             workspaceId: workspaceUser.workspaceId,
           },
           selfDmChannelId,
-          landingChannelId: workspaceRecord?.landingChannelId ?? null,
+          landingChannelId: workspace.landingChannelId ?? null,
         });
     } catch (error) {
       if (respondDeviceKeyRequired(res, error)) return;
@@ -1867,8 +1863,6 @@ export class AuthV2Controller {
 
       await this.userService.ensureUserPresence(workspaceUser.id, workspace.id);
       const selfDmChannelId = await this.ensureSelfDmForUser(workspaceUser.id, workspace.id);
-
-      const workspaceRecord = await getWorkspaceLandingChannelData(workspace.id);
 
       // Already signed in: keep the org-level auth session, mint a JWT for the new workspace.
       const session = currentUser.sid
@@ -1921,7 +1915,7 @@ export class AuthV2Controller {
         },
         isNewUser,
         selfDmChannelId,
-        landingChannelId: workspaceRecord?.landingChannelId ?? null,
+        landingChannelId: workspace.landingChannelId ?? null,
       };
     } catch (error) {
       if (error instanceof ContractError) throw error;

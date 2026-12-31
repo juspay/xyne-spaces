@@ -35,7 +35,7 @@ jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(),
 
 const result = { status: 'completed', result: 'done' };
 const send = (runId: string | undefined, { executionId = 'exec-1', nodePath = 'a/b#0' } = {}) =>
-  handleWorkflowClawCallback({ executionId }, { ...(runId ? { runId } : {}), nodePath, attempt: '0' }, result);
+  handleWorkflowClawCallback({ executionId }, { ...(runId ? { runId } : {}), nodePath, attempt: '0', workspaceId: 'ws-1' }, result);
 
 beforeEach(() => {
   mockStore.clear();
