@@ -27,6 +27,7 @@ packages:
   - packages/framework
   - packages/kata-sdk
   - packages/litellm-client
+  - packages/safe-fetch
   - packages/brain-core
   - packages/cache
   - packages/redis-iam
