@@ -330,7 +330,7 @@ export function loadCustomTools(
       serviceAuth: signerFor(sessionToken),
       signSandboxCall,
       ...(sealedSandboxCall ? { sealedSandboxCall } : {}),
-      ...(run ? { push: run.push, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
+      ...(run ? { push: run.push, read: run.read, sealForClaim: (request) => sealSandboxClaim(run, request) } : {}),
       ...(sessionToken ? { sessionToken } : {}),
       judgeWebEgress,
       judgeWebEgressInRun,

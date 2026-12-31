@@ -53,7 +53,7 @@ function text(t: string) {
 
 async function sessionFor(meta: Record<string, string>): Promise<SandboxSession | undefined> {
   const key = buildSandboxStoreKey(meta["userId"], sandboxConversationIdFromMeta(meta), meta["agentSlug"]);
-  return key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push }) : undefined;
+  return key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push, read: currentDataPlaneRun()?.read }) : undefined;
 }
 
 const NO_SANDBOX =

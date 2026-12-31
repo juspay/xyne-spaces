@@ -14,6 +14,8 @@
  * requestGitScope -> asks, checks the answer, returns the token and whether the run may push
  * runPush -> whether this run may push, asked once per run and kept
  * whyNoPush, fetchOnlyNote -> what the agent is told when it may not
+ * runRead -> whether this run may read its org's repositories from a sandbox, asked each time
+ * whyNoRead -> what the agent is told when it may not
  *
  * Why this is required : the token is put on the SandboxClaim as the annotation
  * xyne.ai/git-scope in the same create call, and git-gateway reads the list from
@@ -139,6 +141,57 @@ export function whyNoPush(answer: PushAnswer): string {
     default:
       return "It couldn't be confirmed that the person who started this run may push. Org admins keep the push list on the Organization page. If it should be allowed, try again in a moment.";
   }
+}
+
+/** Whether a run may read its org's repositories from a sandbox; `reason` is the data plane's code for why not. */
+export interface ReadAnswer {
+  mayRead: boolean;
+  reason?: string;
+}
+
+/**
+ * Asks for one run about a sandbox whose list is for `org`, each time: a person taken off the list
+ * stops at their next step. Anything but a clear yes counts as no.
+ */
+export type RunRead = (org: string) => Promise<ReadAnswer>;
+
+/** `ask` is the data plane's sandbox/may-read for the run, about the sandbox's `org`. */
+export function runRead(sessionId: string, ask: (org: string) => Promise<unknown>): RunRead {
+  return async (org) => {
+    let why = "unreadable answer";
+    try {
+      const body = await ask(org);
+      if (isRecord(body) && typeof body["mayRead"] === "boolean") {
+        return { mayRead: body["mayRead"], ...(typeof body["reason"] === "string" ? { reason: body["reason"] } : {}) };
+      }
+    } catch (err) {
+      why = err instanceof Error ? err.message : "error";
+    }
+    log.warn(`[git-scope] no read answer for session=${sessionId} (${why}): no sandbox with repositories for now`);
+    return { mayRead: false };
+  };
+}
+
+/** Why a run can't use a sandbox with repositories, and who can change it. */
+export function whyNoRead(answer: ReadAnswer): string {
+  switch (answer.reason) {
+    case "not-listed":
+      return "The person who started this run isn't on the organization's list of who can read its repositories. An org admin can add their email or domain on the Organization page.";
+    case "no-email":
+      return "The person who started this run has no confirmed email, so the organization's list of who can read its repositories can't match them. An org admin resets their passkeys on the Organization page and they set one up again.";
+    case "no-person":
+      return "No person started this run, so it gets no sandbox with repositories. A person on the organization's list can start one.";
+    case "other-org":
+      return "Its repositories aren't known to be this run's organization's. A new conversation gets its own sandbox.";
+    default:
+      return "It couldn't be confirmed that the person who started this run may read the organization's repositories. Org admins keep that list on the Organization page. If it should be allowed, try again in a moment.";
+  }
+}
+
+/** The data plane's refusal to have a list signed for a run that may not read (sandbox/seal-for-claim). */
+export function readRefusal(refusal: string): string | undefined {
+  const reason = /\bread-not-allowed: ([a-z-]+)/.exec(refusal)?.[1];
+  return reason && whyNoRead({ mayRead: false, reason });
 }
 
 /** What the agent is told about a sandbox that is fetch only because of who started the run. */

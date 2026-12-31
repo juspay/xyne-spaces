@@ -11,7 +11,7 @@
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "share": sent back with the request that shares the key.
  *                             "org-admin" and "agent-grant": confirmed by admins-change
- *                             (or push-allowed-change) and agent-grants-change)
+ *                             (or push-allowed-change, read-allowed-change) and agent-grants-change)
  *   POST /devices/register  { challenge, credential, name?, spacesVouch | approval }: a first passkey
  *                             with Spaces' vouch → { emailCode: { id, sentTo } }, saved once its code
  *                             is confirmed; another with one the user has (`approval`: { challenge,
@@ -40,6 +40,10 @@
  *                             assertion } → { entries }: an org admin adds or removes one entry with
  *                             their passkey ("org-admin" challenge); the data plane checks the entry
  *                             and the admin
+ *   POST /devices/read-allowed → { entries } and
+ *   POST /devices/read-allowed-change { action: "read-allow" | "read-disallow", target, challenge,
+ *                             assertion } → { entries }: the same two for whose runs may read the
+ *                             org's repositories from a sandbox
  *   POST /devices/sandbox-repos → { profiles: [{ profile, template, repos, addedBy, addedAt }] }: the
  *                             sandbox profiles that list repos the user's org has
  *   POST /devices/sandbox-repos-change { action: "sandbox-repo-add" | "sandbox-repo-remove", target,
@@ -149,6 +153,8 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   }),
   "push-allowed": z.object({}),
   "push-allowed-change": z.object({ action: z.enum(["push-allow", "push-disallow"]), target: z.string().min(1).max(254), challenge: b64, assertion: Assertion }),
+  "read-allowed": z.object({}),
+  "read-allowed-change": z.object({ action: z.enum(["read-allow", "read-disallow"]), target: z.string().min(1).max(254), challenge: b64, assertion: Assertion }),
   "sandbox-repos": z.object({}),
   "sandbox-repos-change": z.object({ action: z.enum(["sandbox-repo-add", "sandbox-repo-remove"]), target: z.string().min(1).max(MAX_TARGET), challenge: b64, assertion: Assertion }),
   revoke: z.union([

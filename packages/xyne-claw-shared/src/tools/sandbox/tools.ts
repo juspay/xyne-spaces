@@ -12,7 +12,7 @@ import { resolve, join, sep } from "node:path";
 import { hasRange, positiveInt, sliceLines } from "./read-range.js";
 import { cleanRepoAddress, normalizeRepoUrl } from "./repo-url.js";
 // asks for a sandbox's signed repo list
-import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, requestGitScope, whyNoPush, type PushAnswer, type RunPush } from "./git-scope-signer.js";
+import { CUSTOM_PROFILE_NOTE, fetchOnlyNote, readRefusal, requestGitScope, whyNoPush, whyNoRead, type PushAnswer, type ReadAnswer, type RunPush, type RunRead } from "./git-scope-signer.js";
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
 import { isSharedSandboxProfileKey } from "./shared-profile-keys.js";
 import { builtInTemplate, getsSandbox, isBuiltInProfile } from "./repo-config-source.js";
@@ -59,7 +59,17 @@ const SESSION_STORE = new Map<string, Session>();
 // call is never what the user wanted, so it is coalesced onto the first here:
 // the later callers await the same provisioning and get the same session back
 // instead of claiming more pods.
-const REPO_SETUP_INFLIGHT = new Map<string, Promise<string>>();
+const REPO_SETUP_INFLIGHT = new Map<string, { run: string | undefined; answer: Promise<string> }>();
+
+/** The sandbox a setup's answer hands over, if it has one. */
+function sandboxIn(answer: string): string | undefined {
+  try {
+    const { sessionId } = JSON.parse(answer) as { sessionId?: unknown };
+    return typeof sessionId === "string" ? sessionId : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 // Keyed by profile, and by whether the run may push when the profile's sandbox can: a setup for another profile must not be handed this
 // profile's sandbox (each sandbox's git scope is signed for one profile and one of the two).
@@ -73,16 +83,22 @@ function withRepoSetupSingleFlight(tool: ToolDefinition, profileKey: string, can
       // one key per chat AND profile (\u0000 is only a separator)
       const pushes = canPush && (await mayPush(context)).mayPush;
       const key = `${chatKey}\u0000${profileKey}${pushes ? "\u0000push" : ""}`;
-      const inflight = REPO_SETUP_INFLIGHT.get(key);
-      if (inflight) return inflight;
-      const started = (async () => run(params, context))();
+      for (let under = REPO_SETUP_INFLIGHT.get(key); under; under = REPO_SETUP_INFLIGHT.get(key)) {
+        const theirs = await under.answer.catch((err: unknown) => `Error: ${err instanceof Error ? err.message : String(err)}`);
+        const sandbox = sandboxIn(theirs);
+        // it may be another person's, or another org's
+        if (sandbox) return (await readProblem({ id: sandbox }, context)) ?? under.answer;
+        // no room for one is everybody's answer; any other reason is about the run that asked
+        if (under.run === context?.sessionId || isSandboxProvisioningFailure(theirs)) return under.answer;
+      }
+      const started = { run: context?.sessionId, answer: (async () => run(params, context))() };
       REPO_SETUP_INFLIGHT.set(key, started);
-      void started
+      void started.answer
         .catch(() => undefined)
         .finally(() => {
           if (REPO_SETUP_INFLIGHT.get(key) === started) REPO_SETUP_INFLIGHT.delete(key);
         });
-      return started;
+      return started.answer;
     },
   };
 }
@@ -122,10 +138,14 @@ interface SandboxScope {
   canPush: boolean;
   /** Fetch only because the run it was made for may not push, not because of its profile. */
   limited: boolean;
+  /** It holds repositories. */
+  repos: boolean;
+  /** The Claw org its list is for. Not known = no run's. */
+  org?: string | undefined;
 }
 const SESSION_SCOPE = new Map<string, SandboxScope>();
 /** No signed list at all. */
-const NO_LIST: SandboxScope = { canPush: false, limited: false };
+const NO_LIST: SandboxScope = { canPush: false, limited: false, repos: false };
 
 /**
  * Where a thread keeps its sandbox that can push. The thread's own key holds its fetch-only one, so
@@ -138,8 +158,32 @@ async function mayPush(run: { push?: RunPush | undefined } | undefined): Promise
   return run?.push ? run.push.get() : { mayPush: false };
 }
 
+/**
+ * Why this run can't use a sandbox that holds repositories, or null. A thread's sandbox goes to
+ * whoever writes in it next, so this is asked before every use, not only when one is made. It is
+ * found by its thread and agent alone, so the data plane is told the org its list is for and
+ * compares that with the run's. One whose contents aren't known counts as holding some.
+ */
+async function readProblem(session: Pick<Session, "id">, run: SandboxReader): Promise<string | null> {
+  const answer = await mayReadIn(session, run);
+  return answer.mayRead ? null : unreadableText(answer);
+}
+
+type SandboxReader = { read?: RunRead | undefined } | undefined;
+const unreadableText = (answer: ReadAnswer) => `Error: This thread's sandbox holds repositories, and this run can't use it. ${whyNoRead(answer)}`;
+
+async function mayReadIn(session: Pick<Session, "id">, run: SandboxReader): Promise<ReadAnswer> {
+  const scope = SESSION_SCOPE.get(session.id);
+  if (scope?.repos === false) return { mayRead: true };
+  if (!scope?.org) return { mayRead: false, reason: "other-org" };
+  return run?.read ? run.read(scope.org) : { mayRead: false };
+}
+
+/** The refusals that are about the person: they still get a sandbox without repositories. */
+const NOT_THIS_PERSON = new Set(["not-listed", "no-email", "no-person"]);
+
 /** What finding a run's sandbox needs of it; without `config` and `meta` only this process's own are found. */
-type SandboxRun = { push?: RunPush | undefined } & Partial<Pick<ToolExecutionContext, "config" | "meta" | "signSandboxCall">>;
+type SandboxRun = { push?: RunPush | undefined; read?: RunRead | undefined } & Partial<Pick<ToolExecutionContext, "config" | "meta" | "signSandboxCall">>;
 
 /** The key of the sandbox this run uses in its thread. The data plane is asked only when the thread has one that can push. */
 async function threadSlot(storeKey: string, run: SandboxRun | undefined): Promise<string> {
@@ -493,6 +537,8 @@ function sessionProfile(session: Session): string | undefined {
 
 /** What to do about a refused list, for the agent to pass on; "" when the refusal says enough. */
 function refusalHint(profileKey: string, config: RepoSetupConfig, template: string, refusal: string): string {
+  const unreadable = readRefusal(refusal);
+  if (unreadable) return unreadable;
   const builtIn = isBuiltInProfile(config);
   const own = builtIn ? builtInTemplate(profileKey) : undefined;
   if (own && !isSameTemplateFamily(template, own)) {
@@ -518,7 +564,7 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
   // that claims the shared sandbox itself (resolveSbxGit). Any other path that ends up here with
   // that profile is refused, whatever led it here.
   if (isSharedSandboxProfileKey(profileKey) && !use.sharedSandbox) throw new Error(sharedSandboxProfileError(profileKey).replace(/^Error: /, ""));
-  const scope: SandboxScope = { canPush: true, limited: false };
+  const scope: SandboxScope = { canPush: true, limited: false, repos: true };
   return {
     scope,
     // kata-sdk calls this hook right before it creates the claim; if it throws, no claim is made
@@ -539,6 +585,8 @@ function gitScopeOptions(context: ToolExecutionContext, profileKey: string, conf
       const read = readUnverifiedGitScope(token);
       const repos = read.ok ? read.payload.repos : [];
       scope.canPush = !read.ok || repos.some((entry) => entry.access === "rw");
+      scope.repos = !read.ok || repos.length > 0;
+      scope.org = read.ok ? read.payload.org : undefined;
       // a shared sandbox only fetches, whatever the run may do
       if (use.sharedSandbox) return token;
       context.push?.note(push);
@@ -601,7 +649,7 @@ async function findThreadSandboxes(run: SandboxRun): Promise<void> {
       const list = gitScope === undefined ? undefined : readUnverifiedGitScope(gitScope);
       const scope: SandboxScope = !list
         ? NO_LIST
-        : { canPush: !list.ok || list.payload.repos.some((entry) => entry.access === "rw"), limited: labels[LIMITED_LABEL] === "true" };
+        : { canPush: !list.ok || list.payload.repos.some((entry) => entry.access === "rw"), limited: labels[LIMITED_LABEL] === "true", repos: !list.ok || list.payload.repos.length > 0, org: list.ok ? list.payload.org : undefined };
       rememberSession(inUse ? undefined : storeKey, session, template, ownerFromContext(run), list?.ok ? list.payload.profile : undefined, scope, createdAt);
       const startsWithinMs = createdAt + READY_WITHIN_MS - Date.now();
       const answers = session.waitUntilReady(Math.max(startsWithinMs, 15_000)).then(() => {
@@ -692,8 +740,8 @@ function unauthorizedSessionMessage(sessionId: string): string {
 }
 
 /**
- * Why this run can't use a sandbox it found, or null: it belongs to another conversation, or it can
- * push and the run may not.
+ * Why this run can't use a sandbox it found, or null: it belongs to another conversation, it holds
+ * repositories the run may not read, or it can push and the run may not.
  */
 async function sessionProblem(session: Session, lookupKey: string | undefined, context: ToolExecutionContext): Promise<string | null> {
   if (!isSessionOwnedByContext(session, lookupKey, context)) return unauthorizedSessionMessage(session.id);
@@ -702,6 +750,8 @@ async function sessionProblem(session: Session, lookupKey: string | undefined, c
     evictSession(session);
     return `Error: ${note} ${NEW_SANDBOX}`;
   }
+  const unreadable = await readProblem(session, context);
+  if (unreadable) return unreadable;
   if (SESSION_SCOPE.get(session.id)?.canPush === false) return null;
   const answer = await mayPush(context);
   if (answer.mayPush) return null;
@@ -764,10 +814,11 @@ async function probeSession(session: Session, storeKey?: string): Promise<boolea
   return false;
 }
 
-/** The sandbox this run uses in its thread: one that can push only when `run` may. */
+/** The sandbox this run uses in its thread: one that can push only when `run` may, and one with repositories only when `run` may read them. */
 export async function getSandboxSession(storeKey: string, run: SandboxRun): Promise<Session | undefined> {
   const session = SESSION_STORE.get(await threadSlot(storeKey, run));
-  if (session) await answersNow(session);
+  if (!session || (await readProblem(session, run))) return undefined;
+  await answersNow(session);
   return session;
 }
 
@@ -1280,11 +1331,16 @@ export const sandboxCreate: ToolDefinition = {
       // A sandbox for a profile is reused only by that same profile: its git
       // scope was signed for it. Calls without a profile reuse as before.
       const otherProfile = profileKey !== undefined && sessionProfile(existing) !== profileKey;
-      if (!otherProfile && await probeSession(existing, slot)) {
+      const may = otherProfile ? undefined : await mayReadIn(existing, context);
+      // One without a profile takes the thread's place of a sandbox this person may not read, which
+      // is left alone: whoever may read it still reaches it by its id.
+      const leave = may?.mayRead === false && profileKey === undefined && NOT_THIS_PERSON.has(may.reason ?? "");
+      if (may?.mayRead === false && !leave) return unreadableText(may);
+      if (!otherProfile && !leave && await probeSession(existing, slot)) {
         return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true, ...(await pushNote(SESSION_SCOPE.get(existing.id), context)) });
       }
-      if (!otherProfile) lost = { note: goneNote(existing) };
-      evictSession(existing, slot);
+      if (!otherProfile && !leave) lost = { note: goneNote(existing) };
+      if (!leave) evictSession(existing, slot);
     }
 
     try {
@@ -2489,8 +2545,10 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           }
           // Reuse only a sandbox made for this profile; another profile's
           // sandbox carries another profile's git scope.
-          if (sessionProfile(existing) === profileKey && await probeSession(existing, slot)) {
-            return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
+          if (sessionProfile(existing) === profileKey) {
+            const unreadable = await readProblem(existing, context);
+            if (unreadable) return unreadable;
+            if (await probeSession(existing, slot)) return JSON.stringify({ sessionId: existing.id, status: "ready", reused: true });
           }
           evictSession(existing, slot);
         }
@@ -2587,6 +2645,9 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         if (!isSessionOwnedByContext(cached, slot, context)) {
           log.push(`Cached session ${cached.id} is not authorized for this user/conversation — ignoring.`);
         } else {
+          // before anything of it is looked at, or the thread lets it go
+          const unreadable = await readProblem(cached, context);
+          if (unreadable) return unreadable;
           // Only reuse sessions that were created with THIS config's
           // template. Two reasons to skip reuse:
           //   1. Different template — e.g. session was a hyperswitch one
@@ -3261,6 +3322,8 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
   // Reuse the live shared session if present + healthy.
   const existing = SESSION_STORE.get(key);
   if (existing) {
+    const unreadable = await readProblem(existing, context);
+    if (unreadable) return unreadable;
     const alive = await probeSession(existing, key).catch(() => false);
     if (alive) {
       await bindCaller(existing);
@@ -3291,7 +3354,7 @@ async function resolveSbxGit(requestedRepo: string, context: ToolExecutionContex
         });
         // No owner → shared across the org's conversations; mark it so ownership checks pass.
         // remember its profile, so it is reused only for that profile
-        rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey, NO_LIST);
+        rememberSession(key, session, sandbox.template, undefined, sandbox.profileKey, { ...NO_LIST, repos: true, org: signed.scope.org });
         SHARED_SESSIONS.set(session.id, orgId);
         READONLY_SESSIONS.add(session.id);
         await reportExperimentSandboxCreated(context, session, sandbox.template);

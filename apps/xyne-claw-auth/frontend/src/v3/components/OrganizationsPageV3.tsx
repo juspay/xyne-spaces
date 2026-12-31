@@ -19,6 +19,7 @@ import { Badge } from "./ui/Badge";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { useSnackbar } from "./ui/Snackbar";
 import { PushAllowedCard } from "./PushAllowedCard";
+import { ReadAllowedCard } from "./ReadAllowedCard";
 import { SandboxRepoAccessCard } from "./SandboxRepoAccessCard";
 import { SurfacesCard } from "./SurfacesCard";
 
@@ -330,6 +331,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
               </div>
               {canManage && (
                 <>
+                  <ReadAllowedCard userId={userId} org={org} />
                   <PushAllowedCard userId={userId} org={org} />
                   <SandboxRepoAccessCard userId={userId} org={org} />
                   <SurfacesCard userId={userId} org={org} />

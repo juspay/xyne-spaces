@@ -22,7 +22,8 @@ const request: SealForClaimRequest = {
 function tokenFor(overrides: Partial<{ claim: string; ns: string; tpl: string; profile: string; exp: number; iat: number }> = {}): string {
   return signGitScope(
     {
-      v: 1,
+      v: 2,
+      org: "org-1",
       claim: request.claim,
       ns: request.ns,
       tpl: request.tpl,

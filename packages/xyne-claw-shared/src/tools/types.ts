@@ -7,7 +7,7 @@ import type { SandboxCallSigner } from "@xyne/kata-sdk";
 import type { Citation } from "../types/citation.js";
 import type { UiWidget, UserQuestion } from "../types/ui-widget.js";
 import type { SealedJson } from "../text-refs.js";
-import type { RunPush, SealForClaim } from "./sandbox/git-scope-signer.js";
+import type { RunPush, RunRead, SealForClaim } from "./sandbox/git-scope-signer.js";
 import type { WebEgressJudge } from "./web-egress-guard.js";
 
 export type { UiWidget, UserQuestion, UserQuestionType } from "../types/ui-widget.js";
@@ -98,6 +98,8 @@ export interface ToolExecutionContext {
   ownReply?: () => void;
   /** Whether this run may push from a sandbox, asked once per run; absent = it may not. */
   push?: RunPush;
+  /** Whether this run may read its org's repositories from a sandbox, asked before every use of one; absent = it may not. */
+  read?: RunRead;
   /** Asks the data plane, for this run, for a sandbox claim's signed git list; absent = no sandbox for a profile. */
   sealForClaim?: SealForClaim;
   /** Signs a call to one sandbox through the sandbox router. Tools never see a key. */

@@ -194,6 +194,21 @@ describe("devices router callers", () => {
     expect((await call("push-allowed-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
   });
 
+  it("relays the org's read list: the entries and a passkey-approved change, for the session's user and org", async () => {
+    const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
+    expect((await call("read-allowed", { org: "other" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("read-allowed", { orgId: "org-1", userId: "user-1" }, {});
+    const assertion = { id: "aWQ", clientDataJSON: "Y2Q", authenticatorData: "YWQ", signature: "c2ln" };
+    const change = { action: "read-allow", target: "*@example.test", challenge: "Y2g", assertion };
+    expect((await call("read-allowed-change", { ...change, org: "other", user: "victim" }, user)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenLastCalledWith("read-allowed-change", { orgId: "org-1", userId: "user-1" }, change);
+    expect((await call("challenge", { purpose: "org-admin", action: "read-allow", target: "*@example.test" }, user)).status).toBe(200);
+    for (const bad of [{ action: "push-allow" }, { target: "" }, { target: `${"a".repeat(250)}@example.test` }, { assertion: undefined }]) {
+      expect((await call("read-allowed-change", { ...change, ...bad }, user)).status).toBe(400);
+    }
+    expect((await call("read-allowed-change", change, { userId: "user-1", orgId: "org-1", via: "delegation" })).status).toBe(404);
+  });
+
   it("relays the org's sandbox profiles: the list and a passkey-approved change, for the session's user and org", async () => {
     const user: VerifiedUser = { userId: "user-1", orgId: "org-1", via: "session" };
     expect((await call("sandbox-repos", { org: "other" }, user)).status).toBe(200);

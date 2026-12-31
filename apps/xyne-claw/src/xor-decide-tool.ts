@@ -19,7 +19,7 @@ function text(t: string, details: Record<string, unknown> = {}) {
 
 async function readSandboxImage(meta: Record<string, string>, path: string): Promise<string | null> {
   const key = buildSandboxStoreKey(meta["userId"], sandboxConversationIdFromMeta(meta), meta["agentSlug"]);
-  const session = key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push }) : undefined;
+  const session = key ? await getSandboxSession(key, { push: currentDataPlaneRun()?.push, read: currentDataPlaneRun()?.read }) : undefined;
   if (!session) return null;
   try {
     const buf = await session.files.read(path);
