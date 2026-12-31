@@ -245,7 +245,7 @@ export class EmailController {
       logger.info(`[EmailController] Sending ${type} via ${externalSource.sourceType} for conversation ${conversationId}`);
 
       // Mail-providers (those with a registered mail-reply sender) take
-      if (attachmentIds.length > 0 && externalSource.sourceType !== 'zoho') {
+      if (attachmentIds.length > 0) {
         const rows = await this.messageAttachmentRepo.findByIds(attachmentIds);
         const allowed = new Set(
           rows.filter(r => r.uploadedByUserId === userId).map(r => r.id),
