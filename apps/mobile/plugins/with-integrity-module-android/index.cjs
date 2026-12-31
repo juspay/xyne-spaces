@@ -229,6 +229,17 @@ const withIntegrityMainApplication = config => {
 
 // --- 4. BuildConfig fields ------------------------------------------------------------------
 
+/** The store bundle scripts use the Android project as last prepared, so it refuses them itself. */
+const STORE_BUNDLE_REFUSAL = `
+// [Lotus] this project was prepared with its integrity checks off
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.project == project && it.name in ['bundleProdRelease', 'bundleCommunityRelease'] }) {
+        throw new GradleException("This Android project was prepared with its integrity checks off. " +
+            "Run pnpm prebuild:prod or pnpm prebuild:community before building a store bundle.")
+    }
+}
+`;
+
 const withIntegrityBuildConfig = config =>
   // Options are resolved inside the mod, not at plugin-composition time, so the
   // "no certificate pinned" error only fires during native generation (`expo prebuild`).
@@ -292,6 +303,9 @@ const withIntegrityBuildConfig = config =>
     } else {
       throw new Error(`${PLUGIN_TAG} app/build.gradle: could not find buildTypes.release`);
     }
+
+    contents = contents.replace(STORE_BUNDLE_REFUSAL, '');
+    if (!enforced || installers.length === 0) contents += STORE_BUNDLE_REFUSAL;
 
     cfg.modResults.contents = contents;
     return cfg;
