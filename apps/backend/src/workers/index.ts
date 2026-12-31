@@ -281,7 +281,7 @@ export class WorkerScheduler {
 
             try {
                 await this.deskReportCleanupQueue.add(
-                    { retentionDays: config.deskReportScheduler.retentionDays },
+                    {},
                     {
                         repeat: { cron: deskReportCleanupCron },
                         jobId: 'desk-report-cleanup-repeatable',

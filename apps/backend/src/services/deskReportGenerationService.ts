@@ -4,7 +4,6 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { clawClient } from '@/automations/services/claw-client';
 import { MessageAttachmentRepository } from '@/database/repositories/messageAttachmentRepository';
-import { storageService } from '@/services/storage';
 import { generateScheduledDeskReport } from '@/bypassAcl/deskReportServices';
 import { AttachmentEntityType, AttachmentUploadStatus } from '@xyne/shared';
 
@@ -76,7 +75,7 @@ export class DeskReportGenerationService {
     workspaceId: string;
     deskReportAgentSlug: string | null;
     deskReportRangeDays: number | null;
-  }): Promise<DeskReportGenerationResult> {
+  }, triggeredByUserId?: string): Promise<DeskReportGenerationResult> {
     const { channelId, workspaceId } = pref;
     const agentSlug = pref.deskReportAgentSlug?.trim() || DEFAULT_DESK_REPORT_AGENT_SLUG;
     const rangeDays = pref.deskReportRangeDays && pref.deskReportRangeDays > 0 ? pref.deskReportRangeDays : 1;
@@ -134,7 +133,8 @@ export class DeskReportGenerationService {
       metadata: {
         rangeDays,
         agentSlug: resolvedAgentSlug,
-        triggeredBy: 'cron',
+        triggeredBy: triggeredByUserId ? 'manual' : 'cron',
+        ...(triggeredByUserId && { triggeredByUserId }),
         sessionId,
         generatedAt: new Date().toISOString(),
       },
@@ -206,10 +206,7 @@ export class DeskReportGenerationService {
     }
   }
 
-  async cleanupOldReports(retentionDays: number): Promise<{ deletedRows: number; deletedFiles: number }> {
-    const cutoff = new Date();
-    cutoff.setUTCDate(cutoff.getUTCDate() - retentionDays);
-
+  async cleanupOldReports(): Promise<void> {
     const stuckCutoff = new Date(Date.now() - STUCK_PENDING_HOURS * 60 * 60 * 1000);
     await db.messageAttachment.updateMany({
       where: {
@@ -220,46 +217,6 @@ export class DeskReportGenerationService {
       },
       data: { uploadStatus: AttachmentUploadStatus.FAILED },
     });
-
-    const rows = await db.messageAttachment.findMany({
-      where: { entityType: DESK_REPORT_ENTITY_TYPE, isDeleted: false },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, entityId: true, url: true, createdAt: true, uploadStatus: true },
-    });
-
-    // Group by channel so we can always spare each channel's newest completed row.
-    const latestCompletedIdByChannel = new Map<string, string>();
-    for (const row of rows) {
-      if (row.uploadStatus !== AttachmentUploadStatus.COMPLETED) continue;
-      if (!latestCompletedIdByChannel.has(row.entityId)) {
-        latestCompletedIdByChannel.set(row.entityId, row.id); // rows are newest-first
-      }
-    }
-
-    const toDelete = rows.filter((row) => {
-      if (row.id === latestCompletedIdByChannel.get(row.entityId)) return false; // spare the newest per channel
-      return row.createdAt < cutoff;
-    });
-
-    let deletedFiles = 0;
-    for (const row of toDelete) {
-      if (!row.url) continue;
-      try {
-        await storageService.deleteFile(row.url);
-        deletedFiles++;
-      } catch (err) {
-        logger.warn(`[DeskReport] cleanup: failed to delete storage file for ${row.id}:`, err);
-      }
-    }
-
-    if (toDelete.length > 0) {
-      await db.messageAttachment.deleteMany({ where: { id: { in: toDelete.map((r) => r.id) } } });
-    }
-
-    logger.info(
-      `[DeskReport] cleanup: deleted ${toDelete.length} row(s), ${deletedFiles} storage file(s) (retention=${retentionDays}d)`,
-    );
-    return { deletedRows: toDelete.length, deletedFiles };
   }
 }
 

@@ -1,6 +1,5 @@
 import type Bull from 'bull';
 import { logger } from '@/utils/logger';
-import { config } from '@/config/env';
 import { deskReportGenerationService } from '@/services/deskReportGenerationService';
 
 /**
@@ -24,11 +23,10 @@ export class DeskReportWorker {
     }
   }
 
-  async processCleanupJob(job: Bull.Job<{ retentionDays?: number }>): Promise<{ deletedRows: number; deletedFiles: number }> {
+  async processCleanupJob(job: Bull.Job): Promise<void> {
     logger.info(`[DESK_REPORT_WORKER] Processing cleanup job ${job.id || 'manual'}...`);
     try {
-      const retentionDays = job.data?.retentionDays || config.deskReportScheduler.retentionDays;
-      return await deskReportGenerationService.cleanupOldReports(retentionDays);
+      await deskReportGenerationService.cleanupOldReports();
     } catch (error) {
       logger.error('[DESK_REPORT_WORKER] Cleanup job failed:', error);
       throw error;

@@ -265,6 +265,7 @@ import {
   deskChannelConfig,
   deskLabelRuleBackfill,
   deskMetrics,
+  deskReportDesks,
   deskReportLatest,
   deskReportView,
   deskTags,
@@ -1308,6 +1309,7 @@ export const routes = implement(api, {
     aggregate: aggregateMetrics,
   },
   deskReport: {
+    desks: deskReportDesks,
     latest: deskReportLatest,
     view: deskReportView,
     generate: generateDeskReport,

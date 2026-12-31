@@ -180,6 +180,7 @@ export interface XyneAIInputBoxProps {
 // Interface for the XyneAIInputBox imperative API (matches InputBoxHandle pattern)
 export interface XyneAIInputBoxHandle {
   addFiles: (files: File[]) => void;
+  clearFiles?: () => void;
   clearContent: () => void;
   insertContent: (content: string) => void;
   isSuggestionOpen: () => boolean;
@@ -760,6 +761,7 @@ export const XyneAIInputBox = forwardRef<XyneAIInputBoxHandle, XyneAIInputBoxPro
         addFiles: (files: File[]): void => {
           if (files.length > 0) void handleFilesAdded(files);
         },
+        clearFiles: (): void => setSelectedAttachments([]),
         clearContent: (): void => {
           composerRef.current?.clear();
           setSelectedAttachments([]);

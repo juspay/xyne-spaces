@@ -2416,6 +2416,28 @@ const XyneAISidebar = ({
   };
 
   const [voiceMode, setVoiceMode] = useState(false);
+
+  // Files the opening surface asked to attach (a desk report). Taken once the fresh chat has
+  // settled, since starting one clears the attachments, and voice mode, which has no composer, is over.
+  const initialFiles = useSelector(xyneAIActor, s => s.context.initialFiles);
+  useEffect(() => {
+    if (!initialFiles || isAgentForced || !visible) return;
+    if (startFreshChat || isLoadingConversation || voiceMode) return;
+    const input = xyneAIInputRef.current;
+    if (!input) return;
+    input.clearFiles?.();
+    input.addFiles(initialFiles);
+    xyneAIActor.send({ type: 'CLEAR_INITIAL_FILES' });
+  }, [
+    initialFiles,
+    isAgentForced,
+    visible,
+    startFreshChat,
+    isLoadingConversation,
+    voiceMode,
+    xyneAIInputRef,
+  ]);
+
   // Voice mode names the chat it is in, as the history does.
   const savedChatTitle = useCachedV2ConversationTitle(isV2 ? conversationId : null);
   const voiceChatTitle = useMemo(

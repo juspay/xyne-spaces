@@ -10,6 +10,7 @@ export interface InputBoxHandle {
   isSuggestionOpen: () => boolean;
   focus: () => void;
   getHtml?: () => string;
+  clearFiles?: () => void;
 }
 
 interface UseDragAndDropAreaRefReturn {

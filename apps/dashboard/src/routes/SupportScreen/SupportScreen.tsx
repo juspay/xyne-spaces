@@ -253,7 +253,7 @@ import { useChannelPublishedApps } from '../../hooks/useChannelPublishedApps';
 import { DeskMetricsDashboard } from '../../components/xyne-desk/DeskMetrics';
 import { TopicsExplorer } from '../../components/xyne-desk/TopicsExplorer';
 import { AutoLabelWizard } from '../../components/xyne-desk/AutoLabelWizard/AutoLabelWizard';
-import { DeskReportPanel } from '../../components/xyne-desk/DeskReport';
+import { DeskReportPanel, DeskReportsView } from '../../components/xyne-desk/DeskReport';
 import {
   DeskInsightsPanel,
   type DeskInsightsSection,
@@ -700,7 +700,9 @@ const SupportScreen = (): ReactElement => {
   const queryClient = useQueryClient();
   // Channel selection is sourced strictly from the URL path (/support/:channelId).
   // A bare /support visit renders the empty state prompting the user to pick one.
-  const selectedChannelId = channelIdParam ?? null;
+  // `reports` in the :channelId slot is every desk's reports, not a desk.
+  const showDeskReports = channelIdParam === 'reports';
+  const selectedChannelId = showDeskReports ? null : (channelIdParam ?? null);
 
   const [resolvedChannelBoard, setResolvedChannelBoard] = useState<{
     channelId: string;
@@ -748,6 +750,7 @@ const SupportScreen = (): ReactElement => {
       params.delete('metrics');
       params.delete('topics');
       params.delete('settings');
+      params.delete('desk');
       const qs = params.toString();
       const path = next ? `${supportBase}/${next}` : supportBase;
       void navigate(qs ? `${path}?${qs}` : path, { replace: true });
@@ -3353,6 +3356,19 @@ const SupportScreen = (): ReactElement => {
     );
   };
 
+  const openSidebarButton = !isSidebarOpen && (
+    <button
+      onClick={() => setIsSidebarOpen(true)}
+      className='p-1.5 rounded hover:bg-muted text-muted-foreground transition-colors mr-1'
+      title='Open Channels'
+      aria-label='Open Channels'
+      data-track-category='Support'
+      data-track-name='OpenChannelsSidebar'
+    >
+      <ChevronRight size={16} />
+    </button>
+  );
+
   return (
     <div data-testid='support-page' className='h-full flex flex-col relative overflow-hidden'>
       <ResizableGroup
@@ -3443,6 +3459,24 @@ const SupportScreen = (): ReactElement => {
                       </button>
                     </div>
                   )}
+                  <div className='shrink-0'>
+                    <button
+                      onClick={() => void navigate(`${supportBase}/reports`)}
+                      className={cn(
+                        'flex items-center justify-start gap-3 w-full px-3 py-2 text-sm font-medium tracking-[-0.14px] rounded-[10px] border border-transparent transition-colors text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+                        showDeskReports &&
+                          'bg-sidebar-accent border-sidebar-border text-sidebar-accent-foreground',
+                      )}
+                      aria-current={showDeskReports ? 'page' : undefined}
+                      data-track-category='Support'
+                      data-track-name='OpenDeskReports'
+                    >
+                      <span className='size-4 flex items-center justify-center shrink-0'>
+                        <File02Text className='size-4' />
+                      </span>
+                      <span className='flex-1 min-w-0 text-left truncate block'>Desk Reports</span>
+                    </button>
+                  </div>
                   <div className='py-3 w-full' />
                   {/* Scrollable channel list */}
                   <div className='flex-1 min-h-0 overflow-y-scroll no-scrollbar pb-[calc(2.5rem+env(safe-area-inset-bottom))] px-0.5 pt-1 outline-hidden'>
@@ -3502,7 +3536,16 @@ const SupportScreen = (): ReactElement => {
         {/* `main` has no size constraints — the pixel-pinned sidebar takes its width and
             this panel grows to fill the rest. A percentage min/max here would fight the
             pin and force the sidebar to scale with the window again. */}
-        {!ticketId && (
+        {!ticketId && showDeskReports && (
+          <Panel id='main'>
+            <DeskReportsView
+              desks={sortedEmailChannels}
+              basePath={`${supportBase}/reports`}
+              sidebarToggle={openSidebarButton}
+            />
+          </Panel>
+        )}
+        {!ticketId && !showDeskReports && (
           <Panel id='main'>
             <div className='h-full flex flex-col relative bg-background'>
               <div className='shrink-0 relative border-b border-border'>
@@ -3514,18 +3557,7 @@ const SupportScreen = (): ReactElement => {
                 >
                   <div className='flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-4 min-w-0'>
                     <div className='flex items-center gap-2 text-foreground min-w-0 flex-1'>
-                      {!isSidebarOpen && (
-                        <button
-                          onClick={() => setIsSidebarOpen(true)}
-                          className='p-1.5 rounded hover:bg-muted text-muted-foreground transition-colors mr-1'
-                          title='Open Channels'
-                          aria-label='Open Channels'
-                          data-track-category='Support'
-                          data-track-name='OpenChannelsSidebar'
-                        >
-                          <ChevronRight size={16} />
-                        </button>
-                      )}
+                      {openSidebarButton}
                       {selectedChannelId &&
                         selectedChannelId !== ALL_CHANNELS_ID &&
                         isSelectedChannelJoined && (
@@ -4717,6 +4749,7 @@ const SupportScreen = (): ReactElement => {
                   )}
                   {activeInsightsSection === 'report' && (
                     <DeskReportPanel
+                      key={selectedChannelId}
                       open
                       embedded
                       onClose={closeInsights}

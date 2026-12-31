@@ -54,7 +54,7 @@ export { byDate, dates, getConfig, getSettings, history, latest, regenerate, sav
 export { aiCategories, aiRetrigger, aiRetriggerStatus, overrideClassificationValues, patchClassificationRawField, previewClassification, previewPriorityClassification, updatePriorityClassificationConfig } from '@/api/channels/classification/classification.controller';
 export { aggregateMetrics } from '@/api/desk-metrics/desk-metrics.controller';
 export { summarizeEmailThread } from '@/api/summarize/summarize.controller';
-export { deskReportLatest, deskReportView, generateDeskReport } from '@/api/desk-report/desk-report.controller';
+export { deskReportDesks, deskReportLatest, deskReportView, generateDeskReport } from '@/api/desk-report/desk-report.controller';
 export { googleCallback as googleCallback_drive, googleInit } from '@/api/drive/drive.controller';
 export { deleteEmoji, getEmoji, listEmojis } from '@/api/emojis/emojis.controller';
 export { createForm, getForm, globalFields, updateForm } from '@/api/forms/forms.controller';
