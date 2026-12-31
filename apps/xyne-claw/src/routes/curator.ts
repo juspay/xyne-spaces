@@ -15,6 +15,7 @@ import { classifyIngestSubsystem, distillSession, distillLargeTranscript } from 
 import { parseSession } from "../session-parsers/index.js";
 import type { SessionTranscriptForCurator } from "xyne-claw-shared";
 
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 const log = createLogger("curator");
 
@@ -50,7 +51,7 @@ curatorRouter.post("/internal/curator/classify-subsystem", requireClawAuthServic
     });
     res.json({ success: true, subsystem });
   } catch (err) {
-    log.error(`[curator-route] classify-subsystem failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[curator-route] classify-subsystem failed: ${errorForLog(err)}`);
     res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Internal error" });
   }
 });
@@ -81,7 +82,7 @@ curatorRouter.post("/internal/curator/distill", requireClawAuthService, async (r
     const updates = await distillSession(transcript, body.bankId);
     res.json({ success: true, updates });
   } catch (err) {
-    log.error(`[curator-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[curator-route] distill failed: ${errorForLog(err)}`);
     res.status(500).json({
       success: false,
       error: err instanceof Error ? err.message : "Internal error",
@@ -167,7 +168,7 @@ curatorRouter.post("/internal/curator/distill-session", requireClawAuthService, 
       meta,
     });
   } catch (err) {
-    log.error(`[curator-route] distill-session failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[curator-route] distill-session failed: ${errorForLog(err)}`);
     res.status(500).json({
       success: false,
       error: err instanceof Error ? err.message : "Internal error",

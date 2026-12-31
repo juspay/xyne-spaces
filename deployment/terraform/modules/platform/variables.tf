@@ -63,7 +63,6 @@ variable "app_secrets" {
     claw_auth_encryption_key         = string
     ysweet_auth                      = string
     ysweet_server_token              = string
-    transcription_agent_api_key      = string
     litellm_api_key                  = optional(string, "")
     hindsight_api_key                = optional(string, "")
     hindsight_llm_api_key            = optional(string, "")
@@ -82,9 +81,8 @@ variable "app_secrets" {
       length(var.app_secrets.jwt_secret) >= 32,
       length(var.app_secrets.zero_auth_secret) >= 32,
       length(var.app_secrets.zero_admin_password) >= 16,
-      length(var.app_secrets.transcription_agent_api_key) >= 32,
     ])
-    error_message = "jwt_secret, zero_auth_secret and transcription_agent_api_key need at least 32 characters; zero_admin_password at least 16."
+    error_message = "jwt_secret and zero_auth_secret need at least 32 characters; zero_admin_password at least 16."
   }
 
   validation {

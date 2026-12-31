@@ -8,6 +8,7 @@ export interface TransitCrypto {
   encrypt(key: TransitAesKey, iv: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
   decrypt(key: TransitAesKey, iv: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>, aad?: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
   sha256?(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array>;
+  verifyP256?(publicKey: Uint8Array<ArrayBuffer>, signature: Uint8Array<ArrayBuffer>, data: Uint8Array<ArrayBuffer>): Promise<boolean>;
 }
 
 export const webCryptoTransitCrypto: TransitCrypto = {

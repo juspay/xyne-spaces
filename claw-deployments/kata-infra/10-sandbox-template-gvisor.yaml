@@ -8,8 +8,7 @@
 # running pod where we can `kubectl exec -- nix run .#xyne-space-services`
 # and confirm the Nix services come up.
 #
-# postStart mirrors the workflow runner's SSH-wiring exactly so anyone who
-# already understands those pods understands this one. Differences from
+# The pod holds no git keys: git goes through git-gateway. Differences from
 # workflow runners: gvisor RuntimeClass, non-privileged enforced caps,
 # memory limit (gVisor REQUIRES it).
 #
@@ -36,14 +35,6 @@ spec:
       # just runs with default runc. Re-enable when gvisor's Nix
       # compatibility is fixed.
       automountServiceAccountToken: false
-
-      # fsGroup makes kubelet chgrp every Secret/ConfigMap volume to gid
-      # 1000 (nixuser's group), so the 0420 defaultMode lets nixuser read
-      # /tmp/ssh-keys/* and /tmp/attic/token via the group-read bit.
-      # Without this, the secret volumes are root:root and nixuser hits
-      # EACCES.
-      securityContext:
-        fsGroup: 1000
 
       # Service hostnames map to localhost. When these services run via
       # docker-compose they live on a compose network where each service
@@ -109,21 +100,6 @@ spec:
                   - key: sandbox.gke.io/runtime
                     operator: In
                     values: [gvisor]
-
-      volumes:
-        - name: ssh-key
-          secret:
-            defaultMode: 0420
-            secretName: bitbucket-ssh-key
-            items:
-              - { key: bitbucketPrivateKey, path: id_rsa }
-              - { key: known_hosts,         path: known_hosts }
-        - name: attic-token
-          secret:
-            defaultMode: 0400
-            secretName: attic-token
-            items:
-              - { key: token, path: token }
 
       containers:
         - name: workspace
@@ -206,14 +182,5 @@ spec:
             seccompProfile:
               type: RuntimeDefault
 
-          volumeMounts:
-            - mountPath: /tmp/ssh-keys
-              name: ssh-key
-              readOnly: true
-            - mountPath: /tmp/attic
-              name: attic-token
-              readOnly: true
-
           # No postStart — DNS is wired via the pod-level dnsPolicy/dnsConfig
-          # above (kubelet writes /etc/resolv.conf at pod creation), and SSH
-          # + attic login happen in entrypoint.sh.
+          # above (kubelet writes /etc/resolv.conf at pod creation).

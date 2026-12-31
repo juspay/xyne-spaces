@@ -434,9 +434,9 @@ function getS2SAutomationUrl(): string {
   return url.toString();
 }
 
-/** Proves Spaces is calling claw-auth (signed service assertion, no shared key). */
-function clawServiceHeaders(method: string, url: string): Record<string, string> {
-  return serviceAuthHeaders('xyne-claw-auth', method, url);
+/** Proves Spaces is calling claw-auth (signed service assertion, no shared key), with exactly `body` when it sends one. */
+function clawServiceHeaders(method: string, url: string, body?: string): Record<string, string> {
+  return serviceAuthHeaders('xyne-claw-auth', method, url, body);
 }
 
 export interface SynthesizedSpeechResult {
@@ -449,10 +449,11 @@ export async function synthesizeSpeech(payload: {
   voice?: string;
 }): Promise<SynthesizedSpeechResult> {
   const url = `${getClawBaseUrl()}/claw/api/v1/internal/tts`;
+  const body = JSON.stringify({ text: payload.text, ...(payload.voice ? { voice: payload.voice } : {}) });
   const response = await clawFetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('POST', url) },
-    body: JSON.stringify({ text: payload.text, ...(payload.voice ? { voice: payload.voice } : {}) }),
+    headers: { 'Content-Type': 'application/json', ...clawServiceHeaders('POST', url, body) },
+    body,
   });
   if (!response.ok) {
     const errorText = await response.text();
@@ -2631,6 +2632,8 @@ async function dispatchClawAgent(
     ...(req.allowedTools ? { allowedTools: req.allowedTools } : {}),
     ...notes.body,
   };
+  // A sealed value goes as the value it holds (the text, while nothing is encrypted).
+  const body = externalBody(payload);
   if (isEgressGatewayOn() && typeof task !== 'string') {
     // A sealed task is opened only by the egress gateway (claw-spaces target).
     let delivered: Awaited<ReturnType<typeof sendExternal>>;
@@ -2638,8 +2641,10 @@ async function dispatchClawAgent(
       delivered = await sendExternal({
         operation: `claw:${caller}`,
         inCluster: true,
-        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url), ...notes.headers } },
-        body: payload,
+        direct: { url, headers: { 'X-Source': 'XyneSpaces', ...clawServiceHeaders('POST', url, body), ...notes.headers } },
+        // As text, so what is sent is the string the headers sign.
+        body,
+        rawBody: true,
         workspaceId,
         timeoutMs: 30_000,
       });
@@ -2656,8 +2661,6 @@ async function dispatchClawAgent(
     }
     return { success: true, sessionId: delivery.sessionId ?? sessionId };
   }
-  // A sealed value goes as the value it holds (the text, while nothing is encrypted).
-  const body = externalBody(payload);
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2665,7 +2668,7 @@ async function dispatchClawAgent(
       headers: {
         'Content-Type': 'application/json',
         'X-Source': 'XyneSpaces',
-        ...clawServiceHeaders('POST', url),
+        ...clawServiceHeaders('POST', url, body),
         ...notes.headers,
       },
       body,
@@ -2960,6 +2963,7 @@ export async function forkClawConversation(params: {
   const { agentSlug, sourceConversationId, targetConversationId, userId, spacesWorkspaceId, deviceSignature } =
     params;
   const url = `${getClawBaseUrl()}/claw/api/v1/agent-chat/${encodeURIComponent(agentSlug)}/chat/${encodeURIComponent(sourceConversationId)}/fork`;
+  const body = JSON.stringify({ targetConversationId, deviceSignature });
   let res: globalThis.Response;
   try {
     res = await clawFetch(url, {
@@ -2967,9 +2971,9 @@ export async function forkClawConversation(params: {
       headers: {
         'Content-Type': 'application/json',
         ...extractUserIdHeader(userId, spacesWorkspaceId),
-        ...clawServiceHeaders('POST', url),
+        ...clawServiceHeaders('POST', url, body),
       },
-      body: JSON.stringify({ targetConversationId, deviceSignature }),
+      body,
       signal: AbortSignal.timeout(30_000),
     });
   } catch (err) {

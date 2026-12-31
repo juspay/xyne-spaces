@@ -55,7 +55,7 @@ export const OPERATION_MAP: Readonly<Record<string, OperationTarget>> = {
   'admin.listWorkspaceOrgs': { kind: 'query', name: 'workspaceOrganizations' },
   'admin.listAvailableOrgs': { kind: 'query', name: 'availableOrganizations' },
   'admin.updateWorkspace': { kind: 'mutator', name: 'workspace.update' },
-  'admin.createOrg': { kind: 'mutator', name: 'org.create' },
+  // 'admin.createOrg': { kind: 'mutator', name: 'org.create' },
   'admin.addOrgToWorkspace': { kind: 'mutator', name: 'workspaceOrg.add' },
   'admin.removeOrgFromWorkspace': { kind: 'mutator', name: 'workspaceOrg.remove' },
   'admin.listOrgMembers': { kind: 'query', name: 'getOrgMembers' },

@@ -15,10 +15,9 @@ import {
 } from '@/bypassAcl/canvasMigrationServices';
 import { writeCanvasEdit, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { syncCanvasVersionObject } from '@/services/canvasVersions';
-// getEncryptionProvider: no user token for the target workspace
-import { /* getEncryptionProvider, */ type CanvasBlobEnvelope } from '@/services/encryption';
+import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { redisService } from '@/services/redisService';
-import { /* canvasKeyOrgId, */ isEmptyDoc, withCanvasWriteLock } from '@/utils/canvasContentWriter';
+import { canvasKeyOrgId, isEmptyDoc, withCanvasWriteLock } from '@/utils/canvasContentWriter';
 import { docOf, liveItemsBelow } from '@xyne/transform/utils/canvas';
 import { logger } from '@/utils/logger';
 import { getServerEditor, YSWEET_XML_FRAGMENT, YSweetHttpError, ysweetCloseSessions, ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
@@ -235,10 +234,8 @@ async function migrateLegacy(kind: M1State, row: CanvasRow, step: Step) {
   await ysweetCloseSessions([], [row.id]);
 
   step.name = 'rebuild';
-  // no user token for the target workspace
-  // const enc = getEncryptionProvider();
   const ids = { workspaceId: row.workspaceId, canvasId: row.id };
-  // await enc.provisionEntity({ entityId: row.workspaceId, orgId: await canvasKeyOrgId(row.workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId: row.id });
+  await getEncryptionProvider().provisionEntity({ entityId: row.workspaceId, orgId: await canvasKeyOrgId(row.workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId: row.id });
   // the pinned plain snapshot goes to Enc as is; a clone copies its body, else `blocks` take its place.
   const { update } = await composeMigrationCanvas({
     ...ids,

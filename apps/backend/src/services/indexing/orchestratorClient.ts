@@ -80,9 +80,9 @@ export function buildInOrchestrator(job: IndexJob, row: DocFields): Promise<void
 }
 
 /**
- * `item` with the token of the work sending it (scopeTokenFor: the running job's, or one signed here for the job's or
- * scope's record; the request user's access token only when there is no record to sign for), which the orchestrator
- * passes on with every call the item makes. Throws when the item names another workspace than the job.
+ * `item` with the token of the work sending it (scopeTokenFor: the running job's, or one signed here for the
+ * workspace; the request user's access token only where nothing can be signed), which the orchestrator passes on
+ * with every call the item makes. Throws when the item names another workspace than the job.
  */
 function withScope<T extends IndexItem>(item: T, workspaceId: string | undefined): T {
   const scope = scopeTokenFor({ workspaceId: workspaceId || undefined, noUserToken: true });

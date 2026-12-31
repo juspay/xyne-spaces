@@ -1,18 +1,15 @@
 import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/services/edJws';
-import { tokenSignKey, tokenVerifyKey, verifyTokenWithPublicKey } from '@/services/tokenSignKey';
-import { formatParent, parseParent, type Parent } from '@/services/scopeParent';
+import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/services/tokenSignKey';
 
 /**
  * The backend's signed statement to the services it calls (header `x-scope-token`): which workspace (or
- * org) a request works in, who asks, which one record the work is for (`parent`), and optionally which
- * workspace login (`wsa`) it is for. The same header carries a user's own access token when the call
- * is made in that user's request (services/scopeHeaders.ts).
- * Only the deployment given TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
- * token their job was queued with, or one the backend derives from it for a child record
- * (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
+ * org) a request works in, who asks, and optionally which workspace login (`wsa`) it is for. The same
+ * header carries a user's own access token when the call is made in that user's request
+ * (services/scopeHeaders.ts).
+ * Only the deployment given SCOPE_TOKEN_SIGNING_KEY (the backend's API pods) can sign; workers carry the
+ * token their job was queued with (see queues/jobScopeHooks.ts, services/scopeHeaders.ts).
  *
- * A scope token has no expiry: it is bound to its `parent` instead, and the service it is sent to
- * checks that what the request touches belongs to that parent.
+ * A scope token expires SCOPE_TOKEN_TTL_SECONDS after it is signed.
  */
 export interface ScopeClaims {
   /** Who asks: `user:<id>`, `service`, or `job:<queue>` for queued work. */
@@ -20,11 +17,15 @@ export interface ScopeClaims {
   /** The workspace the work is for. Org routes name `oid`; a workspace token may name its org too. */
   wid?: string;
   oid?: string;
-  /** The record the work is for, `kind:id` (services/scopeParent.ts). Every scope token names one. */
-  parent: string;
   /** The workspace login (auth_session_workspace_access.id) the work is for: another user's, or no request's. */
   wsa?: string;
+  /** When it was signed and when it expires, seconds since 1970. */
+  iat: number;
+  exp: number;
 }
+
+/** How long a scope token is good for: 30 days, longer than a job waits in its queue. */
+export const SCOPE_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export type ScopeSigningKey = Ed25519Key;
 
@@ -33,9 +34,9 @@ export const SCOPE_TOKEN_HEADER = 'x-scope-token';
 /** Header `typ` of a scope token. */
 export const SCOPE_TOKEN_TYP = 'enc-scope';
 
-/** The key that signs scope tokens (services/tokenSignKey.ts); null where TOKEN_SIGNING_KEY is not set. */
+/** The key that signs scope tokens (services/tokenSignKey.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
 export function scopeSigningKey(): ScopeSigningKey | null {
-  return tokenSignKey();
+  return tokenSignKey('scope');
 }
 
 /** Whether this deployment can sign scope tokens. */
@@ -60,55 +61,49 @@ export type MintInput = {
   sub: string;
   wid?: string;
   oid?: string;
-  /** The record the work is for. Required. */
-  parent: Parent;
   wsa?: string;
 };
 
-/** A token for `input`. Throws without a parent or a workspace. */
+/** A token for `input`. Throws without a workspace. */
 export function mintScopeToken(input: MintInput): string {
   const signingKey = scopeSigningKey();
-  if (!signingKey) throw new ScopeTokenError('TOKEN_SIGNING_KEY is not set');
+  if (!signingKey) throw new ScopeTokenError('SCOPE_TOKEN_SIGNING_KEY is not set');
   if (!input.wid) throw new ScopeTokenError('A scope token needs a workspace');
-  if (!input.parent?.kind || !input.parent.id) throw new ScopeTokenError('A scope token needs a parent');
+  const iat = Math.floor(Date.now() / 1000);
   const claims: ScopeClaims = {
     sub: input.sub,
     ...(input.wid && { wid: input.wid }),
     ...(input.oid && { oid: input.oid }),
-    parent: formatParent(input.parent),
     ...(input.wsa && { wsa: input.wsa }),
+    iat,
+    exp: iat + SCOPE_TOKEN_TTL_SECONDS,
   };
   return signScopeToken(claims, signingKey);
 }
 
-/** The parent a scope token names, read without checking it; null for an access token or a malformed one. */
-export function scopeTokenParent(token: string): Parent | null {
-  const decoded = decodeJwsUnverified(token);
-  if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return null;
-  const parent = decoded.payload.parent;
-  return typeof parent === 'string' ? parseParent(parent) : null;
-}
-
-/** Whether this deployment can verify scope tokens: it holds TOKEN_SIGNING_KEY or TOKEN_VERIFY_KEY. */
+/** Whether this deployment can verify scope tokens: it holds SCOPE_TOKEN_SIGNING_KEY or SCOPE_TOKEN_VERIFY_KEY. */
 export function canVerifyScopeTokens(): boolean {
-  return tokenVerifyKey() !== null;
+  return tokenVerifyKey('scope') !== null;
 }
 
 /**
  * The claims of `token` when it is a scope token this backend signed (signature and `typ` checked with
- * the public half of TOKEN_SIGNING_KEY, or TOKEN_VERIFY_KEY where only that is set) and names a parent;
+ * the public half of SCOPE_TOKEN_SIGNING_KEY, or SCOPE_TOKEN_VERIFY_KEY where only that is set) and has not expired;
  * null otherwise, and where neither key is set.
  */
 export function verifyScopeToken(token: string): ScopeClaims | null {
-  const payload = verifyTokenWithPublicKey(token, SCOPE_TOKEN_TYP);
-  if (!payload || typeof payload.sub !== 'string' || typeof payload.parent !== 'string') return null;
+  const payload = verifySignedToken('scope', token, SCOPE_TOKEN_TYP);
+  if (!payload || typeof payload.sub !== 'string') return null;
+  const { iat, exp } = payload;
+  if (typeof iat !== 'number' || typeof exp !== 'number' || Math.floor(Date.now() / 1000) >= exp) return null;
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
   return {
     sub: payload.sub,
-    parent: payload.parent,
     ...(str(payload.wid) && { wid: str(payload.wid) }),
     ...(str(payload.oid) && { oid: str(payload.oid) }),
     ...(str(payload.wsa) && { wsa: str(payload.wsa) }),
+    iat,
+    exp,
   };
 }
 

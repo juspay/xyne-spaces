@@ -19,7 +19,7 @@ import { ChannelParticipantRepository } from '@/database/repositories/channelPar
 import { keepMentionsWithin } from '@/utils/mentionParser';
 import { ConversationParticipantRepository } from '@/database/repositories/conversationParticipantRepository';
 import { UserRepository } from '@/database/repositories/users';
-import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelScopeType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
+import { ConversationParticipation, MessageType, AttachmentEntityType, ChannelRole, VespaInsertionStatus, VespaOperationType, WorkspaceRole, buildInitialMessageMd } from '@xyne/shared';
 import { initialMessageMdTemplate, storedMessageContentTemplate, type ComposeInputs } from '@xyne/spec';
 import { derive, UnreadableString } from '@xyne/spec';
 import { enqueueRenditions, uploadFiles, UploadedFileResult } from '@/services/fileUploadService';
@@ -40,7 +40,6 @@ import { emitTicketCommented } from '@/automations/triggers/ticket-commented.tri
 import { emitMessageReceived } from '@/automations/triggers/message-received.trigger';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { buildUserQueryContext } from '@/utils/queryContext';
-import { processMeetLinksFromChatMessage } from '@/services/meetLinkService';
 import { channelsDeskTicketForConversation } from '@/bypassAcl/channelsDeskServices';
 import type { DbConversation, DbMessage } from '@/database/db';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
@@ -414,7 +413,7 @@ export class ConversationService {
     senderRole: string | undefined,
     channelId: string,
     workspaceId: string,
-  ): Promise<{ content: UnreadableString; mentionedUserIds: string[]; meetLinks: string[] }> {
+  ): Promise<{ content: UnreadableString; mentionedUserIds: string[] }> {
     const facts =
       (
         await readRowFacts(
@@ -428,7 +427,6 @@ export class ConversationService {
               groupIds: derive.groupIds,
               handles: derive.handles,
               emojiShortcodes: derive.emojiShortcodes,
-              meetLinks: derive.meetLinks,
             },
           },
           workspaceId,
@@ -453,7 +451,7 @@ export class ConversationService {
       : [];
     const stored = await composeSafe({ template: storedMessageContentTemplate, inputs: { content, emojis } }, { workspaceId });
     if (stored.unchanged) throw new Error('storedMessageContent: compose returned unchanged without a current value');
-    return { content: stored.value, mentionedUserIds: facts?.spanMentionUserIds ?? [], meetLinks: facts?.meetLinks ?? [] };
+    return { content: stored.value, mentionedUserIds: facts?.spanMentionUserIds ?? [] };
   }
 
   async createConversationWithMessage(params: CreateConversationWithMessageParams) {
@@ -675,28 +673,6 @@ export class ConversationService {
         error
       );
     });
-
-    if (
-      !suppressAutomations &&
-      !isBot &&
-      message.msgType === MessageType.USER &&
-      channel.workspaceId &&
-      channel.scopeType === ChannelScopeType.DEFAULT
-    ) {
-      void processMeetLinksFromChatMessage(
-        // Sealed content: its meet links (facts) stand in for the text.
-        typeof messageContent === 'string' ? messageContent : (sealed?.meetLinks ?? []).join(' '),
-        channel.workspaceId,
-        conversation.conversationId,
-        message.messageId,
-      ).catch(error => {
-        logger.error('[ConversationService] Failed to process meet links from new chat conversation', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          conversationId: conversation.conversationId,
-          messageId: message.messageId,
-        });
-      });
-    }
 
     // Update channel last activity
     await this.channelRepository.updateLastActivity(channelId);
@@ -932,28 +908,6 @@ export class ConversationService {
         error
       );
     });
-
-    if (
-      !suppressAutomations &&
-      !isBot &&
-      message.msgType === MessageType.USER &&
-      channel?.workspaceId &&
-      channel.scopeType === ChannelScopeType.DEFAULT
-    ) {
-      void processMeetLinksFromChatMessage(
-        // Sealed content: its meet links (facts) stand in for the text.
-        typeof messageContent === 'string' ? messageContent : (sealed?.meetLinks ?? []).join(' '),
-        channel.workspaceId,
-        conversationId,
-        message.messageId,
-      ).catch(error => {
-        logger.error('[ConversationService] Failed to process meet links from chat reply', {
-          error: error instanceof Error ? error.message : 'Unknown error',
-          conversationId,
-          messageId: message.messageId,
-        });
-      });
-    }
 
     // Create child conversation if replyBroadcast is true (similar to mutator logic)
     if (replyBroadcast && childConversationId) {

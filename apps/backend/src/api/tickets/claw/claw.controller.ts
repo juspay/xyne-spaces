@@ -46,12 +46,13 @@ const invalidBodyWithDetails = (issues: z.core.$ZodIssue[]) =>
 const COUNTS_FAILED = { error: 'Failed to fetch Kanban counts' };
 
 /** POST /tickets/claw/kanban/counts: counts per column for the active view, filters and grouping. */
-export const clawKanbanCounts = controller(api.tickets.claw.kanbanCounts, { invalidRequest: invalidBodyWithDetails }, async ({ body, user }) => {
+export const clawKanbanCounts = controller(api.tickets.claw.kanbanCounts, { invalidRequest: invalidBodyWithDetails, rateLimit: 'kanbanCounts' }, async ({ body, user }) => {
   const workspaceId = user?.workspaceId;
   if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
   try {
     return await getKanbanCounts({ ...body, workspaceId, currentUserId: user?.id });
   } catch (error) {
+    if (error instanceof ContractError) throw error;
     logger.error('[KanbanTicketController] Failed to fetch Kanban counts:', error);
     throw new ContractError(500, COUNTS_FAILED);
   }

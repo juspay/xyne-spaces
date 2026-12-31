@@ -19,6 +19,7 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import type { Request, Response, NextFunction } from 'express';
 import { currentJobWorkspace, JobWorkspaceError } from './jobWorkspace';
+import { scopeCompat } from '@/utils/scopeCompat';
 
 /**
  * Who is asking. Exactly one per context, ordered by privilege.
@@ -80,7 +81,8 @@ const storage = new AsyncLocalStorage<CtxSource>();
 function checkJobWorkspace(workspaceId: string, outer: CtxSource | undefined, opener: string): void {
   const pin = currentJobWorkspace();
   if (!pin || workspaceId === pin.workspaceId || outer?.crossWorkspace) return;
-  throw new JobWorkspaceError(pin, workspaceId, opener);
+  // SCOPE-COMPAT: the scope opens, as it did before a job's token named its workspace.
+  scopeCompat('job-other-workspace', pin.queue, () => new JobWorkspaceError(pin, workspaceId, opener));
 }
 
 /** A scope opened inside an asSystem block keeps its mark, so what it calls may cross workspaces too. */

@@ -443,6 +443,7 @@ export class CollectionRepository {
         storageKey: string;
         relativePath: string;
         mimeType: string | null;
+        size: number;
     }>> {
         const allFolders = await this.findFolderTree(folderId, workspaceId);
 
@@ -461,7 +462,7 @@ export class CollectionRepository {
             .map(item => {
                 const att = attachmentMap.get(item.id)!;
                 if (item.collectionId === folderId) {
-                    return { id: item.id, name: item.name, storageKey: att.url, mimeType: att.mimetype, relativePath: item.name };
+                    return { id: item.id, name: item.name, storageKey: att.url, mimeType: att.mimetype, size: att.size, relativePath: item.name };
                 }
 
                 const parts: string[] = [];
@@ -471,7 +472,7 @@ export class CollectionRepository {
                     current = current.parentId ? folderById.get(current.parentId) : undefined;
                 }
                 parts.push(item.name);
-                return { id: item.id, name: item.name, storageKey: att.url, mimeType: att.mimetype, relativePath: parts.join('/') };
+                return { id: item.id, name: item.name, storageKey: att.url, mimeType: att.mimetype, size: att.size, relativePath: parts.join('/') };
             });
     }
 

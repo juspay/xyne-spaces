@@ -4,7 +4,9 @@ import { ToolResultError } from "xyne-claw-shared/mcp/shape";
 const runApprovedMcpWrite = vi.fn(async (_write: Record<string, unknown>) => ({ result: { content: "created #8" } }));
 
 const applyAgentToolAction = vi.fn();
+const logged = vi.hoisted(() => vi.fn());
 
+vi.mock("../logger.js", () => ({ createLogger: () => ({ info: logged, warn: logged, error: logged, debug: logged }) }));
 vi.mock("../db.js", () => ({ prisma: {} }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
 vi.mock("./credentials-loader.js", () => ({ AMBIENT_USER_CREDENTIAL_SERVER_TYPES: new Set(["xyne-spaces"]) }));
@@ -34,6 +36,12 @@ const action = { serverType: "github", tool: "create_issue", params: { title: "t
 beforeEach(() => vi.clearAllMocks());
 
 describe("executeWriteAction", () => {
+  it("logs a failed tool by its error's kind and status, not by its reply", async () => {
+    runApprovedMcpWrite.mockRejectedValueOnce(new ToolResultError('GitHub API 422: {"message":"a zebra"}'));
+    expect(await executeWriteAction(action, { agentSlug: "triage" }, { proof: { deviceSignature: "sig" } })).toMatchObject({ ok: false });
+    expect(logged).toHaveBeenCalledWith("github/create_issue failed for claw-user-1: ToolResultError 422");
+  });
+
   it("runs a stored connection's write on the agent and subagent it was queued for", async () => {
     const result = await executeWriteAction(action, { agentSlug: "triage", agentOrgId: "org-1" }, { proof: { deviceSignature: "sig" } });
     expect(result).toEqual({ ok: true, content: "created #8" });

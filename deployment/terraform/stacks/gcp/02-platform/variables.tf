@@ -169,7 +169,6 @@ variable "app_secrets" {
     claw_auth_encryption_key         = string
     ysweet_auth                      = string
     ysweet_server_token              = string
-    transcription_agent_api_key      = string
     litellm_api_key                  = optional(string, "")
     hindsight_api_key                = optional(string, "")
     hindsight_llm_api_key            = optional(string, "")

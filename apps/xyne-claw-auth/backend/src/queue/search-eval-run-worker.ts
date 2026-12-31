@@ -12,6 +12,7 @@
  * needs a userId value, and xyne-claw-auth's internal userId is JIT-mirrored
  * to equal the Spaces one.
  */
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { Worker, type Job } from "bullmq";
 import { redisService } from "../redis.js";
 import { openJob, withJobData, type SealedJob } from "./sealed-job.js";
@@ -132,26 +133,9 @@ async function runJob(job: Job<SealedJob>, data: SearchEvalRunJobData): Promise<
         ...(rankProfileInputs ? { rankProfileInputs } : {}),
       });
 
-      // Human-readable dump of the exact request + generated YQL for this query,
-      // so every case (permission mode × type × date filter) can be eyeballed
-      // and confirmed directly from the log rather than inferred from hit/miss.
+      // The query and its generated YQL are on the row (`debug`), not in the log.
       const debugPayloads = extractDebugPayloads(resp);
-      const yqlBlock = debugPayloads.length > 0
-        ? debugPayloads.map((p) => `  [${p.stage}]\n${p.yql.split("\n").map((l) => `    ${l}`).join("\n")}`).join("\n")
-        : "  (no YQL captured)";
-      log.info(
-        [
-          "",
-          "═══════════════════════════════════════════════════════════",
-          `[search-eval-run] query ${row.id}`,
-          `  permissionMode: ${permissionMode}`,
-          `  type:           ${typeParam ?? "(all types)"}`,
-          `  before:         ${beforeParam ?? "(none)"}`,
-          "  YQL:",
-          yqlBlock,
-          "═══════════════════════════════════════════════════════════",
-        ].join("\n"),
-      );
+      log.info(`[search-eval-run] query ${row.id}: permissionMode=${permissionMode} type=${typeParam ?? "all"} before=${beforeParam ?? "none"} stages=${debugPayloads.map((p) => p.stage).join(",") || "none"}`);
 
       const results = extractResults(resp).slice(0, DEBUG_FETCH_LIMIT);
 
@@ -215,7 +199,7 @@ export function initSearchEvalRunWorker(): Worker<SealedJob> {
     concurrency: 2,
   });
   worker.on("failed", (job, err) => {
-    log.error(`[search-eval-run] job ${job?.id} failed:`, err instanceof Error ? err.message : err);
+    log.error(`[search-eval-run] job ${job?.id} failed:`, errorForLog(err));
     const data = openJob<SearchEvalRunJobData>(QUEUE_NAME, job);
     if (data) void markFailed(data).catch((e: unknown) => log.warn(`[search-eval-run] could not mark ${data.runId} failed:`, e));
   });

@@ -5,7 +5,7 @@ import { getAllUserGroups } from '../../../apps/core/userGroupUtils';
 import { notFoundOr500 } from '../people.helpers';
 
 /** GET /apps/usergroups/list */
-export const listUserGroups = controller(api.apps.usergroups.list, { checks: { permission: appPermission('usergroups:read') }, parent: 'none' }, async () => {
+export const listUserGroups = controller(api.apps.usergroups.list, { checks: { permission: appPermission('usergroups:read') } }, async () => {
   try {
     return await getAllUserGroups();
   } catch (error) {

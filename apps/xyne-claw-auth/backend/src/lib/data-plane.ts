@@ -34,13 +34,13 @@ import { createLogger } from "../logger.js";
 import type { RunFile } from "./run-files.js";
 import { errMsg } from "./errors.js";
 import type { PasskeyProof } from "./passkey-proof.js";
-import { serviceAuthHeaders } from "./service-assertion.js";
+import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from "./service-assertion.js";
 import { ENCRYPTION_SCOPE_TOKEN_HEADER, MAX_RUN_CREDENTIALS, runEncryptionScopeToken } from "./encryption-scope-token.js";
 import type { ProviderConfig } from "./agent-provider-config.js";
 import { runtimeKey } from "./providers.js";
 import { credentialClaim, credentialHandle, type CredentialScope } from "./provider-credential-scope.js";
 import { mintEncryptionScopeToken, signedRequestScopeToken } from "./encryption-scope-token.js";
-import type { DispatchRequest } from "xyne-claw-shared/mcp/protocol";
+import { bodyHash, type DispatchRequest } from "xyne-claw-shared/mcp/protocol";
 import { keepBotNote } from "./bot-notes.js";
 import { getAgentBotAuth } from "./spaces-bot.js";
 import { readNote, signNote } from "./session-note.js";
@@ -204,8 +204,9 @@ export class DataPlaneError extends Error {
     message: string,
     /** The data plane's own reason (its reply's `error`), e.g. "no-passkey". */
     readonly reason?: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "DataPlaneError";
   }
 }
@@ -234,6 +235,16 @@ const slowReplies = (): Agent => (slow ??= new Agent({ headersTimeout: 0 }));
 const AnyObject = z.record(z.string(), z.unknown());
 const ErrorReply = z.object({ error: z.string() });
 
+/** A JSON POST to `path`, signed for exactly this body: the data plane refuses claw-auth's call without that. */
+function signedPost(path: string, body: Record<string, unknown>, headers: Record<string, string> = {}): { method: "POST"; headers: Record<string, string>; body: string } {
+  const sent = JSON.stringify(body);
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json", [SERVICE_ASSERTION_HEADER]: signServiceAssertion("xyne-claw-data-plane", "POST", path, { bh: bodyHash(sent) }), ...headers },
+    body: sent,
+  };
+}
+
 /** POST `body` to the data plane and parse its JSON reply with `schema` (502 when it doesn't fit). */
 async function call<S extends z.ZodType>(
   path: string,
@@ -248,15 +259,13 @@ async function call<S extends z.ZodType>(
     res = await internalFetch(
       `${CONFIG.clawDataPlaneUrl}${path}`,
       {
-        method: "POST",
-        headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path), ...headers },
-        body: JSON.stringify(body),
+        ...signedPost(path, body, headers),
         dispatcher: slowReplies(),
       } as unknown as RequestInit,
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
     );
   } catch (err) {
-    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`);
+    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`, undefined, { cause: err });
   }
   const json: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -772,7 +781,7 @@ export async function fileBytes(file: { runId: string; ref: string }, max: numbe
   const path = "/v1/files/bytes";
   const res = await internalFetch(
     `${CONFIG.clawDataPlaneUrl}${path}`,
-    { method: "POST", headers: { "content-type": "application/json", ...serviceAuthHeaders("xyne-claw-data-plane", "POST", path) }, body: JSON.stringify(file) },
+    signedPost(path, file),
     { timeoutMs: FILE_TIMEOUT_MS, maxResponseBytes: max },
   );
   if (!res.ok) throw new DataPlaneError(res.status, `data plane: ${path} ${res.status}`);

@@ -1,6 +1,7 @@
 import { AuthProvider } from '@xyne/shared';
 import {
   findMeetTranscriptCallInWorkspace,
+  meetTranscriptOptedInInWorkspace,
   processMeetTranscriptAsOwner,
   storeMeetTranscriptAsOwner,
 } from '@/bypassAcl/meetTranscriptServices';
@@ -30,7 +31,6 @@ import {
 import { noteTakerTranscriptService } from '@/services/noteTakerTranscriptService';
 import type { GoogleAccessToken } from '@/services/googleCalendarApi';
 import { redisService } from '@/services/redisService';
-import { runWithScopeParent } from '@/services/scopeContext';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { sealedTranscriptDocumentTemplate, type UnreadableString } from '@xyne/spec';
 import { logger } from '@/utils/logger';
@@ -233,13 +233,18 @@ class MeetTranscriptService {
     return [...pick(starting, true, 'enable'), ...pick(live, false, 'capture'), ...pick(ended, null, 'save')];
   }
 
-  /** One job of the pass, for the Call it names, re-read in the Call's workspace. True when it did something. */
+  /**
+   * One job of the pass, for the Call it names, re-read in the Call's workspace. The pass's filters hold here as
+   * well: the organiser has opted in, and `enable` is for the organiser's own meeting, `capture` for an attendee's.
+   * True when it did something.
+   */
   async runJob({ action, callId, workspaceId }: MeetTranscriptJob): Promise<boolean> {
     if (!this.enabled) return false;
     const call = await findMeetTranscriptCallInWorkspace(callId, workspaceId);
-    if (!call) return false;
-    if (action === 'enable') return await this.enableTranscription(call);
-    if (action === 'capture') return await this.captureLiveConference(call);
+    if (!call || !(await meetTranscriptOptedInInWorkspace(call.createdByUserId, workspaceId))) return false;
+    const organiser = organisesMeeting(call);
+    if (action === 'enable') return organiser && (await this.enableTranscription(call));
+    if (action === 'capture') return !organiser && (await this.captureLiveConference(call));
     return await this.saveTranscript(call);
   }
 
@@ -253,14 +258,11 @@ class MeetTranscriptService {
     return runInRequestContext(identityRequest(identity), fn);
   }
 
-  /** The organiser's Google Calendar access token and the source that holds it. */
-  private async accessTokenFor(
-    call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>,
-  ): Promise<{ accessToken: GoogleAccessToken; sourceId: string } | null> {
+  private async accessTokenFor(call: Pick<MeetTranscriptCall, 'createdByUserId' | 'workspaceId'>): Promise<GoogleAccessToken | null> {
     const sourceId = await this.asOrganiser(call, () => findGoogleCalendarSourceId(call.createdByUserId));
     if (!sourceId) return null;
     const credentials = await getCalendarCredentialsBySourceId(sourceId, AuthProvider.GOOGLE);
-    return credentials ? { accessToken: credentials.accessToken, sourceId } : null;
+    return credentials?.accessToken ?? null;
   }
 
   /** Turns Meet's automatic transcription on for one upcoming meeting. True when it did. */
@@ -271,14 +273,12 @@ class MeetTranscriptService {
     if (!(await redisService.set(enableKey(call.id), 'trying', 5 * 60, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code };
     try {
-      const google = await this.accessTokenFor(call);
-      if (!google) {
+      const accessToken = await this.accessTokenFor(call);
+      if (!accessToken) {
         logger.warn(`${TAG} enable_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
-        enableMeetAutoTranscription(google.accessToken, call.workspaceId, code),
-      );
+      await enableMeetAutoTranscription(accessToken, call.workspaceId, code);
       await redisService.set(enableKey(call.id), 'on', 6 * 3600);
       logger.info(`${TAG} transcription_enabled`, log);
       return true;
@@ -315,15 +315,12 @@ class MeetTranscriptService {
     if (!(await redisService.set(captureKey(call.id), 'checking', CAPTURE_EVERY_SECONDS, true))) return false;
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, role: 'attendee' };
     try {
-      const google = await this.accessTokenFor(call);
-      if (!google) {
+      const accessToken = await this.accessTokenFor(call);
+      if (!accessToken) {
         logger.warn(`${TAG} capture_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      const space = await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
-        getMeetSpace(google.accessToken, call.workspaceId, code),
-      );
-      const record = space.activeConference?.conferenceRecord;
+      const record = (await getMeetSpace(accessToken, call.workspaceId, code)).activeConference?.conferenceRecord;
       if (!record) return false;
       const added = await redisService.sadd(recordsKey(call.id), record);
       await redisService.expire(recordsKey(call.id), RECORDS_TTL_SECONDS);
@@ -355,16 +352,14 @@ class MeetTranscriptService {
 
     const log = { callId: call.id, userId: call.createdByUserId, meetingCode: code, tries: tries + 1, role: organiser ? 'organiser' : 'attendee' };
     try {
-      const google = await this.accessTokenFor(call);
-      if (!google) {
+      const accessToken = await this.accessTokenFor(call);
+      if (!accessToken) {
         logger.warn(`${TAG} fetch_skipped`, { ...log, reason: 'no_google_connection' });
         return false;
       }
-      const result = await runWithScopeParent({ kind: 'source', id: google.sourceId }, () =>
-        organiser
-          ? fetchMeetTranscript(google.accessToken, call.workspaceId, code, call)
-          : fetchMeetTranscriptByRecords(google.accessToken, call.workspaceId, recordNames, call),
-      );
+      const result = organiser
+        ? await fetchMeetTranscript(accessToken, call.workspaceId, code, call)
+        : await fetchMeetTranscriptByRecords(accessToken, call.workspaceId, recordNames, call);
       if (result.state === 'waiting') {
         logger.info(`${TAG} not_ready`, { ...log, reason: result.reason });
         return false;

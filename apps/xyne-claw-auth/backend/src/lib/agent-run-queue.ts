@@ -1,3 +1,4 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { prisma } from "../db.js";
 import { runAs } from "../acl/principal.js";
 import { servicePrincipal } from "../acl/identity.js";
@@ -283,7 +284,7 @@ async function dispatchNext(agentKey: string): Promise<boolean> {
     return false;
   }
   log.error(
-    `dropped queued run agent=${agentKey} session=${run.sessionId} status=${outcome.status} body=${JSON.stringify(outcome.body).slice(0, 200)}`,
+    `dropped queued run agent=${agentKey} session=${run.sessionId} status=${outcome.status} reply=${replyForLog(JSON.stringify(outcome.body))}`,
   );
   const { error } = replyOf(outcome);
   // Not waited for: a slow callback would hold back the agent's other queued runs.

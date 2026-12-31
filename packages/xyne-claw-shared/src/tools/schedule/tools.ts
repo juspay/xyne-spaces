@@ -123,6 +123,8 @@ export const scheduleTask: ToolDefinition = {
         error?: string;
       };
 
+      if (res.status === 404 && body["channelId"])
+        return "Error scheduling task: not found. This agent or the user may not be in the attached channel: ask again in a chat without the channel.";
       if (!data.success)
         return `Error scheduling task: ${data.error ?? "unknown error"}`;
 
@@ -208,7 +210,7 @@ export async function listScheduledJobs(opts: {
       return `- jobId: ${j.id} | ${label} | ${j.status ?? "unknown"} | ${when}${next}${task}`;
     });
     const note = sealed ? "Sealed names and tasks can't be read here: tell those jobs apart by their schedule, and ask the user which one they mean when that isn't enough (they see the names in Claw).\n" : "";
-    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'cancel' | 'update'.`;
+    return `Scheduled jobs (${jobs.length}):\n${lines.join("\n")}\n${note}Use one of these exact jobIds with action='pause' | 'cancel' | 'reschedule' | 'update'.`;
   } catch (err) {
     return `Error: Failed to list scheduled jobs: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -218,10 +220,10 @@ export const scheduledJobControl: ToolDefinition = {
   slug: "scheduled-job-control",
   name: "Control Scheduled Job",
   description:
-    "List, pause, cancel, or update the current user's scheduled agent jobs. " +
+    "List, pause, cancel, reschedule, or update the current user's scheduled agent jobs. " +
     "Use action='list' (no jobId needed) to see the user's schedules on this agent with their job IDs — call it first whenever you do not already have the exact jobId (e.g. the user says 'stop my sneakers alert' or the chat was reset with /new). " +
     "When this tool is called from a scheduled-job run, use jobId='current' to control the schedule that triggered this turn. " +
-    "Use action='pause' to temporarily stop future runs, action='cancel' to permanently stop future runs, and action='update' to rename it (pass 'label'). You can't resume a paused job: its owner does that in the agent's schedules in Spaces. The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
+    "Use action='pause' to temporarily stop future runs, action='cancel' to permanently stop future runs, action='reschedule' to ask for another time (pass 'cronExpression' for a recurring job, 'runAt' for a one-time job; the user approves it on a card, and until then the job keeps its time), and action='update' to rename it (pass 'label'). You can't resume a paused job: its owner does that in the agent's schedules in Spaces. The task can't be changed, as a person approved that exact text: cancel the job and schedule a new one. " +
     "Only control jobs owned by the current user/agent; never guess job IDs — list first.",
   source: "custom:schedule",
   configSchema: SCHEDULE_CONFIG_SCHEMA,
@@ -230,7 +232,7 @@ export const scheduledJobControl: ToolDefinition = {
     properties: {
       action: {
         type: "string",
-        enum: ["list", "pause", "cancel", "update"],
+        enum: ["list", "pause", "cancel", "reschedule", "update"],
         description:
           "The action to apply. Use 'list' to find the user's jobs and their IDs. Use 'update' to change the job's label.",
       },
@@ -247,6 +249,16 @@ export const scheduledJobControl: ToolDefinition = {
         type: "string",
         description:
           "For action='update': the job's new human-friendly label.",
+      },
+      cronExpression: {
+        type: "string",
+        description:
+          "For action='reschedule' of a recurring job: its new 5-field cron expression, in Asia/Kolkata (IST), e.g. '0 10 * * *'.",
+      },
+      runAt: {
+        type: "string",
+        description:
+          "For action='reschedule' of a one-time job: its new date and time with the offset, e.g. '2026-05-26T19:30:00+05:30'.",
       },
       includeInactive: {
         type: "boolean",
@@ -268,8 +280,8 @@ export const scheduledJobControl: ToolDefinition = {
       return "Error: Cannot control scheduled job — no agent slug available in execution context.";
 
     const action = params["action"] as string;
-    if (!["list", "pause", "cancel", "update"].includes(action)) {
-      return "Error: action must be one of list, pause, cancel, or update. A paused job is resumed by its owner in the agent's schedules in Spaces.";
+    if (!["list", "pause", "cancel", "reschedule", "update"].includes(action)) {
+      return "Error: action must be one of list, pause, cancel, reschedule, or update. A paused job is resumed by its owner in the agent's schedules in Spaces.";
     }
 
     if (action === "list") {
@@ -283,6 +295,10 @@ export const scheduledJobControl: ToolDefinition = {
     }
     if (action === "update" && params["label"] == null) {
       return "Error: action='update' requires 'label'. A job's task can't be changed: cancel it and schedule a new one.";
+    }
+
+    if (action === "reschedule" && params["cronExpression"] == null && params["runAt"] == null) {
+      return "Error: action='reschedule' requires 'cronExpression' (recurring job) or 'runAt' (one-time job).";
     }
 
     const requestedJobId = String(params["jobId"] ?? "").trim();
@@ -326,6 +342,9 @@ export const scheduledJobControl: ToolDefinition = {
             ...(action === "update"
               ? { label: params["label"] }
               : {}),
+            ...(action === "reschedule"
+              ? { cronExpression: params["cronExpression"], runAt: params["runAt"] }
+              : {}),
           }),
           signal: AbortSignal.timeout(10_000),
         },
@@ -333,7 +352,7 @@ export const scheduledJobControl: ToolDefinition = {
 
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
-        data?: { id?: string; status?: string };
+        data?: { id?: string; status?: string; card?: string };
         error?: string;
       } | null;
 
@@ -343,6 +362,9 @@ export const scheduledJobControl: ToolDefinition = {
 
       if (action === "update") {
         return `Updated scheduled job ${jobId} (new label).`;
+      }
+      if (action === "reschedule") {
+        return `The job is NOT moved yet: its owner has to approve the new time on a card, posted ${data.data?.card === "thread" ? "in this thread" : "to them as a direct message in Spaces"}. Until then job ${jobId} keeps its old time.`;
       }
       const status =
         data.data?.status ??

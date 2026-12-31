@@ -172,6 +172,13 @@ export class AuthMiddleware {
         this.reject(res, 'TOKEN_INVALID', 'Token payload is invalid');
         return;
       }
+      // A Bearer session is the SDK's, minted for an auth session of its own. One that names no
+      // session (`sid`) could not be revoked, so it is refused.
+      if (bearer && !payload.sid) {
+        logger.warn(`${logPrefix} Bearer session names no auth session`, { tokenPreview });
+        this.reject(res, 'TOKEN_INVALID', 'This session cannot be revoked; sign in again');
+        return;
+      }
       await this.admit(req, res, next, payload, this.reissueLegacy(req, res, payload, token, !!bearer));
     } catch (error) {
       logger.error(`${logPrefix} Authentication error`, {

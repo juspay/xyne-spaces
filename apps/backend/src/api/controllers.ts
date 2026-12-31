@@ -77,7 +77,7 @@ export { lotusConfig, lotusConfigs } from '@/api/lotus-config/lotus-config.contr
 export { addReaction, getMessageReactions, getMessagesReactions, removeReaction, toggleReaction } from '@/api/messages/reactions.controller';
 export { clawMessage, clawMessageCount, clawMessages } from '@/api/messages/claw/claw.controller';
 export { dismiss, getPreferences, listNotifications, markAllRead, markRead, queueStats, registerMobilePushToken, sendTest, subscribe, unreadCount, unregisterMobilePushToken, unsubscribe, updatePreferences } from '@/api/notifications/notifications.controller';
-export { addMember, getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
+export { getOrganization, listOrganizations, removeMember, updateMemberRole } from '@/api/organizations/organizations.controller';
 export { decisionDrafts, listWorkspaceDecisions, trace, why, xorTry } from '@/api/proactivity/proactivity.controller';
 export { createProject } from '@/api/projects/projects.controller';
 export { clawListProjects, clawProjectMembers } from '@/api/projects/claw/claw.controller';
@@ -99,7 +99,6 @@ export {
   clawMySavedViews,
   clawMyScheduledMessages,
 } from '@/api/users/claw/claw.controller';
-export { transcribe } from '@/api/voice-input/voice-input.controller';
 export { ttsSynthesize, ttsVoices } from '@/api/tts/tts.controller';
 export { listChannelAgents } from '@/api/xyne-ai/xyne-ai.controller';
 export { getFallbackConfig, setFallbackConfig, zeroPush, zeroPushFallback, zeroQuery, zeroQueryFallback } from '@/api/zero/zero.controller';
@@ -238,7 +237,6 @@ export { otherUserCallParticipants, otherUserScheduledCalls } from '@/api/calls/
 export { declineCall, deleteCallRecording, endCallForAll, getCallChatHistory, getCallParticipants, getOrCreateNotesCanvas, hideCall, inviteUsers, listCallRecordings, muteAllParticipants, muteParticipant, processTranscript, renameCallRecording, sealedTranscript, startCallRecording, stopCallRecording, translateTranscript, updateCallLabels, updateMeetingStatus, updateRingStatus } from '@/api/calls/call/call.controller';
 export { cancelScheduledCall, updateScheduledCall } from '@/api/calls/call/scheduled.controller';
 export { removeCallParticipant, setGuestKeyBox, setHostControls, setTranscriptDisposition, setTranscriptionState } from '@/api/calls/call/host-controls.controller';
-// export { meetCallback } from '@/api/meet/meet.controller'; DISABLED (go-live fa30d7-10): re-enable with its contract.
 export { addCanvasLabels, canvasLabels, canvasLabelSuggestions, canvasMentions, createCanvas, removeCanvasLabels, uploadCanvasAttachment, saveCanvasVersionRoute, canvasVersionContent } from '@/api/canvas/canvas.controller';
 export { canvasMarkdownRead, canvasMarkdownUpdate } from '@/controllers/canvasController';
 export { listDeskMetricsDesks } from '@/api/desk-metrics/desk-metrics.controller';
@@ -256,7 +254,8 @@ export { bitbucketWebhook, githubWorkspaceWebhook, qaAlertsWebhook } from '@/api
 export { livekitWebhook } from '@/api/livekit/livekit.controller';
 export { googleCalendarWebhook, microsoftCalendarWebhook } from '@/api/calendar/webhooks/webhooks.controller';
 export { automationWebhookTrigger } from '@/api/automation-webhooks/automation-webhooks.controller';
-export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
+// Disabled: join requests.
+// export { communityJoin, communityJoinRequests, communityReviewJoinRequest, listJoinRequests, requestJoinWorkspace, reviewJoinRequestRoute } from '@/api/join-requests/join-requests.controller';
 export { canvasContentKey, canvasOpen, ysweetValidateLegacy } from '@/api/ysweet/ysweet.controller';
 export { listFormFieldValues } from '@/api/form-field-values/form-field-values.controller';
 export { convertOfficeToPdf } from '@/api/office-conversion/office-conversion.controller';

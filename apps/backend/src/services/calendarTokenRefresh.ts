@@ -23,7 +23,6 @@ import {
 } from '@/database/repositories/externalSourceRepository';
 import { config } from '@/config/env';
 import { refreshGoogleAccessToken } from '@/services/googleOAuth';
-import { runWithScopeParent } from '@/services/scopeContext';
 
 const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 const TOKEN_REFRESH_RETRY_DELAY_MS = 500;
@@ -75,11 +74,9 @@ async function fetchTokenWithRetry(url: string, initFactory: () => RequestInit):
 /** A Google access token through the gateway: back sealed. */
 async function refreshGoogleToken(
   refreshToken: CalendarToken,
-  source: { id: string; workspaceId: string },
+  workspaceId: string,
 ): Promise<{ accessToken: UnreadableString; accessTokenExpiry: Date | undefined }> {
-  const refreshed = await runWithScopeParent({ kind: 'source', id: source.id }, () =>
-    refreshGoogleAccessToken(refreshToken, source.workspaceId),
-  );
+  const refreshed = await refreshGoogleAccessToken(refreshToken, workspaceId);
   if (!refreshed.accessToken) throw new Error('Google token refresh returned no access token');
   return { accessToken: refreshed.accessToken, accessTokenExpiry: refreshed.accessTokenExpiry };
 }
@@ -290,7 +287,7 @@ export async function getCalendarCredentialsBySourceId(
         });
         let refreshed: { accessToken: CalendarToken; accessTokenExpiry: Date | undefined };
         if (provider === AuthProvider.GOOGLE) {
-          refreshed = await refreshGoogleToken(refreshToken, source);
+          refreshed = await refreshGoogleToken(refreshToken, source.workspaceId);
         } else {
           if (typeof refreshToken !== 'string') throw new Error('Microsoft calendar refresh token is not text');
           refreshed = await refreshMicrosoftToken(refreshToken);

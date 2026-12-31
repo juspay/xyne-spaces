@@ -93,9 +93,9 @@ export const ARG_PARSERS: Readonly<Record<string, ArgsParser>> = {
   'admin.updateWorkspace': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),
-  'admin.createOrg': (args): ParsedArgs => ({
-    args: { ...args, timestamp: now() },
-  }),
+  // 'admin.createOrg': (args): ParsedArgs => ({
+    // args: { ...args, timestamp: now() },
+  // }),
   'admin.addOrgToWorkspace': (args): ParsedArgs => ({
     args: { ...args, timestamp: now() },
   }),

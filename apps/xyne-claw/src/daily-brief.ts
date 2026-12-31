@@ -182,7 +182,7 @@ export function buildEmitBriefTool(
 
       ref.value = value;
       log.info(
-        `[emit-brief] accepted for="${value.generated_for}" date=${value.date} lines: needs=${value.what_needs_you.length} overdue=${value.overdue.length} waiting=${value.waiting_on_others.length} assigned=${value.assigned_to_you.length} schedule=${value.todays_schedule.length}`,
+        `[emit-brief] accepted date=${/^\d{4}-\d\d-\d\d$/.test(value.date) ? value.date : "other"} lines: needs=${value.what_needs_you.length} overdue=${value.overdue.length} waiting=${value.waiting_on_others.length} assigned=${value.assigned_to_you.length} schedule=${value.todays_schedule.length}`,
       );
 
       try {

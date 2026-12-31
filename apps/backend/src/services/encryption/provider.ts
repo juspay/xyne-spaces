@@ -272,7 +272,7 @@ const provider: EncryptionProvider = {
 
   async getTransitClientManifest(
     _params: { tag: string } & TransitCaller,
-  ): Promise<{ clientManifest: string } | null> {
+  ): Promise<{ clientManifest: string; signature?: string } | null> {
     if (!config.enc.enableDbEncryption) return null;
     return unsupported('getTransitClientManifest');
   },

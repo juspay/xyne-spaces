@@ -2,24 +2,21 @@
  * The headers that say which workspace an internal service call is for: one token in `x-scope-token`.
  *
  * 1. Inside a job or an internal hop (`runWithJobScope`), the token it carries, in every process: a call for
- *    another workspace than the token's throws. A call that names another record (`target.parent`) than the
- *    running scope token's gets a token for that record instead, in the token's workspace: signed here where the
- *    key is, else derived from the running token by the backend (services/deriveScopeToken.ts, async only:
- *    `scopeTokenForAsync` / `scopeHeadersForAsync`; the sync calls take only one already derived).
+ *    another workspace than the token's is sent with none.
  * 2. In a user's request, that user's own access token (`req.authToken`), when the call is for the request's
  *    workspace and names no other login: nothing is signed. Otherwise (another workspace) the call goes on to 3.
  * 3. Otherwise a deployment that can sign (the backend) signs a scope token: provisioning (`explicit`),
  *    calls for a workspace login (`workspaceAccessId`: another user's, as a socket push), and calls with no user
  *    request. The workspace is the context's; `target.workspaceId` is used only when there is no context, and
- *    naming a different workspace than the context throws. Every signed token names one record the call is for
- *    (`parent`): `target.parent`, else the running job's. A call with neither throws: pass `parent`. A call that
- *    names only an org (`orgId`, no workspace) is never sent a user's or forwarded token, and has nothing to sign.
+ *    a call naming a different workspace than the context is sent with none. A call that names only an org
+ *    (`orgId`, no workspace) is never sent a user's or forwarded token, and has nothing to sign.
  *
- * `noUserToken` calls (writes to the search index) never send a user's access token, from 2 or forwarded in 1, when
- * a token can be signed here for a record (`target.parent`, else the running job's): they go to 3. With no record to
- * name, or where nothing can be signed, they send what any other call would.
+ * `noUserToken` calls (writes to the search index) never send a user's access token, from 2 or forwarded in 1, where
+ * a token can be signed here for a known workspace: they go to 3. Where nothing can be signed, they send what any
+ * other call would.
  *
- * A call with no token to send throws, except a `noScope` one: it sends none.
+ * A call with no token to send goes without one (SCOPE-COMPAT, utils/scopeCompat.ts): the service it calls then
+ * works as it did before tokens.
  */
 import { currentRequest, currentWorkspaceId, getContextOrNull } from '@/database/tenant/context';
 import {
@@ -27,14 +24,11 @@ import {
   isAccessToken,
   mintScopeToken,
   SCOPE_TOKEN_HEADER,
-  scopeTokenParent,
   scopeTokenWorkspace,
   ScopeTokenError,
-  verifyScopeToken,
 } from '@/services/encryption/scopeToken';
-import { cachedDerivedScopeToken, deriveScopeToken } from '@/services/deriveScopeToken';
-import { currentJobParent, currentJobQueue, currentJobScopeToken } from '@/services/scopeContext';
-import { formatParent, type Parent } from '@/services/scopeParent';
+import { currentJobQueue, currentJobScopeToken } from '@/services/scopeContext';
+import { scopeCompat } from '@/utils/scopeCompat';
 
 export type ScopeTarget = {
   workspaceId?: string;
@@ -47,13 +41,8 @@ export type ScopeTarget = {
    */
   workspaceAccessId?: string;
   /**
-   * The record the call is for (a socket push: the pushed message, notification, ...), when a token is signed
-   * here. Default: the running job's parent.
-   */
-  parent?: Parent;
-  /**
-   * The call never sends a user's access token (the request's, or one forwarded by an internal hop) when a token can
-   * be signed here for `parent` or the running job's parent: it is signed instead. With neither, it is sent as before.
+   * The call never sends a user's access token (the request's, or one forwarded by an internal hop) where a token
+   * can be signed here for its workspace: it is signed instead. Elsewhere it is sent as before.
    */
   noUserToken?: boolean;
   /**
@@ -69,7 +58,6 @@ function describe(target: ScopeTarget): string {
     target.workspaceId && `workspace ${target.workspaceId}`,
     target.orgId && `org ${target.orgId}`,
     target.workspaceAccessId && `login ${target.workspaceAccessId}`,
-    target.parent && `parent ${formatParent(target.parent)}`,
     target.explicit && 'explicit',
     target.noScope && 'no scope',
   ].filter(Boolean);
@@ -77,51 +65,36 @@ function describe(target: ScopeTarget): string {
   return `${parts.join(', ') || 'no target'}${queue ? ` (in ${queue})` : ''}`;
 }
 
-/** What a call sends: a token, or one the backend must derive from the running token for `parent`. */
-type Plan = { token: string } | { derive: { from: string; parent: Parent } };
-
-/**
- * A token for `child`, signed here from the running scope token: in its workspace, with its org and `sub`. Only for
- * a running token this backend signed, for a workspace.
- */
-function signedForChild(running: string, child: Parent): string {
-  const claims = verifyScopeToken(running);
-  if (!claims?.wid) {
-    throw new ScopeTokenError(`No token for ${formatParent(child)} can be signed from the running token: it does not verify, or names no workspace`);
-  }
-  return mintScopeToken({ wid: claims.wid, oid: claims.oid, sub: claims.sub, parent: child });
+/** Where a call is made from, for the fallback counter: the running job's queue, else a request, else neither. */
+function callSite(): string {
+  return currentJobQueue() ?? (currentRequest() ? 'request' : 'no job or request');
 }
 
-/** What the call to `target` sends, or undefined when there is none (see the steps above). */
-function planScopeToken(target: ScopeTarget): Plan | undefined {
+/**
+ * The token for a call to `target`, or undefined when there is none to send: a `noScope` call; no job token, no
+ * usable request token, and nothing this process can sign for; or a call that names another workspace than its job
+ * or its context.
+ */
+export function scopeTokenFor(target: ScopeTarget): string | undefined {
   if (target.noScope) return undefined;
   const canMint = canMintScopeTokens();
   const orgOnly = target.orgId !== undefined && !target.workspaceId;
   const signed = Boolean(target.explicit || orgOnly || target.workspaceAccessId);
-  // A user's access token gives way to a token signed here, for a call that asks so and names (or runs for) a record
-  // in a known workspace.
+  // A user's access token gives way to a token signed here, for a call that asks so in a known workspace.
   const signWorkspace = target.explicit ? target.workspaceId : (currentWorkspaceId() ?? target.workspaceId);
-  const userTokenBarred = Boolean(target.noUserToken && canMint && signWorkspace && (target.parent ?? currentJobParent()));
+  const userTokenBarred = Boolean(target.noUserToken && canMint && signWorkspace);
   // 1. A forwarded token, of either kind. Provisioning, org-only and workspace-login calls are signed for
   //    what they name where the key is.
   const forwarded = canMint && signed ? undefined : currentJobScopeToken();
   if (forwarded) {
     const wid = scopeTokenWorkspace(forwarded);
     if (target.workspaceId && wid && wid !== target.workspaceId) {
-      throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`);
+      // SCOPE-COMPAT: the service works in the workspace the call names, as before tokens.
+      scopeCompat('call-other-workspace', callSite(), () => new ScopeTokenError(`The call names workspace ${target.workspaceId}, the forwarded token is for ${wid}`));
+      return undefined;
     }
-    // An access token names no record: it goes as is, unless the call bars it (then signed in 3). A scope token goes as
-    // is only for its own record.
-    const child = target.parent;
-    if (isAccessToken(forwarded)) {
-      if (!userTokenBarred) return { token: forwarded };
-    } else if (!child) {
-      return { token: forwarded };
-    } else {
-      const own = scopeTokenParent(forwarded);
-      if (own && formatParent(own) === formatParent(child)) return { token: forwarded };
-      return canMint ? { token: signedForChild(forwarded, child) } : { derive: { from: forwarded, parent: child } };
-    }
+    // An access token goes as is, unless the call bars it (then signed in 3).
+    if (!isAccessToken(forwarded) || !userTokenBarred) return forwarded;
   }
   // 2. The request's own user token, for the request's workspace; anything else is signed below.
   const userToken = signed || userTokenBarred ? undefined : currentRequest()?.authToken;
@@ -130,78 +103,51 @@ function planScopeToken(target: ScopeTarget): Plan | undefined {
     const context = currentWorkspaceId();
     const namesOther = Boolean(target.workspaceId && tokenWorkspace && target.workspaceId !== tokenWorkspace);
     // A scope opened for another workspace inside the request is signed for below.
-    if (!namesOther && (!context || context === tokenWorkspace)) return { token: userToken };
+    if (!namesOther && (!context || context === tokenWorkspace)) return userToken;
   }
   // 3. A scope token, signed here.
   if (!canMint) return undefined;
   const context = target.explicit ? null : currentWorkspaceId();
   if (context && target.workspaceId && context !== target.workspaceId) {
-    throw new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`);
+    // SCOPE-COMPAT: the service works in the workspace the call names, as before tokens.
+    scopeCompat('call-other-workspace', callSite(), () => new ScopeTokenError(`The call names workspace ${target.workspaceId}, the context is ${context}`));
+    return undefined;
   }
   const wid = context ?? target.workspaceId;
   if (!wid) return undefined;
-  const parent = target.parent ?? currentJobParent();
-  if (!parent) {
-    throw new ScopeTokenError(`No parent record for the call to ${describe(target)}: pass target.parent`);
-  }
   const userId = getContextOrNull()?.userId;
   const sub = userId ? `user:${userId}` : 'service';
-  return { token: mintScopeToken({ wid, oid: target.orgId, sub, parent, ...(target.workspaceAccessId && { wsa: target.workspaceAccessId }) }) };
+  return mintScopeToken({ wid, oid: target.orgId, sub, ...(target.workspaceAccessId && { wsa: target.workspaceAccessId }) });
 }
 
-/**
- * The token for a call to `target`, or undefined when there is none to send (a `noScope` call; or no job token, no
- * usable request token, and nothing this process can sign for). Throws when the call names another workspace than its job or its
- * context, when a token is signed here with no parent to name, and when the token must be derived by the backend
- * and has not been yet (a worker's call for another record than its job's: use scopeTokenForAsync).
- */
-export function scopeTokenFor(target: ScopeTarget): string | undefined {
-  const plan = planScopeToken(target);
-  if (!plan || 'token' in plan) return plan?.token;
-  const { from, parent } = plan.derive;
-  const cached = cachedDerivedScopeToken(from, parent);
-  if (cached) return cached;
-  throw new ScopeTokenError(`The call to ${describe(target)} needs a token derived for ${formatParent(parent)}: use scopeTokenForAsync`);
-}
-
-/** scopeTokenFor, deriving the token from the running job's when this process cannot sign one for its record. */
-export async function scopeTokenForAsync(target: ScopeTarget): Promise<string | undefined> {
-  const plan = planScopeToken(target);
-  if (!plan || 'token' in plan) return plan?.token;
-  return deriveScopeToken(plan.derive.from, plan.derive.parent);
-}
-
-function headersOf(target: ScopeTarget, token: string | undefined): Record<string, string> {
+/** The headers for a call to `target`: none for a `noScope` call, or when there is no token to send. */
+export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
   if (target.noScope) return {};
+  const token = scopeTokenFor(target);
   if (!token) {
-    throw new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job or request token to send, and this process cannot sign one`);
+    // SCOPE-COMPAT: the call goes without a token.
+    scopeCompat('call-without-token', callSite(), () => new ScopeTokenError(`No scope token for the call to ${describe(target)}: no job or request token to send, and this process cannot sign one`));
+    return {};
   }
   return { [SCOPE_TOKEN_HEADER]: token };
 }
 
 /**
- * The headers for a call to `target`: none for a `noScope` call. Throws when there is no token to send, or it must be
- * derived (scopeHeadersForAsync).
+ * The token the transcription agent sends (`x-scope-token`) with its requests for a call in `workspaceId`, for as
+ * long as it works on the call. None where this process cannot sign, or when the context is another workspace
+ * than the call's.
  */
-export function scopeHeadersFor(target: ScopeTarget): Record<string, string> {
-  return headersOf(target, scopeTokenFor(target));
-}
-
-/** scopeHeadersFor, deriving the token from the running job's when this process cannot sign one for its record. */
-export async function scopeHeadersForAsync(target: ScopeTarget): Promise<Record<string, string>> {
-  return headersOf(target, await scopeTokenForAsync(target));
-}
-
-/**
- * The token the transcription agent sends (`x-scope-token`) with its requests for the call whose room name (Call.externalId) is `callId`
- * in `workspaceId`, for as long as it works on the call: it names the call (`parent`) and does not expire. Throws
- * when this process cannot sign, or when the context is another workspace than the call's.
- */
-export function callScopeToken(workspaceId: string, callId: string): string {
-  if (!canMintScopeTokens()) throw new ScopeTokenError('This process cannot sign scope tokens');
+export function callScopeToken(workspaceId: string): string | undefined {
   const context = currentWorkspaceId();
-  if (context && context !== workspaceId) {
-    throw new ScopeTokenError(`The call is in workspace ${workspaceId}, the context is ${context}`);
+  const refusal = !canMintScopeTokens()
+    ? 'This process cannot sign scope tokens'
+    : context && context !== workspaceId
+      ? `The call is in workspace ${workspaceId}, the context is ${context}`
+      : undefined;
+  if (refusal) {
+    // SCOPE-COMPAT: the agent works on the call without a token.
+    scopeCompat('call-without-token', 'transcription-agent', () => new ScopeTokenError(refusal));
+    return undefined;
   }
-  return mintScopeToken({ wid: workspaceId, sub: 'job:transcription-agent', parent: { kind: 'call', id: callId } });
+  return mintScopeToken({ wid: workspaceId, sub: 'job:transcription-agent' });
 }

@@ -16,25 +16,30 @@ import (
 	"time"
 )
 
-// The header each request to the encryption service is signed in, and its JWT type.
+// The header each request to the backend and the encryption service is signed in, its JWT type, and
+// the two services' names.
 const (
 	assertionHeader = "x-service-assertion"
 	assertionTyp    = "xyne-service+jwt"
 	assertionIssuer = "xyne-call-agent"
-	assertionAud    = "xyne-encryption"
+	audBackend      = "xyne-spaces"
+	audEncryption   = "xyne-encryption"
 	// How long one assertion lives: it is made for one request, at the moment it is sent.
 	assertionLifetime = 60 * time.Second
 )
 
-// signer signs one short-lived assertion per request with this agent's own P-256 key (ES256): it
-// names the method, the path, the exact body and the scope token sent with it, and is used once.
+// signer signs one short-lived assertion per request to one service (`aud`) with this agent's own
+// P-256 key (ES256): it names the method, the path, the exact body and the scope token sent with it,
+// and is used once.
 type signer struct {
 	key *ecdsa.PrivateKey
 	kid string
+	aud string
 }
 
-// newSigner reads a PKCS#8 PEM P-256 private key; its id is derived from the public key (keyID).
-func newSigner(privateKeyPEM string) (*signer, error) {
+// newSigner reads a PKCS#8 PEM P-256 private key, for requests to `aud`; its id is derived from the
+// public key (keyID).
+func newSigner(privateKeyPEM, aud string) (*signer, error) {
 	block, _ := pem.Decode([]byte(strings.ReplaceAll(privateKeyPEM, `\n`, "\n")))
 	if block == nil {
 		return nil, errors.New("signing key is not PEM")
@@ -51,7 +56,7 @@ func newSigner(privateKeyPEM string) (*signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
-	return &signer{key: key, kid: kid}, nil
+	return &signer{key: key, kid: kid, aud: aud}, nil
 }
 
 // keyID is a P-256 public key's id: base64url (no padding) of SHA-256 over its uncompressed point
@@ -69,10 +74,6 @@ func keyID(pub *ecdsa.PublicKey) (string, error) {
 // sending `scopeToken` as its `x-scope-token` ("" when it sends none). The assertion also carries a
 // hash of that token (`sth`), so the token can't be sent on under another signature.
 func (s *signer) sign(method, path string, body []byte, scopeToken string, now time.Time) (string, error) {
-	jti := make([]byte, 16)
-	if _, err := rand.Read(jti); err != nil {
-		return "", err
-	}
 	bodyHash := sha256.Sum256(body)
 	header, err := json.Marshal(map[string]string{"alg": "ES256", "typ": assertionTyp, "kid": s.kid})
 	if err != nil {
@@ -80,10 +81,10 @@ func (s *signer) sign(method, path string, body []byte, scopeToken string, now t
 	}
 	claims := map[string]any{
 		"iss": assertionIssuer,
-		"aud": assertionAud,
+		"aud": s.aud,
 		"iat": now.Unix(),
 		"exp": now.Add(assertionLifetime).Unix(),
-		"jti": hex.EncodeToString(jti),
+		"jti": rand.Text(),
 		"htm": strings.ToUpper(method),
 		"htu": path,
 		"bh":  hex.EncodeToString(bodyHash[:]),

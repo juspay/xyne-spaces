@@ -24,11 +24,11 @@ async function guestAction<T>(action: string, run: () => Promise<T>): Promise<T>
 }
 
 /** POST /apps/guests/get */
-export const listAppGuests = controller(api.apps.guests.get, { checks: { permission: appPermission('guests:read') }, parent: 'none' }, async (input) => {
+export const listAppGuests = controller(api.apps.guests.get, { checks: { permission: appPermission('guests:read') } }, async (input) => {
   return guestAction('list', () => listGuests(guestApp(input.user, input.app), input.body));
 });
 
 /** POST /apps/guests/token */
-export const appGuestToken = controller(api.apps.guests.token, { checks: { permission: appPermission('guests:write') }, parent: 'none' }, async (input) => {
+export const appGuestToken = controller(api.apps.guests.token, { checks: { permission: appPermission('guests:write') } }, async (input) => {
   return guestAction('token', () => issueGuestToken(guestApp(input.user, input.app), input.body.email));
 });

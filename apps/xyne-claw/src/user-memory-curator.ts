@@ -32,6 +32,8 @@ import {
 
 import { postChatCompletion, tokenUsage, type ChatCompletionResponse } from "./litellm-chat.js";
 import { createLogger } from "./logger.js";
+import { errorName } from "./error-name.js";
+import { errorForLog, replyForLog } from "xyne-claw-shared";
 import { EMIT_CANDIDATES_TOOL, MAX_CANDIDATES_PER_BATCH, SYSTEM_PROMPT, buildUserPrompt, type PromptLine } from "./user-memory-curator-prompt.js";
 import { recordChatCompletion } from "./llm-usage.js";
 const log = createLogger("user-memory-curator");
@@ -179,8 +181,8 @@ function parseCandidates(
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    log.warn(`[user-memory-curator] bad JSON from LLM userId=${userId}: ${err instanceof Error ? err.message : String(err)}`);
+  } catch {
+    log.warn(`[user-memory-curator] bad JSON from LLM userId=${userId} chars=${raw.length}`);
     return { ok: false, error: "bad-json", retryable: true, rawResponse: raw, meta };
   }
 
@@ -299,7 +301,7 @@ async function runDistillAttempt(
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");
-      log.warn(`[user-memory-curator] LiteLLM returned ${res.status} userId=${userId}: ${body.slice(0, 200)}`);
+      log.warn(`[user-memory-curator] LiteLLM returned ${res.status} userId=${userId}: ${replyForLog(body)}`);
       // Retry 5xx AND 429 (rate-limit) at the curator level now that the inner
       // helper no longer retries them (maxRetries:0 above).
       return { ok: false, error: `llm-http-${res.status}`, retryable: res.status >= 500 || res.status === 429, meta };
@@ -356,14 +358,13 @@ async function runDistillAttempt(
         `content:\n${content.slice(0, 4_000)}`;
       log.warn(
         `[user-memory-curator] no tool_call in response userId=${userId} model=${CURATOR_MODEL} ` +
-          `finish_reason=${choice?.finish_reason ?? "unknown"} tool_calls=${toolCallCount} content_chars=${content.length} ` +
-          `content_preview=${JSON.stringify(content.slice(0, 300))}`,
+          `finish_reason=${choice?.finish_reason ?? "unknown"} tool_calls=${toolCallCount} content_chars=${content.length}`,
       );
       return { ok: false, error: "no-tool-call", retryable: true, rawResponse: diag, meta };
     }
   } catch (err) {
-    log.warn(`[user-memory-curator] LLM call failed userId=${userId}: ${err instanceof Error ? err.message : String(err)}`);
-    return { ok: false, error: err instanceof Error ? err.message : String(err), retryable: true, meta };
+    log.warn(`[user-memory-curator] LLM call failed userId=${userId}: ${errorForLog(err)}`);
+    return { ok: false, error: errorName(err), retryable: true, meta };
   }
 
   return parseCandidates(raw, cited, userId, meta);
@@ -456,7 +457,7 @@ export async function distillUserMemory(
     failure = result;
     if (!result.retryable || i === CURATOR_MAX_ATTEMPTS) break;
     log.warn(
-      `[user-memory-curator] attempt ${i}/${CURATOR_MAX_ATTEMPTS} failed (${result.error}) — retrying userId=${userId}`,
+      `[user-memory-curator] attempt ${i}/${CURATOR_MAX_ATTEMPTS} failed (${errorForLog(result.error)}) — retrying userId=${userId}`,
     );
     // Small linear backoff so a transient gateway blip has time to clear.
     await new Promise((r) => setTimeout(r, 400 * i));

@@ -135,15 +135,13 @@ function slackStream(run: (res: Response) => Promise<void>) {
 }
 
 const filesWrite = { permission: appPermission('files:write') };
-/** The files routes name their channel Slack's way (`#name`, `channels` lists): no one record. */
-const filesParent = 'none';
 
 // ========== Controllers ==========
 
 /** POST /apps/slack/_upload/:fileId: v2 step 2, the file's bytes (raw body, up to 50mb). */
 export const slackFilesUploadBinary = controller(
 	api.apps.slack.filesUploadBinary,
-	{ rawBody: { limit: '50mb' }, checks: filesWrite, parent: filesParent },
+	{ rawBody: { limit: '50mb' }, checks: filesWrite },
 	async ({ params, rawBody, headers, user, app }) =>
 		slackStream(async (res) => {
 			const { fileId } = params;
@@ -241,7 +239,6 @@ export const slackFilesUpload = controller(
 			{ name: 'files', maxCount: 10 },
 		]),
 		checks: filesWrite,
-		parent: filesParent,
 	},
 	async ({ body, query, files, user, app }) =>
 		slackStream(async (res) => {
@@ -348,7 +345,7 @@ export const slackFilesUpload = controller(
 /** POST /apps/slack/files.getUploadURLExternal: v2 step 1. */
 export const slackFilesGetUploadURLExternal = controller(
 	api.apps.slack.filesGetUploadURLExternal,
-	{ checks: filesWrite, parent: filesParent },
+	{ checks: filesWrite },
 	async ({ body, headers, protocol, route, user, app }) =>
 		slackStream(async (res) => {
 			const parsed = GetUploadURLExternalSchema.safeParse(body);
@@ -394,7 +391,7 @@ export const slackFilesGetUploadURLExternal = controller(
 /** POST /apps/slack/files.completeUploadExternal: v2 step 3. */
 export const slackFilesCompleteUploadExternal = controller(
 	api.apps.slack.filesCompleteUploadExternal,
-	{ checks: filesWrite, parent: filesParent },
+	{ checks: filesWrite },
 	async ({ body, user, app }) =>
 		slackStream(async (res) => {
 			const parsed = CompleteUploadExternalSchema.safeParse(body);

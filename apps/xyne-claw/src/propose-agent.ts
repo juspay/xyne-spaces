@@ -369,7 +369,7 @@ export function buildProposeAgentTool(
         },
       };
       log.info(
-        `[propose-agent] accepted name="${name}" slug=${slug} promptLen=${systemPrompt.length} tools=${tools.length}`,
+        `[propose-agent] accepted promptLen=${systemPrompt.length} tools=${tools.length}`,
       );
 
       // Hard-stop the turn — nothing exists yet and nothing further can be done

@@ -69,8 +69,7 @@ import { checkNoExpressRoutes } from '@/framework/legacyRoutes';
 import { checkRequestRules, mountApi, mountInternalApi } from '@/framework/api';
 import { routes } from '@/api/routes';
 import { internalRoutes } from '@/api/internal-routes';
-// Disabled (SDK)
-// import { mountSdkRoutes } from '@/api/sdk';
+import { mountSdkRoutes } from '@/api/sdk';
 // Disabled (Claw)
 // import { proactiveEpisodeQueue } from '@/queues/proactiveEpisodeQueue';
 // import { publicChannels, roomAllows, type RoomRef } from '@/services/proactivity/roomScope';
@@ -107,11 +106,10 @@ export class App {
     // routes, each a typed route with the SDK API's login and error envelope (api/sdk/direct.ts),
     // mounted after the API's routes, which its copies are made from. Its SSO device flow, /health,
     // /version and the retired versions' endpoints are routes of the API (api.sdk, api.sdkRetired).
-    // Disabled (SDK): no SDK route is mounted, whatever SDK_API_ENABLED says (see `sdk` in api/routes.ts).
-    // if (config.sdk.enabled) {
-    //   mountSdkRoutes();
-    //   logger.info('Public SDK API mounted at /api/sdk/v3');
-    // }
+    if (config.sdk.enabled) {
+      mountSdkRoutes();
+      logger.info('Public SDK API mounted at /api/sdk/v3');
+    }
   }
 
   private initializeErrorHandling(): void {
@@ -128,7 +126,7 @@ export class App {
       // The backend signs the scope token every internal service call carries, and every queued job's
       // (workers carry their jobs' tokens and hold no key, so only this deployment needs it).
       if (!scopeSigningKey()) {
-        throw new Error('TOKEN_SIGNING_KEY is not set');
+        throw new Error('SCOPE_TOKEN_SIGNING_KEY is not set');
       }
       // Every mounted typed route has its client manifest rule (loaded by connect): logs the list of
       // routes the manifest misses; boot goes on and only those routes are refused.
@@ -401,6 +399,10 @@ export class App {
       logger.warn('Y_SWEET_BACKEND_PRIVATE_KEY is not set. Canvases will not open: the backend cannot call y-sweet.');
     }
 
+    if (!config.callAgentPublicKeys) {
+      logger.warn('CALL_AGENT_PUBLIC_KEYS is not set. Calls get no captions or transcript: the call agent\'s requests are refused.');
+    }
+
     if (config.enableExternalSourceRegistration) {
       try {
         await registerAllExternalSources();
@@ -491,12 +493,6 @@ export class App {
     //   await slackMigrationWorker.start();
     // }
 
-    // Jobs queued before jobs carried scope tokens get theirs, in the background (remove one release after deploy).
-    if (scopeSigningKey()) {
-      const { backfillJobScopes } = await import('@/queues/scopeBackfill');
-      void backfillJobScopes();
-    }
-
     this.httpServer.listen(config.port, config.host, () => {
       logger.info(`Server is running on ${config.host}:${config.port} in ${config.env} mode`);
       logger.info('WebSocket server ready for connections');
@@ -505,7 +501,7 @@ export class App {
 
   /**
    * Loops that run outside any queued job and queue jobs (each behind the flag that started it in the worker). They
-   * run here, not in the worker: a job's scope token is signed only where TOKEN_SIGNING_KEY is, for the workspace the
+   * run here, not in the worker: a job's scope token is signed only where SCOPE_TOKEN_SIGNING_KEY is, for the workspace the
    * work is in, and a worker outside a job has no token to queue under. Each loop works one workspace at a time,
    * inside that workspace's scope, so what it queues is signed for that workspace. Their consumers stay in the worker.
    */

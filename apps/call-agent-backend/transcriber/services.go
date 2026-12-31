@@ -128,6 +128,19 @@ type transcriptAnswer struct {
 	WrappedKey string          `json:"wrappedKey"` // kept on the object, never sent to the backend
 }
 
+// workerToken asks the backend for a LiveKit token that lets this agent register as a worker, and
+// nothing else: this service holds no LiveKit key. It lasts minutes, so each connection gets its own.
+func (s *services) workerToken(ctx context.Context) (string, error) {
+	var out struct{ Token string }
+	if err := s.once(ctx, s.backend, "/worker-token", 15*time.Second, struct{}{}, &out); err != nil {
+		return "", err
+	}
+	if out.Token == "" {
+		return "", errors.New("/worker-token: the backend sent none")
+	}
+	return out.Token, nil
+}
+
 // session opens the call for this job. A dispatch stays bound to the first public key that claims
 // it, so each job brings its own; nothing is encrypted to it. The dispatch's record may land
 // after the job does, hence the retries on 403.
@@ -282,7 +295,7 @@ func (s *services) once(ctx context.Context, to service, path string, timeout ti
 	}
 	if to.signer != nil {
 		// Signed per attempt: each assertion is used once.
-		assertion, err := to.signer.sign(http.MethodPost, req.URL.Path, body, to.scope, time.Now())
+		assertion, err := to.signer.sign(http.MethodPost, req.URL.EscapedPath(), body, to.scope, time.Now())
 		if err != nil {
 			return err
 		}

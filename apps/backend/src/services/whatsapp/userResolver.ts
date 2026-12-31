@@ -1,6 +1,7 @@
 // DISABLED: route removed (/api/migration, /migrate/api/migration); kept for reference. Re-enable by uncommenting.
 export {};
 /*
+import { sameEmail } from '@/utils/sameEmail';
 import { DatabaseClient } from '@/database/client';
 import { UserRepository } from '@/database/repositories/users';
 import { Prisma } from '@prisma/client';
@@ -68,7 +69,7 @@ async function findOrCreateWorkspaceUser(
     }
 
     const existingUserByEmail = await db.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+      where: { email: sameEmail(normalizedEmail) },
       select: { authProvider: true },
     });
     const authProvider = existingUserByEmail?.authProvider || AuthProvider.GOOGLE;

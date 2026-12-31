@@ -8,7 +8,7 @@ const OTHER_SEED = '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8
 
 jest.mock('@/config/env', () => ({
   config: {
-    internal: { tokenSigningKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60' },
+    internal: { userTokenSigningKey: '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60' },
     clawUser: { jwtTtlSeconds: 900 },
   },
 }));
@@ -43,13 +43,13 @@ describe('clawUserTokenClaims', () => {
 
   it('mints and accepts nothing when no key is set', () => {
     const token = mintClawUserToken(claims)!;
-    const internal = config.internal as { tokenSigningKey: string };
-    internal.tokenSigningKey = '';
+    const internal = config.internal as { userTokenSigningKey: string };
+    internal.userTokenSigningKey = '';
     try {
       expect(mintClawUserToken(claims)).toBeUndefined();
       expect(clawUserTokenClaims(token)).toBeUndefined();
     } finally {
-      internal.tokenSigningKey = SEED;
+      internal.userTokenSigningKey = SEED;
     }
   });
 });

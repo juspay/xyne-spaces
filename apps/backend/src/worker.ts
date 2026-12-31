@@ -1,8 +1,8 @@
+import '@/queues/jobScopeHooks'
 import '@/services/redisFactory'
 import { registerQueueMetrics } from '@/services/otel/queueMetrics'
 import { config } from 'dotenv'
 import { config as appConfig } from '@/config/env'
-import '@/queues/jobScopeHooks'
 // Disabled (LLM)
 // import { startDoclingSchedulerRole } from '@/services/ingestion/docling/workers/scheduler'
 // import { startRuntimeConfigPolling } from '@/services/ingestion/docling/runtime/config'

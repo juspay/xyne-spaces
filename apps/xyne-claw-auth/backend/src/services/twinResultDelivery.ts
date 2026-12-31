@@ -200,8 +200,7 @@ async function sendTwinReplyDraft(
       signal: AbortSignal.timeout(30_000),
     });
     if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      clog.error(`[webhook/result] Twin reply-draft create failed: ${resp.status} ${text.slice(0, 200)} — staying silent, session ${sessionId}`);
+      clog.error(`[webhook/result] Twin reply-draft create failed: ${resp.status} — staying silent, session ${sessionId}`);
       await deleteSession(sessionId);
       return;
     }

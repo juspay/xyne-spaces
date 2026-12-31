@@ -24,8 +24,9 @@
  * pod whose alive key EXISTS → FROZEN, defer and never steal; held by a pod with
  * no alive key → DEAD, take over immediately. The claim itself is a compare-and-set
  * that only replaces the exact dead holder that was inspected, so two workers
- * racing for the same session cannot both win. Owner tokens are `<pod>:<uuid>` so
- * the holder's pod name is recoverable from the token alone.
+ * racing for the same session cannot both win. Owner tokens are `<pod>:<signed record>`,
+ * signed with the runtime's key for one session: other services share this Redis, and a
+ * holder no pod signed neither ends a run nor counts as one that is alive.
  *
  * Fail-open on every Redis error: a registry outage must never block execution.
  */
@@ -35,7 +36,7 @@ import { randomUUID } from "node:crypto";
 import { hostname, networkInterfaces } from "node:os";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
-import { readPodAddress, signPodAddress } from "./service-assertion.js";
+import { readPodAddress, readPodRecord, signPodAddress, signPodRecord } from "./service-assertion.js";
 
 const clog = createLogger("run-ownership");
 
@@ -115,10 +116,13 @@ export async function podAddress(pod: string): Promise<string | null> {
   }
 }
 
-export function ownerPodFromToken(token: string): string | null {
+/** The pod that signed `token` to hold `sessionId`; null when none did. */
+export function ownerPodFromToken(token: string, sessionId: string): string | null {
   const cut = token.lastIndexOf(":");
   if (cut <= 0) return null;
-  return token.slice(0, cut);
+  const pod = token.slice(0, cut);
+  const claims = readPodRecord("xyne-run-owner+jwt", token.slice(cut + 1));
+  return claims?.["pod"] === pod && claims["sid"] === sessionId ? pod : null;
 }
 
 function warnFailOpen(op: string, err: unknown): void {
@@ -165,8 +169,9 @@ export function __setOwnershipClientForTests(stub: Redis | null): void {
   warnedOnce = false;
 }
 
-export function createOwnerToken(): string {
-  return `${podName()}:${randomUUID()}`;
+export function createOwnerToken(sessionId: string): string {
+  const pod = podName();
+  return `${pod}:${signPodRecord("xyne-run-owner+jwt", { pod, sid: sessionId, jti: randomUUID() })}`;
 }
 
 export const OWNERSHIP_CLAIM_SCRIPT = `
@@ -242,7 +247,7 @@ export async function inspectOwner(sessionId: string, myToken: string): Promise<
     const current = await c.get(keyFor(sessionId));
     if (typeof current !== "string" || current.length === 0) return { status: "free", holder: null };
     if (current === myToken) return { status: "mine", holder: current };
-    const pod = ownerPodFromToken(current);
+    const pod = ownerPodFromToken(current, sessionId);
     if (!pod) return { status: "dead-other", holder: current };
     const alive = await c.exists(podAliveKey(pod));
     return { status: Number(alive) > 0 ? "alive-other" : "dead-other", holder: current };
@@ -261,7 +266,7 @@ export async function currentOwnerPod(sessionId: string): Promise<string | null>
   if (!c) return null;
   try {
     const current = await c.get(keyFor(sessionId));
-    return typeof current === "string" && current.length > 0 ? ownerPodFromToken(current) : null;
+    return typeof current === "string" && current.length > 0 ? ownerPodFromToken(current, sessionId) : null;
   } catch (err) {
     warnFailOpen("owner-pod", err);
     return null;
@@ -313,7 +318,7 @@ async function heartbeatTick(): Promise<void> {
       const [sessionId, owned] = entry;
       const [err, value] = result;
       if (err) continue;
-      if (Number(value) !== 1) handleOwnershipLoss(sessionId, owned.ownerToken);
+      if (Number(value) !== 1) void handleOwnershipLoss(sessionId, owned.ownerToken);
     }
   } catch (err) {
     warnFailOpen("heartbeat", err);
@@ -344,9 +349,33 @@ export function setOwnershipRefreshPort(port: OwnershipRefreshPort | null): void
   }
 }
 
-export function handleOwnershipLoss(sessionId: string, ownerToken: string): void {
+/** Whether another pod signed for `sessionId`. Any other value in the key is replaced with `ownerToken`. */
+async function takenByAnotherPod(sessionId: string, ownerToken: string): Promise<boolean> {
+  const c = getClient();
+  if (!c) return false;
+  try {
+    const current = await c.get(keyFor(sessionId));
+    if (!current || current === ownerToken) return false;
+    if (ownerPodFromToken(current, sessionId)) return true;
+    clog.warn(`[run-ownership] session=${sessionId} was held by a value no pod signed — taking it back`);
+    await claimOwnership(sessionId, ownerToken, current);
+  } catch (err) {
+    warnFailOpen("loss-check", err);
+  }
+  return false;
+}
+
+/** The refresh found another value in this run's key: the run ends here only when another pod holds it. */
+export async function handleOwnershipLoss(sessionId: string, ownerToken: string): Promise<void> {
   const owned = ownedSessions.get(sessionId);
   if (!owned || owned.ownerToken !== ownerToken) return;
+  const taken = await takenByAnotherPod(sessionId, ownerToken);
+  if (ownedSessions.get(sessionId) !== owned) return;
+  if (!taken) {
+    // The watchdog stopped refreshing it when it reported the loss.
+    refreshPort?.postMessage({ type: "own", sessionId, ownerToken });
+    return;
+  }
   ownedSessions.delete(sessionId);
   owned.onLost();
 }
@@ -377,7 +406,7 @@ export function unregisterOwnedSession(sessionId: string): void {
 
 /** Hold a direct run's session. Once another runner holds it, its outputs here are fenced and `onLost` stops it. */
 export async function advertiseRunOwner(sessionId: string, onLost: () => void): Promise<string | null> {
-  const ownerToken = createOwnerToken();
+  const ownerToken = createOwnerToken(sessionId);
   if (!(await claimOwnership(sessionId, ownerToken))) return null;
   registerOwnedSession(sessionId, ownerToken, () => {
     fenceSession(sessionId);

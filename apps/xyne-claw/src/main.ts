@@ -12,11 +12,11 @@ import { goalJudgeRouter } from "./routes/goal-judge.js";
 import { inboxRouter } from "./routes/inbox.js";
 import { debugRouter } from "./routes/debug.js";
 import { taskCommandsInternalRouter } from "./routes/task-commands-internal.js";
-import { entityLlmRouter } from "./routes/entity-llm.js";
+// import { entityLlmRouter } from "./routes/entity-llm.js"; // disabled below: no caller
 import { attachmentsRouter } from "./routes/attachments.js";
 import { xorDecideTryRouter } from "./routes/xor-decide-try.js";
 import { litellmModelsRouter } from "./routes/litellm-models.js";
-import { workflowSandboxRouter } from "./routes/workflow-sandbox.js";
+// import { workflowSandboxRouter } from "./routes/workflow-sandbox.js"; // disabled below: no caller
 import { startSessionCleanup, flushAllActiveSessions } from "./session-store.js";
 import { beginDraining, isDraining } from "./drain.js";
 import { readinessReply } from "./readiness.js";
@@ -109,11 +109,13 @@ app.use(goalJudgeRouter);
 app.use(inboxRouter);
 app.use(debugRouter);
 app.use(taskCommandsInternalRouter);
-app.use(entityLlmRouter);
+// Disabled: claw-auth's entity extraction is off (its http/routes.ts).
+// app.use(entityLlmRouter);
 app.use(xorDecideTryRouter);
 app.use(attachmentsRouter);
 app.use(litellmModelsRouter);
-app.use(workflowSandboxRouter);
+// Disabled: claw-auth's workflow sandbox route is off (its http/routes.ts).
+// app.use(workflowSandboxRouter);
 
 const server = app.listen(SERVER.port, () => {
   log.info(`[xyne-claw] Server listening on port ${SERVER.port}`);

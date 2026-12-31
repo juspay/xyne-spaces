@@ -1,3 +1,4 @@
+import { escapeLike } from '@/utils/sameEmail';
 import { emitDomainEvent } from '@/events/emitDomainEvent';
 import { Prisma } from '@prisma/client';
 import { extractEmailAddress } from '@/utils/email';
@@ -560,35 +561,10 @@ export class TicketRepository {
       }
     });
   }
-  /**
-   * Find ticket by conversation ID with minimal fields for meet callback
-   */
-  async findByConversationIdForMeet(conversationId: string) {
-    return await prisma.ticket.findFirst({
-      where: { conversationId },
-      select: { xyneId: true, workspaceId: true, metadata: true },
-    });
-  }
-
   async findFirstByConversationId(conversationId: string) {
     return await prisma.ticket.findFirst({
       where: { conversationId },
       select: { id: true, workspaceId: true },
-    });
-  }
-
-  /**
-   * Find ticket by xyneId with minimal fields for meet callback
-   */
-  async findByXyneIdForMeet(xyneId: string, workspaceId: string) {
-    return await prisma.ticket.findFirst({
-      where: { xyneId, workspaceId },
-      select: {
-        id: true,
-        conversationId: true,
-        title: true,
-        workspaceId: true,
-      },
     });
   }
 
@@ -1079,7 +1055,7 @@ export class TicketRepository {
       where: {
         channelId: { in: channelIds },
         type: EmailType.DEFAULT,
-        from: { contains: normalizedSender, mode: 'insensitive' },
+        from: { contains: escapeLike(normalizedSender), mode: 'insensitive' },
       },
       select: { conversationId: true },
       distinct: ['conversationId'],

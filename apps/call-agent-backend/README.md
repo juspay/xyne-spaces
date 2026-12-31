@@ -20,9 +20,10 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 - **Session.** `POST /internal/transcription-agent/:callId/session` answers this agent's dispatches
   with what it passes on to the media service, the gateway and the encryption service for the call.
   It also gives a token for this call, which `transcript-ready` must carry (`x-agent-session`), and a
-  scope token sent as `x-scope-token` with the agent's requests for this call, for as long as it runs
-  (it is not refreshed). Each of those requests is also signed with the agent's own key
-  (`x-service-assertion`). This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
+  scope token sent as `x-scope-token` with the agent's requests to the encryption service for this call,
+  for as long as it runs (it is not refreshed). Every request to the backend and to the encryption
+  service is signed with the agent's own key (`x-service-assertion`), so deploy this and the backend
+  together. This needs `CALL_E2EE_KEY_SOURCE=encryption-service` and
   `TRANSCRIPT_SEALING_ENABLED=true` in the backend; other calls are refused (409) and go untranscribed.
 - **Transcript.** One sealed object (`transcriptions/<call>.sealed`), stored every 5 s while there are new lines. Two agents on one call
   keep each other's lines: a write that loses the race reloads and merges.
@@ -40,11 +41,11 @@ LiveKit ── encrypted audio ──► call-agent-backend ── encrypted cap
 |---|---|---|
 | `LIVEKIT_URL` | required | |
 | `AGENT_NAME` | required | `xyne-transcriber`, the name the backend dispatches |
-| `BACKEND_URL`, `TRANSCRIPTION_AGENT_API_KEY` | required | |
+| `BACKEND_URL` | required | |
 | `MEDIA_SERVICE_URL`, `MEDIA_SERVICE_TOKEN` | required | |
 | `GATEWAY_URL` | required | the egress proxy |
 | `ENCRYPTION_SERVICE_URL` | required | called only for the agent's calls, with their scope tokens |
-| `SERVICE_SIGNING_KEY` | required | the agent's P-256 key (PKCS#8 PEM), which signs those requests |
+| `CALL_AGENT_PRIVATE_KEY` | required | the agent's P-256 key (PKCS#8 PEM), which signs its requests to the backend (`CALL_AGENT_PUBLIC_KEYS` there) and to the encryption service |
 | `TRANSCRIPTION_BUCKET_NAME` | required | written with the pod's Google identity |
 | `STORAGE_EMULATOR_HOST` | none | local only |
 | `MAX_CALLS` | `200` | calls per pod; beyond it the pod reports itself full |

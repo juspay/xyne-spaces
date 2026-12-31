@@ -27,7 +27,7 @@ func testSigner(t *testing.T) *signer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+	s, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), audEncryption)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestAnAssertionNamesTheRequestAndVerifiesWithTheKey(t *testing.T) {
 	}
 	hash := sha256.Sum256(body)
 	if claims["htm"] != "POST" || claims["htu"] != "/internal/encryption/transcription/state" || claims["bh"] != hex.EncodeToString(hash[:]) ||
-		claims["aud"] != assertionAud || claims["iat"] != float64(now.Unix()) || claims["exp"] != float64(now.Add(assertionLifetime).Unix()) || claims["jti"] == "" {
+		claims["aud"] != audEncryption || claims["iat"] != float64(now.Unix()) || claims["exp"] != float64(now.Add(assertionLifetime).Unix()) || claims["jti"] == "" {
 		t.Fatalf("claims %v", claims)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -96,12 +96,12 @@ func TestAnAssertionCarriesTheHashOfTheScopeTokenSent(t *testing.T) {
 
 func TestASigningKeyMustBeP256(t *testing.T) {
 	t.Parallel()
-	if _, err := newSigner("not pem"); err == nil {
+	if _, err := newSigner("not pem", audEncryption); err == nil {
 		t.Fatal("accepted a key that is not PEM")
 	}
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
-	if _, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))); err == nil {
+	if _, err := newSigner(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), audEncryption); err == nil {
 		t.Fatal("accepted a P-384 key")
 	}
 }
@@ -122,7 +122,7 @@ func TestTheKeyIDIsTheHashOfThePublicPoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-	s, err := newSigner(pemText)
+	s, err := newSigner(pemText, audEncryption)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestTheKeyIDIsTheHashOfThePublicPoint(t *testing.T) {
 		t.Fatalf("kid %q", s.kid)
 	}
 	// As the env carries it: one line, with \n.
-	if one, err := newSigner(strings.ReplaceAll(pemText, "\n", `\n`)); err != nil || one.kid != s.kid {
+	if one, err := newSigner(strings.ReplaceAll(pemText, "\n", `\n`), audEncryption); err != nil || one.kid != s.kid {
 		t.Fatalf("one-line key: %v, %v", one, err)
 	}
 }

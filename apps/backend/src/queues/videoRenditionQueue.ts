@@ -12,7 +12,7 @@ const JOB_NAME = 'generate-video-rendition';
 
 export type VideoRenditionJob = {
   storagePath: string;
-  /** The attachment whose file it is: the record the job is for (queues/registry.ts). */
+  /** The attachment whose file it is. */
   attachmentId: string;
   /** The workspace the file was uploaded in; the queuing context's when the caller does not name one. */
   workspaceId?: string;

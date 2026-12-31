@@ -3,6 +3,7 @@ import { derive } from '../../../../core/extractors.js';
 import { unreadableString } from '../../../../core/unreadable-string.js';
 import { z } from 'zod';
 import { CallRingNotification } from '../../../enums.js';
+import { callTitleEditFacts } from '../call/index.js';
 import { callExternalInvitees, callInvitation, callTargetUserIds } from '../schedule/index.js';
 
 // ── Recurring series (/calls/series) ──
@@ -44,7 +45,8 @@ export const series = route('/series', {
     path: '',
     body: z
       .object({
-        title: z.string().min(1, 'Title is required').max(200, 'Title must be at most 200 characters'),
+        /** UnreadableString (RecurringCallSeries.title): the handler checks not empty and at most 200 on facts. */
+        title: unreadableString(),
         /** Sealed (RecurringCallSeries.description); `rawLength` checks 1000. */
         description: unreadableString().optional(),
         channelId: z.string().optional(),
@@ -81,7 +83,10 @@ export const series = route('/series', {
         (data) => !data.externalInvitees || data.externalInvitees.length === 0 || !!data.invitation,
         'invitation is required when externalInvitees is non-empty',
       ),
-    sourceToDerived: { description: { rawLength: derive.rawLength } },
+    sourceToDerived: {
+      title: { textIsEmpty: derive.textIsEmpty, textLength: derive.textLength },
+      description: { rawLength: derive.rawLength },
+    },
     response: z.object({ success: z.literal(true), seriesId: z.string(), channelId: z.string() }),
   },
   /**
@@ -94,7 +99,8 @@ export const series = route('/series', {
     params: z.object({ seriesId: z.string().min(1) }),
     body: z
       .object({
-        title: z.string().min(1, 'Title is required').max(200).optional(),
+        /** UnreadableString (RecurringCallSeries.title): checked on facts; its digest tells whether it changed. */
+        title: unreadableString().optional(),
         recurrenceRule: z
           .string()
           .refine(isAllowedRRule, rruleMessage)
@@ -118,6 +124,7 @@ export const series = route('/series', {
         (data) => !data.startTime || !data.endTime || data.startTime !== data.endTime,
         'startTime and endTime must not be the same',
       ),
+    sourceToDerived: callTitleEditFacts,
     response: z.object({ success: z.literal(true), seriesId: z.string() }),
   },
   /**

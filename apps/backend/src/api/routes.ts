@@ -3,7 +3,7 @@ import { type AnyRouteContract, api } from '@xyne/spec';
 import { slackError } from '@/apps/platform-adapters/slack/access';
 import { config } from '@/config/env';
 import { clawWorkflowCaller } from '@/api/workflows-v2/claw.access';
-import { type GroupDefaults, type RoutesTree, group, implement } from '@/framework/api';
+import { type RoutesTree, group, implement } from '@/framework/api';
 import { analyticsWorkspace, resourceAccess, routeAcl, workspaceAdmin } from '@/framework/dashboardAccess';
 import {
   activateInstalledPermissions,
@@ -16,7 +16,7 @@ import {
   addFacebookPage,
   addGooglePlayApps,
   addInstagramAccount,
-  addMember,
+  // addMember,
   addReaction,
   agentProgress,
   aggregateMetrics,
@@ -184,9 +184,9 @@ import {
   clawWorkflowStats,
   ClearqueueManagementController,
   collectionController,
-  communityJoin,
-  communityJoinRequests,
-  communityReviewJoinRequest,
+  // communityJoin,
+  // communityJoinRequests,
+  // communityReviewJoinRequest,
   configureAppWebhook,
   confirmTag,
   connect,
@@ -401,7 +401,7 @@ import {
   listEmojis,
   listFormFieldValues,
   listIncomingWebhooks,
-  listJoinRequests,
+  // listJoinRequests,
   listInstalledCommands,
   listMerchants,
   listNotifications,
@@ -506,12 +506,12 @@ import {
   replyFromSlackDesk,
   replyFromSocialMedia,
   repos,
-  requestJoinWorkspace,
+  // requestJoinWorkspace,
   resources,
   revokeGuestAccess,
   revokeIncomingWebhook,
   rewriteEmail,
-  reviewJoinRequestRoute,
+  // reviewJoinRequestRoute,
   saveConfig,
   saveCustomInstruction,
   saveSettings,
@@ -668,7 +668,6 @@ import {
   toggleReaction,
   totalCallsDuration,
   trace,
-  transcribe,
   transcribeCallRecording,
   ticketCreate,
   ticketUpdate,
@@ -937,12 +936,6 @@ function clawTwins<T extends object>(contracts: T, controllers: TwinControllers<
 }
 
 /**
- * The Claw app routes (`claw` under each area, an `app` login) name no one record, until a route
- * names one in its controller.
- */
-const clawApp: GroupDefaults = { parent: 'none' };
-
-/**
  * Every typed route's controller, in the API's shape (packages/shared/src/api). Names only: each
  * controller is made for its route (controller(api.…, fn)) and carries its own checks; paths are
  * in the API and logins in the API's auth map. Groups set what all their routes share: the Slack
@@ -1172,7 +1165,7 @@ export const routes = implement(api, {
   organizations: {
     list: listOrganizations,
     get: getOrganization,
-    addMember,
+    // addMember,
     updateMemberRole,
     removeMember,
   },
@@ -1190,10 +1183,10 @@ export const routes = implement(api, {
     delete: labelDelete,
   },
   channels: {
-    claw: group(clawApp, {
+    claw: {
       list: clawListChannels,
       info: clawChannelInfo,
-    }),
+    },
     create: channelController.create,
     shareAgentConversation: shareAgentConversationController.share,
     checkDuplicate,
@@ -1263,7 +1256,7 @@ export const routes = implement(api, {
     get: lotusConfig,
   },
   activity: {
-    claw: group(clawApp, { list: clawMyActivity }),
+    claw: { list: clawMyActivity },
     log: logActivity,
   },
   bots: {
@@ -1280,11 +1273,11 @@ export const routes = implement(api, {
     fallbackConfigSet: setFallbackConfig,
   },
   boards: {
-    claw: group(clawApp, { list: clawListBoards }),
+    claw: { list: clawListBoards },
     create: createBoard,
   },
   projects: {
-    claw: group(clawApp, { list: clawListProjects, members: clawProjectMembers }),
+    claw: { list: clawListProjects, members: clawProjectMembers },
     create: createProject,
   },
   userActivation: group({ checks: { admin: workspaceAdmin('Only workspace admins and owners can activate or deactivate users') } }, {
@@ -1307,10 +1300,10 @@ export const routes = implement(api, {
     update: updateForm,
   },
   deskMetrics: {
-    claw: group(clawApp, {
+    claw: {
       desks: listClawDesks,
       query: queryDeskMetrics,
-    }),
+    },
     desks: listDeskMetricsDesks,
     aggregate: aggregateMetrics,
   },
@@ -1327,14 +1320,14 @@ export const routes = implement(api, {
     emailThread: summarizeEmailThread,
   },
   users: {
-    claw: group(clawApp, {
+    claw: {
       list: clawListUsers,
       myBookmarks: clawMyBookmarks,
       myScheduledMessages: clawMyScheduledMessages,
       myDrafts: clawMyDrafts,
       myEmailDrafts: clawMyEmailDrafts,
       mySavedViews: clawMySavedViews,
-    }),
+    },
     list: userManagementController.listUsers,
     dms: channelController.getUserDMs,
     createDm: channelController.createNewDM,
@@ -1347,8 +1340,6 @@ export const routes = implement(api, {
     saveQuestionnaire: userManagementController.saveQuestionnaireResponse,
     uploadPicture: userManagementController.uploadProfilePicture,
     removePicture: userManagementController.removeProfilePicture,
-    uploadVoiceSignature: userManagementController.uploadVoiceSignature,
-    deleteVoiceSignature: userManagementController.deleteVoiceSignature,
     dmHistoryPreview: channelController.getDmHistoryPreview,
     addDmParticipants: channelController.addGroupDmParticipants,
     picture: userManagementController.streamProfilePicture,
@@ -1422,10 +1413,10 @@ export const routes = implement(api, {
     submit: searchFeedbackController.submit,
   },
   email: {
-    claw: group(clawApp, {
+    claw: {
       meta: clawEmailMeta,
       byConversation: clawConversationEmails,
-    }),
+    },
     reply: sendEmailReply,
     composeEmail: email.composeEmail,
     contacts: email.contacts,
@@ -1460,10 +1451,10 @@ export const routes = implement(api, {
     deskEmailRemove: deskTags.removeDeskEmailTag,
   },
   automations: {
-    claw: group(clawApp, {
+    claw: {
       workflows: clawWorkflows,
       workflowStats: clawWorkflowStats,
-    }),
+    },
     schemaOperators,
     releaseAttachment,
     uploadAttachment,
@@ -1491,7 +1482,7 @@ export const routes = implement(api, {
     issueWebhook,
   },
   csat: {
-    recordExternal: csatController.recordExternal,
+    // recordExternal: csatController.recordExternal, DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace. Re-enable with its contract.
     form: csatController.showForm,
     record: csatController.record,
   },
@@ -1619,8 +1610,7 @@ export const routes = implement(api, {
     logout: testAuthController.testLogout,
     channelParticipants: testFixturesController.addChannelParticipants,
   }),
-  // Disabled (SDK): off whatever SDK_API_ENABLED says. To turn it back on: enabled: () => config.sdk.enabled
-  sdk: group({ enabled: () => false }, {
+  sdk: group({ enabled: () => config.sdk.enabled }, {
     authSso: {
       consent,
       status: status_sdk,
@@ -1633,14 +1623,13 @@ export const routes = implement(api, {
     health: sdkHealth,
     version: sdkVersion,
   }),
-  // Disabled (SDK): the upgrade message points to v3, which is off too. When on, it is not behind the SDK flag:
-  // an old client gets the upgrade message whether or not the SDK API is on.
-  sdkRetired: group({ enabled: () => false }, {
+  // Not behind the SDK flag: an old client gets the upgrade message whether or not the SDK API is on.
+  sdkRetired: {
     v1Query: sdkRetiredV1Query,
     v1Mutate: sdkRetiredV1Mutate,
     v2Query: sdkRetiredV2Query,
     v2Mutate: sdkRetiredV2Mutate,
-  }),
+  },
   auth: {
     login: authV2Controller.initiateLogin,
     exchange: authV2Controller.handleCallback,
@@ -1653,7 +1642,7 @@ export const routes = implement(api, {
     permissions: authPermissions,
     roles: userManagementController.getCurrentUserRoles,
     loginWorkspace: authV2Controller.loginWorkspace,
-    createOrg: authV2Controller.createOrg,
+    // createOrg: authV2Controller.createOrg,
     workspaces: authV2Controller.getWorkspaces,
     switchWorkspace: authV2Controller.switchWorkspace,
     createWorkspace: authV2Controller.createWorkspaceAuth,
@@ -1746,11 +1735,11 @@ export const routes = implement(api, {
   },
   collections: {
     accessible: collectionController.listAccessibleCollections,
-    claw: group(clawApp, {
+    claw: {
       accessible: clawAccessibleCollections,
       download: clawDownloadCollectionItem,
       items: clawCollectionItems,
-    }),
+    },
     items: {
       download: collectionController.downloadFile,
       chunk: collectionController.getFileChunk,
@@ -1770,7 +1759,7 @@ export const routes = implement(api, {
     driveImportStatus: collectionController.getDriveImportStatus,
   },
   calls: {
-    claw: group(clawApp, {
+    claw: {
       list: clawCalls,
       initiate: clawInitiateCall,
       join: clawJoinCall,
@@ -1781,7 +1770,7 @@ export const routes = implement(api, {
       downloadCallRecording: clawDownloadCallRecording,
       saveWhiteboard: clawSaveWhiteboard,
       leave: clawLeaveCall,
-    }),
+    },
     admin: group({ workspaceScoped: true }, {
       listCalls: callAdminController.listCalls,
       listSeries: callAdminController.listSeries,
@@ -1867,18 +1856,15 @@ export const routes = implement(api, {
     saveWhiteboard: callController.saveWhiteboardAttachment,
   },
   attachments: {
-    claw: group(clawApp, {
+    claw: {
       list: clawAttachments,
       get: clawAttachment,
       download: clawDownloadAttachment,
-    }),
+    },
     upload: attachmentController.upload,
     stream: attachmentController.streamAttachment,
     download: attachmentController.downloadAttachment,
     thumbnail: attachmentController.downloadThumbnail,
-  },
-  voiceInput: {
-    transcribe,
   },
   tts: {
     voices: ttsVoices,
@@ -1974,7 +1960,7 @@ export const routes = implement(api, {
   },
   tickets: {
     // As on the Express Claw mount: no route ACL; each route's own grant is in its controller.
-    claw: group(clawApp, {
+    claw: {
       create: clawCreateTicket,
       list: clawListTickets,
       refs: clawTicketRefs,
@@ -1995,7 +1981,7 @@ export const routes = implement(api, {
       canvasFromThread: clawCanvasFromThread,
       get: clawGetTicket,
       update: clawUpdateTicket,
-    }),
+    },
     // The route ACL (aclMiddleware.checkAccess, and the TICKETS write grant where authorize was) is
     // in each of these controllers, not a group (a group and a controller cannot set the same check).
     kanban: { counts: kanbanCounts, trackCounts: kanbanTrackCounts },
@@ -2026,11 +2012,8 @@ export const routes = implement(api, {
     releaseReport: { publish: releaseReportPublish },
     canvas: { fromThread: canvasFromThread },
   },
-  meet: {
-    // callback: meetCallback, DISABLED (go-live fa30d7-10): re-enable with its contract.
-  },
   conversations: {
-    claw: group(clawApp, {
+    claw: {
       threads: clawUserThreads,
       recentVisited: clawRecentVisited,
       declineReplyDraft: clawDeclineReplyDraft,
@@ -2041,7 +2024,7 @@ export const routes = implement(api, {
       message: clawConversationMessage,
       agentProgress: clawAgentProgress,
       agentCancel: clawAgentCancel,
-    }),
+    },
     threads: conversationController.getUserThreads,
     approveReplyDraft: conversationController.approveReplyDraft,
     declineReplyDraft: conversationController.declineReplyDraft,
@@ -2052,10 +2035,10 @@ export const routes = implement(api, {
     agentCancel: conversationController.cancelAgentRun,
   },
   memory: {
-    claw: group(clawApp, {
+    claw: {
       search: clawMemorySearch,
       index: clawMemoryIndex,
-    }),
+    },
     search: memorySearch,
     index: memoryIndex,
     replaceSession: memoryReplaceSession,
@@ -2066,7 +2049,7 @@ export const routes = implement(api, {
     delete: memoryDelete,
   },
   vespaSearch: {
-    claw: group(clawApp, {
+    claw: {
       search: clawSearch,
       intent: clawQueryIntent,
       schema: clawVespaSchema,
@@ -2095,7 +2078,7 @@ export const routes = implement(api, {
       brainTaskWrite: clawBrainTaskWrite,
       brainTaskId: clawBrainTaskId,
       brainTaskVersions: clawBrainTaskVersions,
-    }),
+    },
     brainLink: vespaBrainLink,
     search: vespaSearch,
     intent: vespaSearchIntent,
@@ -2162,7 +2145,7 @@ export const routes = implement(api, {
     deleteLink: sdlcDeleteLink,
   },
   canvas: {
-    claw: group(clawApp, {
+    claw: {
       list: clawCanvases,
       count: clawCanvasCount,
       create: clawCreateCanvas,
@@ -2174,7 +2157,7 @@ export const routes = implement(api, {
       content: clawCanvasContent,
       write: clawCanvasWrite,
       mentions: clawCanvasMentions,
-    }),
+    },
     open: canvasOpen,
     key: canvasContentKey,
     labelSuggestions: canvasLabelSuggestions,
@@ -2200,16 +2183,17 @@ export const routes = implement(api, {
   automationWebhooks: {
     trigger: automationWebhookTrigger,
   },
-  joinRequests: {
-    list: listJoinRequests,
-    request: requestJoinWorkspace,
-    review: reviewJoinRequestRoute,
-  },
-  community: {
-    joinRequests: communityJoinRequests,
-    join: communityJoin,
-    review: communityReviewJoinRequest,
-  },
+  // Disabled: invitation is the only way to join an organisation and a workspace.
+  // joinRequests: {
+    // list: listJoinRequests,
+    // request: requestJoinWorkspace,
+    // review: reviewJoinRequestRoute,
+  // },
+  // community: {
+    // joinRequests: communityJoinRequests,
+    // join: communityJoin,
+    // review: communityReviewJoinRequest,
+  // },
   ysweet: {
     validate: ysweetValidateLegacy,
   },
@@ -2268,7 +2252,7 @@ export const routes = implement(api, {
     shareCollections: clawAgentShareCollections,
   },
   workflowsV2: {
-    claw: group<typeof api.workflowsV2.claw>({ ...clawApp, checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
+    claw: group<typeof api.workflowsV2.claw>({ checks: { caller: clawWorkflowCaller() } }, clawTwins(api.workflowsV2.claw, {
       workflows: {
         list: listWorkflows,
         counts: workflowCounts,

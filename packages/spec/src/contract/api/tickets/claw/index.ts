@@ -90,6 +90,8 @@ const kanbanCountsAnswer = z.object({
       statuses: z.record(z.string(), z.number()),
     }),
   ),
+  /** Set when more tickets matched than a form-field count reads: the counts cover the first of them only. */
+  truncated: z.boolean().optional(),
 });
 
 /** One Flow step row of the Flow Run report, as the dashboard lays it out. */

@@ -47,7 +47,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   findByExternalId.mockResolvedValue({ id: 'call-1', externalId: 'room-1', workspaceId: 'ws-1', status: 'ACTIVE' });
   claimAgentDispatch.mockResolvedValue('claimed_by_caller');
-  callScopeToken.mockImplementation((workspaceId: string, callId: string) => `scope:${workspaceId}:${callId}`);
+  callScopeToken.mockImplementation((workspaceId: string) => `scope:${workspaceId}`);
   mockConfig.internal.transcriptSealingEnabled = true;
 });
 
@@ -58,9 +58,9 @@ describe('POST /transcription-agent/:callId/session', () => {
     openTranscriptionSession.mockResolvedValue(split);
   });
 
-  it('relays what the other services open, with a token for this call and no key of the agent', async () => {
+  it("relays what the other services open, with a token for the call's workspace and no key of the agent", async () => {
     const res = await session(ask);
-    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...split, scopeToken: 'scope:ws-1:room-1' } });
+    expect(res).toEqual({ status: 200, body: { success: true, encrypted: true, sessionToken: expect.any(String), ...split, scopeToken: 'scope:ws-1' } });
     expect(isAgentSessionFor(res.body.sessionToken, 'room-1')).toBe(true);
     // The route sends what its contract lets through.
     expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
@@ -93,13 +93,13 @@ describe('POST /transcription-agent/:callId/session', () => {
     expect((await session(ask)).status).toBe(503);
   });
 
-  it('gives no session when it cannot sign the scope token', async () => {
-    callScopeToken.mockImplementation(() => {
-      throw new Error('cannot sign');
-    });
+  it('gives a session with no scope token when none can be signed', async () => {
+    callScopeToken.mockReturnValue(undefined);
     const res = await session(ask);
-    expect(res.status).toBe(503);
-    expect(res.body).not.toHaveProperty('sessionToken');
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('sessionToken');
+    expect(res.body).not.toHaveProperty('scopeToken');
+    expect(internalApi.transcriptionAgent.session.response.parse(res.body)).toEqual(res.body);
   });
 });
 

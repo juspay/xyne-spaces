@@ -53,6 +53,8 @@ export type TransitServerKeys = {
   keys: TransitServerKey[];
   /** From `server-keys` with the code mode on: the client seals it into its proof of possession. */
   popNonce?: string;
+  /** Public half of the encryption service's signing key: the client checks the manifest's `signature` with it. */
+  signingKey?: string;
 };
 
 /**
@@ -770,7 +772,7 @@ export interface EncryptionProvider {
    * The manifest for a client, encrypted with its transit key, as a string to send as is.
    * `null` when there is no manifest (404).
    */
-  getTransitClientManifest(params: { tag: string } & TransitCaller): Promise<{ clientManifest: string } | null>;
+  getTransitClientManifest(params: { tag: string } & TransitCaller): Promise<{ clientManifest: string; signature?: string } | null>;
   /**
    * Seal an outbound request for the egress transit proxy's `POST /deliver`: the encryption
    * service decrypts `body`'s workspace-DEK values, resolves `target` (URL, headers, whether the

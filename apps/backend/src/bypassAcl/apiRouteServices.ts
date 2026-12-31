@@ -46,7 +46,6 @@ import {
 } from '@/automations/types/workflow-adapter';
 import { WEBHOOK_EVENT } from '@/automations/triggers/webhook.trigger';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
@@ -100,7 +99,6 @@ import { promoteRegisteredAgent } from '@/sdlc/sdlcHubAgents';
 import { syncReactionCopy } from '@/services/reactionService';
 import { createTwinReplyDraft, destinationNameLookup } from '@/services/twinReplyDraftService';
 import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
-import { runWithScopeParent } from '@/services/scopeContext';
 import { buildRouteRequest, packageRoute, routeFailure, sendRouteResponse } from '@/workflowsV2/router';
 import type { XyneCtx } from '@/workflowsV2/types';
 
@@ -139,8 +137,7 @@ export type AppIncomingWebhookKind = 'sentinel' | 'sns' | 'pingdom' | 'gcp' | 'h
  */
 export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: string, res: Response, context: WebhookContext): Promise<void> {
   const { workspaceId } = context;
-  // No user token: what the webhook posts is for the webhook's channel.
-  return runWithScopeParent({ kind: 'channel', id: context.channelId }, () => asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
+  return asService(APP_WEBHOOK_TABLES, `app webhook (${label}): runs in the workspace named in the webhook URL`, 'app-webhook', workspaceId, async () => {
     switch (kind) {
       case 'sentinel':
         return await processSentinelIncoming(context, res);
@@ -189,7 +186,7 @@ export function answerAppIncomingWebhook(kind: AppIncomingWebhookKind, label: st
         await processSlackIncoming(context, res);
         return;
     }
-  }));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -307,19 +304,16 @@ export function triggerAutomationWebhookInWorkspace(params: {
       // Unauthenticated webhook — no HTTP session to derive the tenant from, so open
       // a tenant scope explicitly off the workflow's workspaceId. This stamps
       // workspaceId onto the execution rows (and the downstream job's step writes).
-      // No user token: the run and its queued job are for this automation.
-      const execution = await runWithScopeParent({ kind: 'workflow', id: workflow.id }, async () => {
-        const created = await createAutomationExecutionForWebhook({
-          workspaceId: workflow.workspaceId,
-          workflowId: workflow.id,
-          initialContext,
-        });
-        await automationQueue.enqueueRun(
-          { executionId: created.id },
-          metadata.priority ? { priority: 1 } : {}
-        );
-        return created;
+      const execution = await createAutomationExecutionForWebhook({
+        workspaceId: workflow.workspaceId,
+        workflowId: workflow.id,
+        initialContext,
       });
+
+      await automationQueue.enqueueRun(
+        { executionId: execution.id },
+        metadata.priority ? { priority: 1 } : {}
+      );
       logger.info(`[webhook-trigger] automation=${workflow.id} execution=${execution.id} accepted`);
 
       return { executionId: execution.id };
@@ -1989,31 +1983,6 @@ export function handleQaAlertJenkinsWebhookInDefaultWorkspace(payload: Parameter
 }
 
 // ---------------------------------------------------------------------------
-// meet
-// ---------------------------------------------------------------------------
-
-const MEET_CALLBACK_TABLES: TableName[] = ['Conversation', 'Ticket', 'User'];
-const MEET_CALLBACK_REASON = 'meet callback: find the ticket or chat and the bot user, in the workspace SAM names';
-
-/**
- * Relocated from api/meet/meet.controller.ts (meetCallback). SAM is verified by its callback
- * signature and names the workspace; the chat conversation lookup is in it.
- */
-export function findMeetCallbackChatConversation(workspaceId: string, conversationId: string) {
-  return asService(MEET_CALLBACK_TABLES, MEET_CALLBACK_REASON, 'meet-callback', workspaceId, async () => await repositories.conversations.findByIdAndWorkspace(conversationId, workspaceId));
-}
-
-/** Relocated from api/meet/meet.controller.ts (meetCallback). The ticket lookup, in the workspace SAM names. */
-export function findMeetCallbackTicket(workspaceId: string, xyneTicketId: string) {
-  return asService(MEET_CALLBACK_TABLES, MEET_CALLBACK_REASON, 'meet-callback', workspaceId, async () => await repositories.tickets.findByXyneIdForMeet(xyneTicketId, workspaceId));
-}
-
-/** Relocated from api/meet/meet.controller.ts (meetCallback). The Xyne Automatic bot lookup, in the workspace SAM names. */
-export function findMeetCallbackBotUser(workspaceId: string, targetWorkspaceId: string) {
-  return asService(MEET_CALLBACK_TABLES, MEET_CALLBACK_REASON, 'meet-callback', workspaceId, async () => await unifiedBotUserService.getBotByEmail('xyne-automatic@bot.xyne.ai', targetWorkspaceId));
-}
-
-// ---------------------------------------------------------------------------
 // notion-migration
 // ---------------------------------------------------------------------------
 
@@ -2159,8 +2128,7 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
 ): Promise<StreamAnswer> {
   const workspaceId = await resolveWorkspaceIdFromModel(db, 'workflow', { id: workflowId }).catch(() => null);
   if (!workspaceId) throw new ContractError(404, { error: 'Webhook not found' });
-  // No user token: what the webhook starts is for the workflow it names.
-  return await runWithScopeParent({ kind: 'workflow', id: workflowId }, () => asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
+  return await asService(WORKFLOW_WEBHOOK_TABLES, 'workflow webhook: in the workspace of the workflow named in the URL', 'workflow-webhook', workspaceId, async () => {
     const route: RouteDefinition<XyneCtx> = packageRoute(key);
     let response: RouteResponse;
     try {
@@ -2174,7 +2142,7 @@ export async function answerWorkflowWebhookInWorkflowWorkspace(
       throw new ContractError(failure.status, failure.body);
     }
     return stream((res) => sendRouteResponse(res, response, route.path, 'download'));
-  }));
+  });
 }
 
 // ---------------------------------------------------------------------------

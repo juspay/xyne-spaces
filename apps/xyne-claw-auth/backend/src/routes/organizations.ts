@@ -252,7 +252,7 @@ router.post("/:id/members", guard({ who: ["user"], params: { id: org.ownOrg }, c
   // Keep the denormalized pointer on User in sync (single-org phase 1).
   await prisma.user.update({ where: { id: targetUser.id }, data: { orgId } });
 
-  log.info(`[organizations] ${targetUser.email} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
+  log.info(`[organizations] user ${targetUser.id} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
   res.status(201).json({ success: true, data: member });
 }));
 

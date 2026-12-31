@@ -6,8 +6,7 @@ import { repositories } from '@/database/repositories/index';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { grantPermissionsForRole } from '@/services/permissionMatrix';
 import { createWorkspaceDefaults } from '@/utils/workspaceDefaults';
-// no user token for the new workspace
-// import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider } from '@/services/encryption';
 import { sameEmail } from '@/utils/sameEmail';
 import {
   AuthProvider,
@@ -16,7 +15,7 @@ import {
   Status,
   ChannelRole,
   UserStatus,
-  WorkspaceJoinRequestStatus,
+  // WorkspaceJoinRequestStatus,
   WorkspaceType,
   UserPresenceStatus,
 } from '@xyne/shared';
@@ -69,27 +68,26 @@ export function createWorkspaceInOrgData(
               workspaceType: WorkspaceType.ENTERPRISE,
             },
           });
-          // no user token for the new workspace
-          // await getEncryptionProvider().provisionEntity({
-          //   entityId: createdWorkspace.id,
-          //   orgId: createdWorkspace.orgId,
-          //   entityType: 'WORKSPACE',
-          // });
-          // await getEncryptionProvider().provisionEntity({
-          //   entityId: createdWorkspace.id,
-          //   orgId: createdWorkspace.orgId,
-          //   entityType: 'WORKSPACE_STORAGE',
-          // });
-          // await getEncryptionProvider().provisionEntity({
-          //   entityId: createdWorkspace.id,
-          //   orgId: createdWorkspace.orgId,
-          //   entityType: 'WORKSPACE_CALLS',
-          // });
-          // await getEncryptionProvider().provisionEntity({
-          //   entityId: createdWorkspace.id,
-          //   orgId: createdWorkspace.orgId,
-          //   entityType: 'WORKSPACE_CANVAS',
-          // });
+          await getEncryptionProvider().provisionEntity({
+            entityId: createdWorkspace.id,
+            orgId: createdWorkspace.orgId,
+            entityType: 'WORKSPACE',
+          });
+          await getEncryptionProvider().provisionEntity({
+            entityId: createdWorkspace.id,
+            orgId: createdWorkspace.orgId,
+            entityType: 'WORKSPACE_STORAGE',
+          });
+          await getEncryptionProvider().provisionEntity({
+            entityId: createdWorkspace.id,
+            orgId: createdWorkspace.orgId,
+            entityType: 'WORKSPACE_CALLS',
+          });
+          await getEncryptionProvider().provisionEntity({
+            entityId: createdWorkspace.id,
+            orgId: createdWorkspace.orgId,
+            entityType: 'WORKSPACE_CANVAS',
+          });
           return createdWorkspace;
         });
       } catch (error) {
@@ -214,9 +212,10 @@ export function getWorkspacesByEmailData(email: string): Promise<Array<{
       logger.info(`[getWorkspacesByEmail] Querying workspaces for email: ${email}`);
       const workspaceUsers = await db.user.findMany({
         where: {
-          email: { equals: email, mode: 'insensitive' },
+          email: sameEmail(email),
           status: UserStatus.ACTIVE,
           leftAt: null,
+          orgMember: { leftAt: null },
         },
         include: {
           workspace: {
@@ -234,40 +233,40 @@ export function getWorkspacesByEmailData(email: string): Promise<Array<{
         logger.info(`[getWorkspacesByEmail] - User ${u.id} in workspace ${u.workspace?.id}`);
       });
 
-      const existingWorkspaceIds = new Set(
-        visibleWorkspaceUsers
-          .map(wsUser => wsUser.workspaceId)
-          .filter((workspaceId): workspaceId is string => Boolean(workspaceId)),
-      );
+      // Disabled: invitation is the only way to join an organisation and a workspace.
+      // const existingWorkspaceIds = new Set(
+        // visibleWorkspaceUsers
+          // .map(wsUser => wsUser.workspaceId)
+          // .filter((workspaceId): workspaceId is string => Boolean(workspaceId)),
+      // );
 
-      const approvedJoinRequests = await db.workspaceJoinRequest.findMany({
-        where: {
-          email: { equals: email, mode: 'insensitive' },
-          status: WorkspaceJoinRequestStatus.APPROVED,
-        },
-        orderBy: { updatedAt: 'desc' },
-      });
+      // const approvedJoinRequests = await db.workspaceJoinRequest.findMany({
+        // where: {
+          // email: { equals: email, mode: 'insensitive' },
+          // status: WorkspaceJoinRequestStatus.APPROVED,
+        // },
+        // orderBy: { updatedAt: 'desc' },
+      // });
 
-      const approvedJoinRequestWorkspaces = approvedJoinRequests.length > 0
-        ? await db.workspace.findMany({
-            where: {
-              id: { in: approvedJoinRequests.map(request => request.workspaceId) },
-              status: Status.ACTIVE,
-              OR: [{ workspaceType: WorkspaceType.ENTERPRISE }, { workspaceType: null }],
-            },
-            include: {
-              organization: true,
-            },
-          })
-        : [];
-      const approvedJoinRequestWorkspacesById = new Map(
-        approvedJoinRequestWorkspaces.map(workspace => [workspace.id, workspace]),
-      );
+      // const approvedJoinRequestWorkspaces = approvedJoinRequests.length > 0
+        // ? await db.workspace.findMany({
+            // where: {
+              // id: { in: approvedJoinRequests.map(request => request.workspaceId) },
+              // status: Status.ACTIVE,
+              // OR: [{ workspaceType: WorkspaceType.ENTERPRISE }, { workspaceType: null }],
+            // },
+            // include: {
+              // organization: true,
+            // },
+          // })
+        // : [];
+      // const approvedJoinRequestWorkspacesById = new Map(
+        // approvedJoinRequestWorkspaces.map(workspace => [workspace.id, workspace]),
+      // );
 
       const workspaceIds = [
         ...new Set([
           ...visibleWorkspaceUsers.map(wsUser => wsUser.workspaceId),
-          ...approvedJoinRequestWorkspaces.map(ws => ws.id),
         ].filter((id): id is string => Boolean(id))),
       ];
 
@@ -296,24 +295,24 @@ export function getWorkspacesByEmailData(email: string): Promise<Array<{
         memberCount: memberCountByWorkspaceId.get(wsUser.workspace!.id) ?? 0,
       }));
 
-      const approvedRequestWorkspaces = approvedJoinRequests
-        .filter(request => !existingWorkspaceIds.has(request.workspaceId))
-        .map(request => approvedJoinRequestWorkspacesById.get(request.workspaceId))
-        .filter(
-          (workspace): workspace is (typeof approvedJoinRequestWorkspaces)[number] =>
-            Boolean(workspace),
-        )
-        .map(workspace => ({
-          id: workspace.id,
-          name: workspace.name,
-          role: 'MEMBER',
-          orgId: workspace.organization.orgId,
-          orgName: workspace.organization.name,
-          workspaceType: workspace.workspaceType,
-          memberCount: memberCountByWorkspaceId.get(workspace.id) ?? 0,
-        }));
+      // const approvedRequestWorkspaces = approvedJoinRequests
+        // .filter(request => !existingWorkspaceIds.has(request.workspaceId))
+        // .map(request => approvedJoinRequestWorkspacesById.get(request.workspaceId))
+        // .filter(
+          // (workspace): workspace is (typeof approvedJoinRequestWorkspaces)[number] =>
+            // Boolean(workspace),
+        // )
+        // .map(workspace => ({
+          // id: workspace.id,
+          // name: workspace.name,
+          // role: 'MEMBER',
+          // orgId: workspace.organization.orgId,
+          // orgName: workspace.organization.name,
+          // workspaceType: workspace.workspaceType,
+          // memberCount: memberCountByWorkspaceId.get(workspace.id) ?? 0,
+        // }));
 
-      return [...activeWorkspaces, ...approvedRequestWorkspaces];
+      return activeWorkspaces;
     },
   );
 }

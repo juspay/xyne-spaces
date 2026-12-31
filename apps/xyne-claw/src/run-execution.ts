@@ -347,6 +347,7 @@ export async function executeRunFromPayload(
       fastMode,
       resumedFromHandoff,
       memoryBankId,
+      orgId,
       senderName,
       channelName,
       effectiveMode,

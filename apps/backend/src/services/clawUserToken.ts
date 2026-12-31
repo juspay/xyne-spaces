@@ -3,7 +3,7 @@ import { signToken, tokenSignKey, verifySignedToken } from '@/services/tokenSign
 
 /**
  * The token the backend gives a Claw agent run for its user: minted (EdDSA, typ `xyne-claw-user`, with
- * the token key, services/tokenSignKey.ts) when a user runs an agent (the Xyne AI page, the
+ * the user token key, services/tokenSignKey.ts) when a user runs an agent (the Xyne AI page, the
  * dashboard AI, the daily brief) or mentions one in a channel. Its own type and audience keep it off
  * every other route. Claw's own calls as a
  * user (/internal/claw/user/...) carry a token inside the envelope only Claw can encrypt:
@@ -24,16 +24,16 @@ export interface ClawUserClaims {
   sid?: string;
 }
 
-/** Whether Claw user tokens can be minted and verified here (TOKEN_SIGNING_KEY is set). */
+/** Whether Claw user tokens can be minted and verified here (USER_TOKEN_SIGNING_KEY is set). */
 export function clawUserTokensEnabled(): boolean {
-  return tokenSignKey() !== null;
+  return tokenSignKey('user') !== null;
 }
 
 /** A token for `claims`, valid for CLAW_USER_JWT_TTL_SECONDS; undefined when Claw user calls are off. */
 export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
   if (!clawUserTokensEnabled()) return undefined;
   const iat = Math.floor(Date.now() / 1000);
-  return signToken(CLAW_USER_TOKEN_TYP, { ...claims, iat, exp: iat + config.clawUser.jwtTtlSeconds, aud: AUDIENCE, iss: ISSUER });
+  return signToken('user', CLAW_USER_TOKEN_TYP, { ...claims, iat, exp: iat + config.clawUser.jwtTtlSeconds, aud: AUDIENCE, iss: ISSUER });
 }
 
 /**
@@ -41,7 +41,7 @@ export function mintClawUserToken(claims: ClawUserClaims): string | undefined {
  * (signature, type, expiry, audience and issuer checked) carrying a Claw user token's claims.
  */
 export function clawUserTokenClaims(token: string): ClawUserClaims | undefined {
-  const claims = verifySignedToken(token, CLAW_USER_TOKEN_TYP);
+  const claims = verifySignedToken('user', token, CLAW_USER_TOKEN_TYP);
   if (!claims) return undefined;
   // As jsonwebtoken: no leeway, expired from `exp` on.
   if (claims.aud !== AUDIENCE || claims.iss !== ISSUER || typeof claims.exp !== 'number' || Math.floor(Date.now() / 1000) >= claims.exp) {

@@ -249,6 +249,11 @@ export function encryptionServicePublicKey(kid: string): KeyObject | undefined {
   return keySet('ENCRYPTION_SERVICE_PUBLIC_KEYS', config.internal.encryptionServicePublicKeys || '').get(kid);
 }
 
+/** Resolver for the call agent's service assertions: CALL_AGENT_PUBLIC_KEYS. */
+export function callAgentPublicKey(kid: string): KeyObject | undefined {
+  return keySet('CALL_AGENT_PUBLIC_KEYS', config.callAgentPublicKeys || '').get(kid);
+}
+
 /** Resolver for y-sweet's service assertions: Y_SWEET_SERVICE_PUBLIC_KEYS. */
 export function ysweetPublicKey(kid: string): KeyObject | undefined {
   return keySet('Y_SWEET_SERVICE_PUBLIC_KEYS', config.ysweet.servicePublicKeys || '').get(kid);

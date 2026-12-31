@@ -77,14 +77,6 @@ export const SETTINGS_INDEX: SettingsSearchEntry[] = [
     anchors: ['ticket assignment'],
   },
 
-  // Voice
-  {
-    section: 'voice',
-    label: 'Voice Signature',
-    description: 'Record your voice so meetings can identify you',
-    keywords: ['speaker', 'transcript', 'diarization'],
-  },
-
   // Calls
   {
     section: 'calls',
