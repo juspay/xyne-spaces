@@ -58,6 +58,12 @@ export interface SpacesMcpCodeRequest {
   wrongCode: boolean;
 }
 
+/** Whether this computer is approved for Xyne Claw. Mirrors the desktop app's `SpacesMcpClaw`. */
+export type SpacesMcpClaw =
+  | { state: 'approved' }
+  /** Waiting for the user to approve it on `link`, in a browser, by entering `code`. */
+  | { state: 'pending'; link: string; code: string; expiresAt: number };
+
 export type SpacesMcpStatus =
   | {
       state: 'signed_in';
@@ -66,6 +72,8 @@ export type SpacesMcpStatus =
       renewsAutomatically: boolean;
       /** Where the sign-in is kept, e.g. "the macOS Keychain". Absent from builds that kept it in a file. */
       storedIn?: string;
+      /** Absent when not known, and from desktop builds before Claw approval. */
+      claw?: SpacesMcpClaw;
     }
   /** Signed in, but the sign-in's encryption key is not verified yet. Desktop builds with key verification only. */
   | { state: 'unverified'; code?: SpacesMcpCodeRequest; storedIn?: string }
@@ -289,6 +297,10 @@ export interface ElectronAPI {
   submitSpacesMcpCode?: (code: string) => Promise<SpacesMcpSignInResult>;
   /** Have Spaces email a new code. */
   resendSpacesMcpCode?: () => Promise<SpacesMcpSignInResult>;
+  /** Approve this computer for Xyne Claw: opens Spaces' approval page in the browser. Absent before Claw approval. */
+  approveSpacesMcpClaw?: () => Promise<SpacesMcpSignInResult>;
+  /** Stop waiting for the Claw approval (not now). */
+  cancelSpacesMcpClaw?: () => Promise<SpacesMcpStatus>;
   onWindowModeChanged: (callback: (data: { compact: boolean }) => void) => () => void;
   onRecordingSystemSuspend: (callback: () => void) => () => void;
   onRecordingStopForTeardown?: (callback: () => void) => () => void;

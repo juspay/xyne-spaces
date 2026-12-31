@@ -2,6 +2,8 @@ import { ipcMain } from 'electron';
 import log from 'electron-log/main';
 import { isMainWindowSender } from './handlers';
 import {
+  approveSpacesMcpClaw,
+  cancelSpacesMcpClaw,
   getSpacesMcpStatus,
   resendSpacesMcpCode,
   signInSpacesMcp,
@@ -23,7 +25,7 @@ function logOutcome(action: string, result: SpacesMcpSignInResult): void {
 }
 
 /**
- * Spaces MCP sign-in, key verification, sign-out and status, for the Developers tab.
+ * Spaces MCP sign-in, key verification, Claw approval, sign-out and status, for the Developers tab.
  *
  * They act on the user's account and its credential on disk, so only the
  * main window's top-level page may call them. Anywhere else they answer
@@ -68,6 +70,19 @@ export function setupSpacesMcpIpcHandlers(): void {
     const result = await resendSpacesMcpCode();
     logOutcome('resend code', result);
     return result;
+  });
+
+  // Approving this computer for Claw: opens Spaces' approval page in the browser; logged without its code.
+  ipcMain.handle('spaces-mcp:approve-claw', async (event) => {
+    if (!isMainWindowSender(event)) return NOT_MAIN_WINDOW;
+    const result = await approveSpacesMcpClaw();
+    logOutcome('approve claw', result);
+    return result;
+  });
+
+  ipcMain.handle('spaces-mcp:cancel-claw', async (event) => {
+    if (!isMainWindowSender(event)) return { state: 'unavailable' };
+    return cancelSpacesMcpClaw();
   });
 
   ipcMain.handle('spaces-mcp:sign-out', async (event) => {

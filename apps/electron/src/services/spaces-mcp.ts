@@ -18,19 +18,26 @@
  *   sent. A code that is never entered leaves the sign-in saved, to verify later.
  * - `getSpacesMcpStatus` reads the store and asks Spaces who the session is
  *   (`users.me`, over API v3 with transit encryption). It never has a code sent.
- * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store.
+ * - `signOutSpacesMcp` ends the sign-in on Spaces and removes it from the store; when Spaces
+ *   cannot be told, it is removed from the store anyway and the result says so.
+ * - Once the sign-in works, this computer is approved for Xyne Claw (`approveSpacesMcpClaw`,
+ *   also started by sign-in): Claw's tools need a device key that a person approves in a
+ *   browser with their passkey. The SDK makes the key and saves it with the sign-in, and this
+ *   opens Spaces' approval page in the default browser; the status carries the code to enter
+ *   there until it is approved. The page can also stop waiting (`cancelSpacesMcpClaw`).
  *
  * `~/.xyne/agent/spaces.json` keeps only settings: a sign-in here saves this deployment's
- * address there (`baseUrl`, for MCP clients that set none), and a session an earlier desktop
- * build or MCP left there is moved into the store and removed from the file, as the MCP
- * itself does.
+ * address there (`baseUrl`, for MCP clients that set none). A session an earlier desktop build
+ * or MCP left there is never used, as the MCP itself never uses one: anything that can write
+ * the file could choose the account the MCP acts as. It is ended on its deployment (best
+ * effort) and removed from the file.
  *
  * The page passes in only the emailed code — no path, no address, no token — and gets back
  * only an outcome, never the session: the address is worked out here, so a page cannot have
  * a session sent somewhere else, and the token stays in this process.
  */
 
-import { net } from 'electron';
+import { net, shell } from 'electron';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -38,6 +45,7 @@ import {
   AuthError,
   createClient,
   SdkError,
+  type ClawDeviceApprovalPrompt,
   type SpacesClient,
   type TransitKeyCodePrompt,
   type TransitKeyCodeRequest,
@@ -72,6 +80,12 @@ export interface SpacesMcpCodeRequest {
   wrongCode: boolean;
 }
 
+/** Whether this computer is approved for Xyne Claw, as far as this run of the app knows. */
+export type SpacesMcpClaw =
+  | { state: 'approved' }
+  /** Waiting for the user to approve it on `link`, in a browser, by entering `code`. */
+  | { state: 'pending'; link: string; code: string; expiresAt: number };
+
 export type SpacesMcpStatus =
   | {
       state: 'signed_in';
@@ -80,6 +94,8 @@ export type SpacesMcpStatus =
       renewsAutomatically: boolean;
       /** Where the sign-in is kept, e.g. "macOS Keychain". */
       storedIn?: string;
+      /** Absent when not known: not asked yet in this run of the app, or the user chose not now. */
+      claw?: SpacesMcpClaw;
     }
   /** Signed in, but the sign-in's transit key is not verified, so the MCP cannot use it yet. */
   | {
@@ -115,6 +131,9 @@ const SIGN_OUT_WAIT_MS = 5_000;
 /** How often the sign-in asks Spaces whether the request was approved, and for how long. */
 const POLL_INTERVAL_MS = 1_000;
 const LOGIN_TIMEOUT_MS = 60_000;
+
+/** Longest a sign-in waits for the Claw approval page to be ready before answering. */
+const CLAW_ASK_WAIT_MS = 10_000;
 
 /** How long a code is waited for past its own expiry, for a computer whose clock is off. */
 const CODE_EXPIRY_GRACE_MS = 60_000;
@@ -167,13 +186,14 @@ function appApiOrigin(): string {
  * A client for the MCP's sign-in to `baseUrl`, in the OS credential store. Given a
  * session, the client saves it to the store (replacing what was there) on its first look.
  */
-function mcpClient(baseUrl: string, session?: SsoSession): SpacesClient {
+function mcpClient(baseUrl: string, session?: SsoSession, onClawDeviceApproval?: ClawDeviceApprovalPrompt): SpacesClient {
   return createClient({
     baseUrl,
     credentialStore: 'auto',
     credentialScope: CREDENTIAL_SCOPE,
     timeout: REQUEST_TIMEOUT_MS,
     ...(session ? { session } : {}),
+    ...(onClawDeviceApproval ? { onClawDeviceApproval } : {}),
   });
 }
 
@@ -256,12 +276,6 @@ function isSsoSession(value: unknown): value is SsoSession {
   );
 }
 
-/** Whether a session can still be used: its cookie is live, or it can be renewed. */
-function isUsable(session: SsoSession): boolean {
-  const now = Date.now();
-  return session.expiresAt > now || (!!session.refreshToken && (session.refreshExpiresAt ?? 0) > now);
-}
-
 /** End a sign-in on Spaces by its refresh token. Bounded and best effort. */
 async function endSignIn(baseUrl: string, refreshToken: string): Promise<void> {
   const ended = request('POST', `${baseUrl}/api/sdk/auth/sso/logout`, { body: { refreshToken } }).catch(
@@ -301,26 +315,45 @@ async function saveBaseUrl(baseUrl: string): Promise<void> {
 }
 
 /**
- * Move a session left as plaintext in `spaces.json` (by an earlier desktop build or MCP)
- * into the credential store, for the deployment the file names, and remove it from the
- * file. A session that can no longer be used is only removed. If the store refuses it,
- * the file is left as it is and the error is thrown.
+ * End and remove a session left as plaintext in `spaces.json` (by an earlier desktop build or
+ * MCP). It is never moved into the credential store: anything that can write the file could
+ * otherwise choose the account the MCP acts as. It is ended on the deployment the file names
+ * (best effort, `https` or this machine only), and removed from the file whether or not that
+ * worked: a copy left there is the risk.
  */
-async function moveLegacySession(): Promise<void> {
+async function discardLegacySession(): Promise<void> {
   const stored = await readStoredConfig();
   if (!stored) return;
   const { session, ...rest } = stored;
   if (!isSsoSession(session)) return;
 
-  if (isUsable(session)) {
-    const baseUrl =
-      typeof rest.baseUrl === 'string' && /^https?:\/\//.test(rest.baseUrl)
-        ? rest.baseUrl.replace(/\/+$/, '')
-        : spacesMcpBaseUrl();
-    await mcpClient(baseUrl, session).credentials.isSignedIn();
+  try {
+    const named = typeof rest.baseUrl === 'string' ? withoutTrailingSlashes(rest.baseUrl.trim()) : '';
+    const baseUrl = isSecureUrl(named) ? named : spacesMcpBaseUrl();
+    if (session.refreshToken) await endSignIn(baseUrl, session.refreshToken);
+  } finally {
+    await writeStoredConfig(rest);
   }
+}
 
-  await writeStoredConfig(rest);
+/** `url` without its trailing slashes. A loop, not a regex: linear however many slashes it holds. */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47 /* "/" */) end--;
+  return url.slice(0, end);
+}
+
+/** Whether `url` may carry a session: `https`, or plain `http` to this machine. */
+function isSecureUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === 'https:') return true;
+  const host = parsed.hostname.toLowerCase();
+  return parsed.protocol === 'http:' && (host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host));
 }
 
 /**
@@ -344,6 +377,101 @@ async function approveWithAppLogin(userCode: string): Promise<string | undefined
   } catch (error) {
     return `Could not approve the sign-in: ${errorText(error)}`;
   }
+}
+
+/** Approving this computer for Claw, while the SDK waits for it (up to 15 minutes). */
+interface ClawApproval {
+  link?: string;
+  code?: string;
+  expiresAt?: number;
+  /** Settles once the approval page is open, or the approval ended without needing one. */
+  asked: Promise<void>;
+}
+
+let clawApproval: ClawApproval | undefined;
+/** Whether the current sign-in's device was approved, as found in this run of the app. */
+let clawApproved = false;
+
+/** An approval page Spaces named: opened only when it is Spaces' `/approve-device` over http(s). */
+function isApprovalPage(link: string): boolean {
+  try {
+    const url = new URL(link);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.pathname === '/approve-device';
+  } catch {
+    return false;
+  }
+}
+
+function clawStatus(): SpacesMcpClaw | undefined {
+  const pending = clawApproval;
+  if (pending?.link && pending.code && pending.expiresAt) {
+    return { state: 'pending', link: pending.link, code: pending.code, expiresAt: pending.expiresAt };
+  }
+  return clawApproved ? { state: 'approved' } : undefined;
+}
+
+/**
+ * Have this computer approved for Claw, or join the approval in progress. Resolves once the
+ * approval page is open in the browser, or at once when the saved device is still approved.
+ * The SDK then waits for the approval in the background and keeps it with the sign-in.
+ */
+function startClawApproval(baseUrl: string): Promise<void> {
+  if (clawApproval) return clawApproval.asked;
+  let told!: () => void;
+  const current: ClawApproval = {
+    asked: new Promise<void>((resolve) => {
+      told = resolve;
+    }),
+  };
+  const onClawDeviceApproval: ClawDeviceApprovalPrompt = ({ link, code, expiresAt }) => {
+    if (clawApproval !== current) throw new Error('The Claw approval was stopped.');
+    if (!isApprovalPage(link)) throw new Error('Spaces named an unexpected approval page.');
+    Object.assign(current, { link, code, expiresAt });
+    void shell.openExternal(link);
+    told();
+  };
+  clawApproval = current;
+  void mcpClient(baseUrl, undefined, onClawDeviceApproval)
+    .credentials.approveClawDevice()
+    .then(() => {
+      clawApproved = true;
+    })
+    .catch((error: unknown) => {
+      errorLogger.warn('[spaces-mcp] Claw approval ended', { error: errorText(error) });
+    })
+    .finally(() => {
+      if (clawApproval === current) clawApproval = undefined;
+      told();
+    });
+  return current.asked;
+}
+
+/** Forget the Claw approval of a sign-in that is being replaced or removed. */
+function forgetClaw(): void {
+  clawApproval = undefined;
+  clawApproved = false;
+}
+
+/** For a step that left the sign-in working: start approving Claw too, and answer once its page is open. */
+async function withClaw(result: SpacesMcpSignInResult): Promise<SpacesMcpSignInResult> {
+  if (!result.ok || result.status.state !== 'signed_in' || clawApproved) return result;
+  await Promise.race([startClawApproval(spacesMcpBaseUrl()), sleep(CLAW_ASK_WAIT_MS)]);
+  return { ok: true, status: await getSpacesMcpStatus() };
+}
+
+/** Approve this computer for Claw: opens Spaces' approval page when it needs approving. */
+export async function approveSpacesMcpClaw(): Promise<SpacesMcpSignInResult> {
+  const status = await getSpacesMcpStatus();
+  if (status.state !== 'signed_in') {
+    return { ok: false, message: 'Sign the MCP in first, then allow Claw.', status };
+  }
+  return withClaw({ ok: true, status });
+}
+
+/** Stop waiting for the Claw approval (the user chose not now). An approval given later still counts. */
+export async function cancelSpacesMcpClaw(): Promise<SpacesMcpStatus> {
+  clawApproval = undefined;
+  return getSpacesMcpStatus();
 }
 
 /** A code Spaces emailed, waiting for the page to pass it in. */
@@ -454,7 +582,7 @@ const NO_CODE = 'There is no code to enter any more. Verify again to get a new o
 /** Verify the saved sign-in's key, or join the verification in progress. */
 export async function verifySpacesMcpKey(): Promise<SpacesMcpSignInResult> {
   if (verification?.code) return { ok: true, status: await getSpacesMcpStatus() };
-  return outcomeOf(nextStep(verification ?? startVerification(mcpClient(spacesMcpBaseUrl()))));
+  return withClaw(await outcomeOf(nextStep(verification ?? startVerification(mcpClient(spacesMcpBaseUrl())))));
 }
 
 /** Pass in the code the user received. A wrong one comes back as a status asking again. */
@@ -463,7 +591,7 @@ export async function submitSpacesMcpCode(code: string): Promise<SpacesMcpSignIn
   if (!current?.code) return { ok: false, message: NO_CODE, status: await getSpacesMcpStatus() };
   const step = nextStep(current);
   current.code.resolve(code);
-  return outcomeOf(step);
+  return withClaw(await outcomeOf(step));
 }
 
 /** Have a new code emailed; the previous one stops working. */
@@ -490,11 +618,13 @@ export async function resendSpacesMcpCode(): Promise<SpacesMcpSignInResult> {
  */
 export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
   cancelVerification();
+  // A new sign-in has no device key yet: Claw is approved for it afresh.
+  forgetClaw();
   const baseUrl = spacesMcpBaseUrl();
   const client = mcpClient(baseUrl);
   let replaced: string | undefined;
   try {
-    await moveLegacySession();
+    await discardLegacySession();
     if (await client.credentials.isSignedIn()) replaced = client.getSession()?.refreshToken;
   } catch (error) {
     return { ok: false, message: `This computer's credential store could not be used: ${errorText(error)}` };
@@ -520,7 +650,7 @@ export async function signInSpacesMcp(): Promise<SpacesMcpSignInResult> {
     errorLogger.warn('[spaces-mcp] Sign-in failed', { error: refused ?? errorText(error) });
     return { ok: false, message: refused ?? `Could not sign in to Spaces at ${baseUrl}: ${errorText(error)}` };
   }
-  return outcomeOf(nextStep(startVerification(client)));
+  return withClaw(await outcomeOf(nextStep(startVerification(client))));
 }
 
 /**
@@ -534,7 +664,7 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
   const client = mcpClient(baseUrl);
   let storedIn: string | undefined;
   try {
-    await moveLegacySession();
+    await discardLegacySession();
     if (!(await client.credentials.isSignedIn())) return { state: 'signed_out' };
     const store = (await client.credentials.describe()).store;
     storedIn = STORE_NAMES[store] ?? store;
@@ -575,6 +705,7 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
       renewsAutomatically: renewable,
       ...(storedIn ? { storedIn } : {}),
       ...(typeof email === 'string' ? { user: { name: typeof name === 'string' ? name : email, email } } : {}),
+      ...(clawStatus() ? { claw: clawStatus() } : {}),
     };
   } catch (error) {
     if (error instanceof AuthError) return { state: 'invalid' };
@@ -585,17 +716,33 @@ export async function getSpacesMcpStatus(): Promise<SpacesMcpStatus> {
 }
 
 /**
- * Sign the Spaces MCP out on this computer: end the sign-in on Spaces (best effort) and
- * remove it from the credential store. A cookie already issued stays valid on Spaces until
- * it expires; nothing here holds it any more, and running MCP servers keep theirs only
- * until Spaces refuses it.
+ * Sign the Spaces MCP out on this computer: end the sign-in on Spaces and remove it from the
+ * credential store. When Spaces cannot be told (offline, or an error), the sign-in is removed
+ * from the store anyway (`force`): the person asked to sign out here, and a sign-in kept
+ * against that wish is worse. The session then lasts on Spaces until it expires, and the
+ * result says so. A cookie already issued stays valid on Spaces until it expires either way;
+ * nothing here holds it any more, and running MCP servers keep theirs only until Spaces
+ * refuses it.
  */
 export async function signOutSpacesMcp(): Promise<SpacesMcpSignOutResult> {
   cancelVerification();
+  forgetClaw();
   try {
-    await moveLegacySession();
-    await mcpClient(spacesMcpBaseUrl()).credentials.logout();
-    return { ok: true, status: { state: 'signed_out' } };
+    await discardLegacySession();
+    const client = mcpClient(spacesMcpBaseUrl());
+    try {
+      await client.credentials.logout();
+      return { ok: true, status: { state: 'signed_out' } };
+    } catch (error) {
+      errorLogger.warn('[spaces-mcp] Spaces could not end the sign-in; removing it from this computer', { error: errorText(error) });
+      await client.credentials.logout({ force: true });
+      return {
+        ok: true,
+        status: { state: 'signed_out' },
+        notice:
+          'Signed out on this computer. Xyne Spaces could not be reached to end the session, so it stays valid there until it expires.',
+      };
+    }
   } catch (error) {
     errorLogger.warn('[spaces-mcp] Sign-out failed', { error: errorText(error) });
     return { ok: false, message: `Could not sign out: ${errorText(error)}` };

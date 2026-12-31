@@ -411,6 +411,8 @@ const electronAPI = {
   submitSpacesMcpCode: (code: string) => ipcRenderer.invoke('spaces-mcp:submit-code', code),
   resendSpacesMcpCode: () => ipcRenderer.invoke('spaces-mcp:resend-code'),
   signOutSpacesMcp: () => ipcRenderer.invoke('spaces-mcp:sign-out'),
+  approveSpacesMcpClaw: () => ipcRenderer.invoke('spaces-mcp:approve-claw'),
+  cancelSpacesMcpClaw: () => ipcRenderer.invoke('spaces-mcp:cancel-claw'),
 
   getErrorReportNativeLogs: () => ipcRenderer.invoke('error-report:get-native-logs'),
   getErrorReportScreenSources: () => ipcRenderer.invoke('error-report:get-screen-sources'),
