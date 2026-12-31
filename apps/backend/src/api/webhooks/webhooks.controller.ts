@@ -1,11 +1,9 @@
+import { bitbucketWebhookMiddleware, githubWebhookMiddleware, jenkinsWebhookMiddleware } from '@/auth/core/external/ciWebhookValidators';
 import type { IncomingHttpHeaders } from 'node:http';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
 import { bitbucketWebhookService } from '@/services/bitbucketWebhookService';
-import { bitbucketWebhookMiddleware } from '@/auth/core/external/bitbucketWebhookValidator';
-import { jenkinsWebhookMiddleware } from '@/auth/core/external/jenkinsWebhookValidator';
 import { githubWebhookService } from '@/services/githubWebhookService';
-import { githubWebhookMiddleware } from '@/auth/core/external/githubWebhookValidator';
 import type { WebhookVerdict } from '@/middleware/webhookVerdict';
 import { handleQaAlertJenkinsWebhookInDefaultWorkspace } from '@/bypassAcl/apiRouteServices';
 import type { BitbucketWebhookEnvelope } from '@/types/bitbucketWebhook';

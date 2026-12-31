@@ -1,10 +1,6 @@
 import crypto from 'crypto';
 import { logger } from '@/utils/logger';
-
-/** Short non-reversible label for a state value, safe to log. */
-function stateHash(state: string): string {
-  return crypto.createHash('sha256').update(state).digest('hex').slice(0, 12);
-}
+import { stateHash } from '@/auth/core/sessions/oauthStateServiceV2';
 
 class PKCEService {
   private readonly VERIFIER_PREFIX = 'pkce:verifier:';

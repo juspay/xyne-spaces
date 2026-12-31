@@ -46,5 +46,5 @@ Git integration through webhooks: pull requests are tracked against their ticket
 | File | Purpose |
 |------|---------|
 | `src/services/bitbucketWebhookService.ts` | Webhook processing |
-| `src/middleware/bitbucketWebhookValidator.ts` | Webhook signature validation |
+| `src/auth/core/external/ciWebhookValidators.ts` | Webhook signature validation |
 | `src/types/bitbucket.ts` | Type definitions |

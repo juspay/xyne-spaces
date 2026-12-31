@@ -37,7 +37,7 @@ import {
 import crypto from 'crypto';
 import { Platform, UserStatus } from '@xyne/shared';
 import { redisService } from '@/services/redisService';
-import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from '@/auth/core/sessions/authSessionService';
+import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus, hashRefreshToken } from '@/auth/core/sessions/authSessionService';
 import { mintAccessToken } from './accessTokenService';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { config } from '@/config/env';
@@ -210,10 +210,6 @@ export function normalizeUserCode(raw: string): string | null {
     return null;
   }
   return `${chars.slice(0, 4)}-${chars.slice(4)}`;
-}
-
-function hashRefreshToken(refreshToken: string): string {
-  return crypto.createHash('sha256').update(refreshToken).digest('hex');
 }
 
 /** What `auth_sessions.refreshToken` holds for an SDK refresh token: never the token itself. */

@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { BaseAuthenticator } from '@/integrations/core/baseAuthenticator';
+import type { AuthResult } from '@/integrations/core/types';
 
 /** The payload of a Meta `signed_request` (base64url HMAC-SHA256 with the app secret, then the payload), or null. */
 export function verifyMetaSignedRequest(signedRequest: string, appSecret: string): { user_id?: string } | null {
@@ -28,4 +30,34 @@ export function verifyMetaWebhookSignature(rawBody: string, signature: string, a
   const receivedBuf = Buffer.from(received);
   if (expectedBuf.length !== receivedBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, receivedBuf);
+}
+
+/** Verifies Meta's x-hub-signature-256 header; each provider supplies the app secret that signs its webhooks. */
+export class MetaWebhookAuthenticator extends BaseAuthenticator {
+  constructor(private readonly resolveAppSecret: () => string | undefined) {
+    super();
+  }
+
+  async authenticate(
+    rawBody: string,
+    headers: Record<string, string | string[]>,
+  ): Promise<AuthResult> {
+    const sigHeader = headers['x-hub-signature-256'];
+    const signature = Array.isArray(sigHeader) ? (sigHeader[0] ?? '') : (sigHeader ?? '');
+    const appSecret = this.resolveAppSecret();
+
+    if (!appSecret) {
+      return { authenticated: false, reason: 'META_APP_SECRET not configured' };
+    }
+
+    if (!signature) {
+      return { authenticated: false, reason: 'Missing x-hub-signature-256 header' };
+    }
+
+    if (!verifyMetaWebhookSignature(rawBody, signature, appSecret)) {
+      return { authenticated: false, reason: 'Invalid webhook signature' };
+    }
+
+    return { authenticated: true };
+  }
 }

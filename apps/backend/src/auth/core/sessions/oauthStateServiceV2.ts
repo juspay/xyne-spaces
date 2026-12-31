@@ -16,7 +16,7 @@ interface OAuthState {
 }
 
 /** Short non-reversible label for a state value, safe to log. */
-function stateHash(state: string): string {
+export function stateHash(state: string): string {
   return crypto.createHash('sha256').update(state).digest('hex').slice(0, 12);
 }
 

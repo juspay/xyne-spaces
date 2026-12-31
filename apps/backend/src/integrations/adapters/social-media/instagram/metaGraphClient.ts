@@ -1,4 +1,4 @@
-import { verifyMetaSignedRequest, verifyMetaWebhookSignature } from '@/auth/core/external/metaSignature';
+import { verifyMetaSignedRequest, verifyMetaWebhookSignature } from '@/auth/core/external/meta';
 import axios from 'axios';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
