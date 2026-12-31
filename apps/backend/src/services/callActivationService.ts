@@ -35,7 +35,10 @@ class CallActivationService {
     return DatabaseClient.getInstance();
   }
 
-  /** Returns the activated call, or null when activation did not happen (already logged). */
+  /**
+   * Returns the activated call, or null when its row has no usable intent (already logged).
+   * Throws when the database fails, so the caller can try again.
+   */
   async activatePendingCall(pendingCall: DbCall, joiningUserId: string): Promise<DbCall | null> {
     const roomName = pendingCall.externalId;
     const intent = getCallIntent(pendingCall);
@@ -73,7 +76,7 @@ class CallActivationService {
           channel: channelId,
           error: participantsError,
         });
-        return null;
+        throw participantsError;
       }
     }
 
@@ -114,10 +117,8 @@ class CallActivationService {
         call_id: callId,
         error: txError,
       });
-      return null;
+      throw txError;
     });
-
-    if (!result) return null;
 
     const call = result.call;
 

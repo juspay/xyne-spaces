@@ -222,10 +222,10 @@ class NoteTakerWebhookController {
       })
       .catch((error) => {
         logger.error('[NoteTaker Webhook] participant_leave_failed', { room: roomName, error });
-        return null;
+        throw error;
       });
 
-    if (!result?.call) return;
+    if (!result.call) return;
 
     logger.info(`[NoteTaker Webhook] Creator ${participant.identity} left call ${roomName}`);
 
@@ -262,10 +262,10 @@ class NoteTakerWebhookController {
       })
       .catch((error) => {
         logger.error('[NoteTaker Webhook] room_finished_failed', { room: roomName, error });
-        return null;
+        throw error;
       });
 
-    if (!result?.call) {
+    if (!result.call) {
       logger.error(`[NoteTaker Webhook] Call not found for room_finished: ${roomName}`);
       return;
     }

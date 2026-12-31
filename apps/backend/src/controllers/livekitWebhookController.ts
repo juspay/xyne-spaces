@@ -17,6 +17,7 @@ import {
   livekitService,
   getHostControls,
   hasTurnedOffHostControl,
+  isLiveKitNotFoundError,
   isVoiceAgentIdentity,
 } from '@/services/liveKitService';
 import { callHostControlService } from '@/services/callHostControlService';
@@ -42,6 +43,10 @@ function unverifiedRoomName(body: Buffer): string | undefined {
 
 /** The one answer for an event that is not handled as LiveKit's: unsigned, badly signed, or for no known call. */
 const WEBHOOK_REFUSED: { status: number; body: { error: string } } = { status: 400, body: { error: 'Webhook signature verification failed' } };
+
+/** Whether resolveWorkspaceIdFromModel threw because no row matched (told only by its message), not because the lookup failed. */
+const isNoSuchCallError = (error: unknown): boolean =>
+  error instanceof Error && error.message.startsWith('Could not resolve workspaceId');
 
 export class LiveKitWebhookController {
   private receiver: WebhookReceiver;
@@ -125,7 +130,18 @@ export class LiveKitWebhookController {
     // names another room than LiveKit signed fails the check anyway. No such call (or no room) is refused
     // exactly as a bad signature is, so the answer does not tell which rooms exist.
     const roomName = unverifiedRoomName(body);
-    const workspaceId = roomName ? await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName }).catch(() => null) : null;
+    let workspaceId: string | null = null;
+    if (roomName) {
+      try {
+        workspaceId = await resolveWorkspaceIdFromModel(db, 'call', { externalId: roomName });
+      } catch (error) {
+        // A failed lookup is not "no such call": answer an error so LiveKit sends the event again.
+        if (!isNoSuchCallError(error)) {
+          logger.error('[LiveKit Webhook] call_lookup_failed', { room: roomName, error });
+          return { status: 503, body: { error: 'Call could not be looked up' } };
+        }
+      }
+    }
     if (!roomName || !workspaceId) {
       logger.warn('[LiveKit Webhook] No call for the room; event not handled', { room: roomName ?? 'none' });
       return WEBHOOK_REFUSED;
@@ -180,6 +196,8 @@ export class LiveKitWebhookController {
   /**
    * Handles one verified LiveKit event; runs inside the call's workspace scope (opened by
    * handleLivekitWebhookEventInCallWorkspaceData in bypassAcl/appCoreServices.ts).
+   * A handler that throws is answered 500, and LiveKit sends the event again, so a handler must
+   * be safe to run twice and throw only for what another try can fix.
    */
   async handleEventInWorkspace(event: WebhookEvent): Promise<{ status: number; body: { success: true } | { error: string } }> {
     try {
@@ -285,6 +303,9 @@ export class LiveKitWebhookController {
       logger.warn(
         `[LiveKit Webhook] Failed to enforce host controls for published track | room=${roomName}, participant=${participant.identity}, trackSid=${track.sid}, error=${error}`,
       );
+      // The track or participant is already gone: nothing left to mute, so no resend.
+      if (isLiveKitNotFoundError(error)) return;
+      throw error;
     }
   }
 
@@ -411,12 +432,10 @@ export class LiveKitWebhookController {
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
       if (isVoiceAgentIdentity(participant.identity)) return;
-      const existingCall = await repositories.calls.findByExternalId(roomName).catch(() => null);
+      const existingCall = await repositories.calls.findByExternalId(roomName);
       if (existingCall) {
         await repositories.calls.update(existingCall.id, {
           metadata: { ...(existingCall.metadata as Record<string, unknown> ?? {}), dispatchStatus: 'joined' },
-        }).catch((error) => {
-          logger.warn(`[LiveKit Webhook] dispatch_status_update_failed | room=${roomName}, error=${error}`);
         });
       }
       return;
@@ -542,6 +561,7 @@ export class LiveKitWebhookController {
       }
     } catch (error) {
       logger.error(`[LiveKit Webhook] Error handling participant join:`, error);
+      throw error;
     }
   }
 
@@ -565,7 +585,7 @@ export class LiveKitWebhookController {
     if (participant.identity.startsWith('agent-')) {
       logger.info(`[LiveKit Webhook] Skipping agent participant: ${participant.identity}`);
       if (isVoiceAgentIdentity(participant.identity)) return;
-      const leftCall = await repositories.calls.findByExternalId(callId).catch(() => null);
+      const leftCall = await repositories.calls.findByExternalId(callId);
       const pinnedAgentName = (leftCall?.metadata as { agentName?: string } | null)?.agentName;
       if (pinnedAgentName) {
         livekitService.ensureTranscriptionAgent(callId, pinnedAgentName, {
@@ -621,10 +641,8 @@ export class LiveKitWebhookController {
         } catch (stopErr) {
           logger.error('[LiveKit Webhook] recording_stop_failed_after_db_error', { call: callId, error: stopErr });
         }
-        return null;
+        throw leaveError;
       });
-
-      if (!result) return;
 
       if (!result.call) {
         logger.warn(`[LiveKit Webhook] Call not found or participant not found for leave: ${callId}`);
@@ -682,6 +700,7 @@ export class LiveKitWebhookController {
       }
     } catch (error) {
       logger.error(`[LiveKit Webhook] Error handling participant leave:`, error);
+      throw error;
     }
   }
 }
