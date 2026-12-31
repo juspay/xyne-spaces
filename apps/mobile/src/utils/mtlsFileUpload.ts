@@ -213,7 +213,7 @@ async function sendMultipartUpload(
   const formData = buildFormData(fields, files, thumbnails);
 
   // eslint-disable-next-line no-console
-  console.log('[mtlsMultipartUpload] Uploading via mtlsFetch:', url, {
+  console.log('[mtlsMultipartUpload] Uploading via mtlsFetch', {
     fieldKeys: Object.keys(fields),
     hasChannelId: typeof fields['channelId'] === 'string' && fields['channelId'].length > 0,
     hasDraftMessageId:

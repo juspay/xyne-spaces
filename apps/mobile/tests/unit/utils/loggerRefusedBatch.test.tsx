@@ -67,6 +67,40 @@ describe('logger delivery', () => {
     expect(sentStages()).toEqual([['kept'], ['kept']]);
   });
 
+  it('does not send a full batch while waiting for sign-in, and does after it', async () => {
+    post.mockRejectedValueOnce(answer(401)).mockResolvedValue({});
+    logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'refused' });
+    await logger.flushLogs();
+
+    for (let index = 0; index < 10; index += 1) {
+      logger.info(Event.LOTUS_AUTH_CHECK, { stage: `${index}` });
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+
+    logger.setUserId('user-1');
+    logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'after' });
+    expect(post).toHaveBeenCalledTimes(2);
+    await logger.flushLogs();
+    expect(sentStages()[1]).toHaveLength(12);
+  });
+
+  it('waits the same way while signed out', async () => {
+    post.mockRejectedValue(answer(401));
+    logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'refused' });
+    await logger.flushLogs();
+    await logger.clearUserId();
+
+    for (let index = 0; index < 20; index += 1) {
+      logger.info(Event.LOTUS_AUTH_CHECK, { stage: `${index}` });
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+
+    post.mockReset().mockResolvedValue({});
+    logger.setUserId('user-1');
+    await logger.flushLogs();
+    expect(sentStages().flat()).toHaveLength(21);
+  });
+
   it('keeps a batch when there is no network', async () => {
     post.mockRejectedValueOnce(new AxiosError('Network Error')).mockResolvedValue({});
 

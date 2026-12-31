@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import {
+  mergeActivitiesIntoSnapshot,
   persistActivitySnapshot,
   readActivitySnapshot,
   removeFromActivitySnapshots,
@@ -21,17 +22,23 @@ describe('activity snapshot', () => {
     for (const tab of ['all', 'replies'] as const) {
       persistActivitySnapshot('u1', 'w1', tab, [row('a', 1), row('b', 2)], null, false);
     }
-    removeFromActivitySnapshots('u1', 'w1', new Set(['a']));
+    removeFromActivitySnapshots('u1', 'w1', ({ id }) => id === 'a');
 
     expect(savedIds('all')).toEqual(['b']);
     expect(savedIds('replies')).toEqual(['b']);
   });
 
-  it('does not keep week-old rows past the first page when it is saved again', () => {
-    const firstPageEnd = { id: 'a', updatedAt: Date.now() - 8 * DAY_MS };
-    const rows = [firstPageEnd, row('older', 9 * DAY_MS)];
+  it('saves the first page and what a push added, not the rows past it', () => {
+    const firstPageEnd = row('end', 8 * DAY_MS);
+    const rows = [row('pushed', 1), row('a', DAY_MS), firstPageEnd, row('older', 9 * DAY_MS)];
     persistActivitySnapshot('u1', 'w1', 'all', rows, firstPageEnd, true);
 
-    expect(savedIds('all')).toEqual(['a']);
+    expect(savedIds('all')).toEqual(['pushed', 'a', 'end']);
+  });
+
+  it('keeps what a push adds before the list was ever opened', () => {
+    mergeActivitiesIntoSnapshot('u2', 'w1', [row('pushed', 1)]);
+
+    expect(readActivitySnapshot('u2', 'w1', 'all')?.activities).toHaveLength(1);
   });
 });

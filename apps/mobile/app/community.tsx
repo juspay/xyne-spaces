@@ -207,7 +207,7 @@ const CommunityScreen = (): ReactElement => {
 
     const match = workspaces.find(workspace => workspace.id === workspaceIdParam);
     clearEnterpriseLoginIntent();
-    setPendingCommunityWorkspace(workspaceIdParam, match?.name);
+    setPendingCommunityWorkspace(workspaceIdParam, match?.name, true);
     router.push('/login');
   }, [isPending, router, workspaceIdParam, workspaces]);
 

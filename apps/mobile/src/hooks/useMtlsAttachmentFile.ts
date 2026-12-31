@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -7,11 +9,13 @@ import {
   buildAttachmentCacheRelativePath,
   buildAttachmentInflightKey,
   buildAttachmentResourceUrl,
+  buildPictureCacheRelativePath,
   createAttachmentCacheScope,
   isSameAttachmentCacheScope,
   isValidAttachmentCacheNonce,
   isValidAttachmentId,
   type AttachmentCacheScope,
+  type PictureKind,
 } from '@/src/hooks/attachmentCachePolicy';
 import { cacheMtlsRemoteFile } from '@/src/utils/mtlsDiskCache';
 import { deleteKeys, getJson, getString, setJson } from '@/src/services/localStorage';
@@ -23,6 +27,8 @@ export const ATTACHMENT_CACHE_NONCE_KEY = '@lotus_attachment_cache_nonce';
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const cacheRoot = `${FileSystem.cacheDirectory}attachments`;
 const inflightRequests = new Map<string, Promise<{ uri: string }>>();
+export const PICTURE_CACHE_DIRECTORY = 'pictures';
+let pictureScope: AttachmentCacheScope | null = null;
 
 type AttachmentCacheNonceRecord = {
   userId: string;
@@ -79,6 +85,30 @@ function resolveAttachmentCacheScope(): AttachmentCacheScope | null {
   );
 }
 
+/**
+ * Where a picture or video thumbnail of the signed-in member and workspace is kept. Null when no one
+ * is signed in. Lists ask while they draw, so the scope is read from storage once per session.
+ */
+export function pictureCacheFile(kind: PictureKind, attachmentId: string): File | null {
+  const workspaceId = getActiveWorkspaceId()?.trim();
+  // No workspace is active while a switch is being asked for, but the session is still the same.
+  const isCurrent =
+    pictureScope?.generation === getAuthSessionGeneration() &&
+    (!workspaceId || pictureScope.workspaceId === workspaceId);
+  if (!isCurrent) pictureScope = resolveAttachmentCacheScope();
+  const path = pictureScope && buildPictureCacheRelativePath(pictureScope, kind, attachmentId);
+  return path ? new File(`${FileSystem.cacheDirectory}${PICTURE_CACHE_DIRECTORY}/${path}`) : null;
+}
+
+/** Older versions kept the pictures of every member and workspace together. Best-effort. */
+export async function removeUnscopedPictures(): Promise<void> {
+  const folders = ['images', 'thumbnails'].filter(name => new Directory(Paths.cache, name).exists);
+  if (folders.length === 0) return;
+  const keys = await AsyncStorage.getAllKeys();
+  await AsyncStorage.multiRemove(keys.filter(key => key.startsWith('attachment_cache:')));
+  await Promise.all(folders.map(name => deleteCachedFile(`${FileSystem.cacheDirectory}${name}`)));
+}
+
 async function ensureDirectory(path: string): Promise<void> {
   const dirInfo = await FileSystem.getInfoAsync(path);
   if (!dirInfo.exists) {
@@ -96,6 +126,7 @@ async function deleteCachedFile(path: string): Promise<void> {
 
 export async function clearMtlsAttachmentCache(): Promise<void> {
   inflightRequests.clear();
+  pictureScope = null;
   deleteKeys([ATTACHMENT_CACHE_NONCE_KEY]);
   try {
     await FileSystem.deleteAsync(cacheRoot, { idempotent: true });
@@ -114,6 +145,25 @@ function buildLocalPath(
     return null;
   }
   return `${cacheRoot}/${relativePath}`;
+}
+
+/** Deletes the saved copies of one opened file, whatever its name or session. Best-effort. */
+export function deleteOpenedAttachment(attachmentId: string): void {
+  const scope = resolveAttachmentCacheScope();
+  const path = scope && buildLocalPath(scope, attachmentId);
+  if (!path) return;
+  try {
+    const sessions = new Directory(path.split('/').slice(0, -2).join('/'));
+    if (!sessions.exists) return;
+    for (const session of sessions.list()) {
+      if (!(session instanceof Directory)) continue;
+      for (const file of session.list()) {
+        if (file.name.startsWith(`${attachmentId}-`)) file.delete();
+      }
+    }
+  } catch {
+    // Sign-out also deletes the folders.
+  }
 }
 
 async function downloadMtlsAttachmentFile(

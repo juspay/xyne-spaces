@@ -6,8 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { File, Paths } from 'expo-file-system';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { File } from 'expo-file-system';
 
 import { API_BASE_URL } from '@/src/config';
 import { chatOpenProfiler } from '@/src/features/chat/chatOpenProfiler';
@@ -21,6 +20,10 @@ import {
   isLargeImage,
   isValidAttachmentId,
 } from '@/src/hooks/attachmentCachePolicy';
+import {
+  AttachmentSessionUnavailableError,
+  pictureCacheFile,
+} from '@/src/hooks/useMtlsAttachmentFile';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
 
 interface UseMtlsImageResult {
@@ -37,14 +40,8 @@ type UseMtlsImageOptions = {
 // Cache TTL: 30 days (effectively permanent, survives app restarts)
 // Files are immutable by attachmentId, so no need to refresh unless corrupted
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const CACHE_METADATA_KEY = (id: string): string => `attachment_cache:${id}`;
 
-interface CacheMetadata {
-  cachedAt: number;
-  localPath: string;
-}
-
-// Track in-flight requests to prevent duplicates
+// In-flight requests by file path, so one member or workspace never joins another's.
 const inflightRequests = new Map<string, Promise<string>>();
 const MAX_NOT_READY_RETRIES = 6;
 const NOT_READY_RETRY_DELAY_MS = 2_000;
@@ -52,27 +49,14 @@ const MIN_VALID_IMAGE_BYTES = 256;
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-function imageCacheFile(attachmentId: string): File {
-  return new File(Paths.cache, 'images', `${attachmentId}.jpg`);
-}
-
 /** The picture already on this phone: just sent, or opened before. */
 export function getCachedImageUri(attachmentId: string): string | null {
-  if (!isValidAttachmentId(attachmentId)) return null;
-  const file = imageCacheFile(attachmentId);
-  return file.exists && file.size >= MIN_VALID_IMAGE_BYTES ? file.uri : null;
+  const file = pictureCacheFile('images', attachmentId);
+  return file?.exists && file.size >= MIN_VALID_IMAGE_BYTES ? file.uri : null;
 }
 
-/** Unreadable or missing metadata counts as stale, which costs one refetch. */
-async function isCacheFresh(attachmentId: string): Promise<boolean> {
-  try {
-    const metaJson = await AsyncStorage.getItem(CACHE_METADATA_KEY(attachmentId));
-    const metadata: CacheMetadata | null = metaJson ? JSON.parse(metaJson) : null;
-    return metadata !== null && Date.now() - metadata.cachedAt <= CACHE_TTL_MS;
-  } catch {
-    return false;
-  }
-}
+/** A file with no known date counts as stale, which costs one refetch. */
+const isCacheFresh = (file: File): boolean => Date.now() - (file.lastModified ?? 0) <= CACHE_TTL_MS;
 
 export function useMtlsImage(
   attachmentId: string | undefined,
@@ -124,15 +108,18 @@ export function useMtlsImage(
     }
     const startedGeneration = getAuthSessionGeneration();
 
-    const file = imageCacheFile(attachmentId);
+    const file = pictureCacheFile('images', attachmentId);
+    if (!file) {
+      commit({ uri: null, isLoading: false, error: new AttachmentSessionUnavailableError() });
+      return;
+    }
     const localPath = file.uri;
     let refresh = false;
 
     if (file.exists && file.size > 0) {
       if (file.size < MIN_VALID_IMAGE_BYTES) {
         file.delete();
-        await AsyncStorage.removeItem(CACHE_METADATA_KEY(attachmentId));
-      } else if (await isCacheFresh(attachmentId)) {
+      } else if (isCacheFresh(file)) {
         chatOpenProfiler.count('use_mtls_image_file_cache_hit');
         commit({ uri: localPath, isLoading: false, error: null });
         return;
@@ -143,7 +130,7 @@ export function useMtlsImage(
       }
     }
 
-    const existingRequest = inflightRequests.get(attachmentId);
+    const existingRequest = inflightRequests.get(localPath);
     if (existingRequest) {
       chatOpenProfiler.count('use_mtls_image_inflight_join');
       try {
@@ -170,9 +157,6 @@ export function useMtlsImage(
             discardCachedFile(uri);
             throw new Error('Attachment download is no longer valid for this session.');
           }
-
-          const metadata: CacheMetadata = { cachedAt: Date.now(), localPath: uri };
-          await AsyncStorage.setItem(CACHE_METADATA_KEY(attachmentId), JSON.stringify(metadata));
           return uri;
         } catch (error) {
           lastError = error instanceof Error ? error : new Error(String(error));
@@ -186,7 +170,7 @@ export function useMtlsImage(
       throw lastError ?? new Error('Failed to fetch image');
     })();
 
-    inflightRequests.set(attachmentId, fetchPromise);
+    inflightRequests.set(localPath, fetchPromise);
 
     try {
       const uri = await fetchPromise;
@@ -205,7 +189,7 @@ export function useMtlsImage(
         error: normalized,
       });
     } finally {
-      inflightRequests.delete(attachmentId);
+      inflightRequests.delete(localPath);
     }
   }, [attachmentId, enabled, requestKey]);
 

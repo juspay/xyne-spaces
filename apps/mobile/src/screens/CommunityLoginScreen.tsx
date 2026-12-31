@@ -36,12 +36,8 @@ import { MicrosoftLogo } from '@/src/assets/icons/MicrosoftLogo';
 import { XyneLogo } from '@/src/assets/icons/XyneLogo';
 import { useReportStartupReady } from '@/src/observability/logging/hooks/startup/useReportStartupReady';
 
-type AuthMode = 'providers' | 'email' | 'sign-up' | 'forgot-password';
+type AuthMode = 'providers' | 'email' | 'forgot-password';
 type ForgotPasswordStep = 'request-code' | 'reset-password' | 'success';
-type SignUpStep = 'details' | 'verify-code';
-
-/** Matches the backend's `NAME_REGEX` on `POST /v2/auth/email/register`. */
-const NAME_PATTERN = /^[A-Za-z ]+$/;
 
 const PASSWORD_REQUIREMENTS =
   'Password must be 8-128 characters and include at least one uppercase letter, one number, and one special character.';
@@ -89,10 +85,10 @@ function usePendingCommunity(): { hasPending: boolean; name: string | null } {
         const match = flattenCommunityWorkspaces(organizations).find(
           workspace => workspace.id === pending.id,
         );
-        if (cancelled || !match) {
+        if (cancelled || !match || getPendingCommunityWorkspace()?.id !== match.id) {
           return;
         }
-        setPendingCommunityWorkspace(match.id, match.name);
+        setPendingCommunityWorkspace(match.id, match.name, pending.isFromLink);
         setName(match.name);
       } catch {
         // Best effort — the banner falls back to generic copy.
@@ -108,7 +104,7 @@ function usePendingCommunity(): { hasPending: boolean; name: string | null } {
 }
 
 /**
- * Login screen of the community app (APP_VARIANT=community): adds email sign-up, the pending
+ * Login screen of the community app (APP_VARIANT=community): adds the pending
  * community banner, enterprise-join and "back to communities" on top of the main app's login.
  * `app/login.tsx` picks it when IS_COMMUNITY_APP.
  */
@@ -140,9 +136,6 @@ export const CommunityLoginScreen = (): ReactElement => {
     signIn,
     signInWithMicrosoft,
     signInWithEmail,
-    signUpWithEmail,
-    confirmEmailSignUp,
-    resendSignUpCode,
     isLoading,
     pendingAuth,
     selectWorkspace,
@@ -229,16 +222,6 @@ export const CommunityLoginScreen = (): ReactElement => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
-  const [signUpStep, setSignUpStep] = useState<SignUpStep>('details');
-  const [signUpName, setSignUpName] = useState('');
-  const [signUpEmail, setSignUpEmail] = useState('');
-  const [signUpPassword, setSignUpPassword] = useState('');
-  const [signUpConfirmPassword, setSignUpConfirmPassword] = useState('');
-  const [signUpCode, setSignUpCode] = useState('');
-  const [signUpMessage, setSignUpMessage] = useState('');
-  const [signUpError, setSignUpError] = useState('');
-  const [isSignUpLoading, setIsSignUpLoading] = useState(false);
-
   // --- No-workspace flow (create org / request enterprise access / create workspace in org) ---
   const [orgName, setOrgName] = useState('');
   const [orgWorkspaceName, setOrgWorkspaceName] = useState('');
@@ -279,90 +262,6 @@ export const CommunityLoginScreen = (): ReactElement => {
     setResetMessage('');
     setResetError('');
     setIsResetLoading(false);
-  };
-
-  const resetSignUpState = (): void => {
-    setSignUpStep('details');
-    setSignUpPassword('');
-    setSignUpConfirmPassword('');
-    setSignUpCode('');
-    setSignUpMessage('');
-    setSignUpError('');
-    setIsSignUpLoading(false);
-  };
-
-  const openSignUp = (): void => {
-    resetSignUpState();
-    setSignUpEmail(email.trim());
-    setAuthMode('sign-up');
-  };
-
-  const handleSignUpRequest = async (): Promise<void> => {
-    const normalizedEmail = signUpEmail.trim();
-    const name = signUpName.trim();
-
-    if (!NAME_PATTERN.test(name)) {
-      setSignUpError('Name can only contain letters and spaces.');
-      return;
-    }
-    if (!isValidEmail(normalizedEmail)) {
-      setSignUpError('Please enter a valid email address.');
-      return;
-    }
-    const passwordError = validateNewPassword(signUpPassword);
-    if (passwordError) {
-      setSignUpError(passwordError);
-      return;
-    }
-    if (signUpPassword !== signUpConfirmPassword) {
-      setSignUpError('Passwords do not match.');
-      return;
-    }
-
-    setSignUpError('');
-    setIsSignUpLoading(true);
-    try {
-      const message = await signUpWithEmail({
-        email: normalizedEmail,
-        password: signUpPassword,
-        name,
-      });
-      setSignUpMessage(message);
-      setSignUpStep('verify-code');
-    } catch (error: unknown) {
-      setSignUpError(getErrorMessage(error, 'Registration failed. Please try again.'));
-    } finally {
-      setIsSignUpLoading(false);
-    }
-  };
-
-  const handleVerifySignUp = async (): Promise<void> => {
-    if (signUpCode.length !== 6) {
-      setSignUpError('Enter the 6-digit code from your email.');
-      return;
-    }
-
-    setSignUpError('');
-    setIsSignUpLoading(true);
-    try {
-      await confirmEmailSignUp(signUpEmail.trim(), signUpCode);
-    } catch (error: unknown) {
-      setSignUpError(getErrorMessage(error, 'Verification failed. Please try again.'));
-    } finally {
-      setIsSignUpLoading(false);
-    }
-  };
-
-  const handleResendSignUpCode = async (): Promise<void> => {
-    setSignUpError('');
-    setIsSignUpLoading(true);
-    try {
-      setSignUpMessage(await resendSignUpCode(signUpEmail.trim()));
-    } catch (error: unknown) {
-      setSignUpError(getErrorMessage(error, 'Could not resend the code. Please wait and retry.'));
-    } finally {
-      setIsSignUpLoading(false);
-    }
   };
 
   const handleGoogleAuth = async (): Promise<void> => {
@@ -569,7 +468,6 @@ export const CommunityLoginScreen = (): ReactElement => {
     setNewWorkspaceName('');
     setCreateWorkspaceError('');
     setPassword('');
-    resetSignUpState();
     // Web reloads the page here; the mobile equivalent is dropping the pending identity and
     // returning to the provider list, so the next attempt starts from a clean sign-in.
     setAuthMode('providers');
@@ -590,7 +488,6 @@ export const CommunityLoginScreen = (): ReactElement => {
 
   const showProviderButtons = authMode === 'providers';
   const showEmailForm = authMode === 'email';
-  const showSignUp = authMode === 'sign-up';
   const showForgotPassword = authMode === 'forgot-password';
 
   return (
@@ -1053,15 +950,6 @@ export const CommunityLoginScreen = (): ReactElement => {
                     disabled={!email.trim() || !password}
                   />
                   <Pressable
-                    onPress={openSignUp}
-                    style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 8 }}
-                  >
-                    <Text style={{ fontSize: 13, color: secondaryText }}>
-                      New here?{' '}
-                      <Text style={{ color: linkText, fontWeight: '600' }}>Create an account</Text>
-                    </Text>
-                  </Pressable>
-                  <Pressable
                     onPress={() => {
                       setAuthMode('providers');
                       setPassword('');
@@ -1070,152 +958,6 @@ export const CommunityLoginScreen = (): ReactElement => {
                   >
                     <Text style={{ fontSize: 13, color: secondaryText, fontWeight: '600' }}>
                       Back
-                    </Text>
-                  </Pressable>
-                </>
-              ) : showSignUp ? (
-                <>
-                  {signUpStep === 'details' ? (
-                    <>
-                      <Text style={{ fontSize: 15, fontWeight: '600', color: primaryText }}>
-                        Create your account
-                      </Text>
-                      <TextInput
-                        style={inputStyle}
-                        value={signUpName}
-                        onChangeText={setSignUpName}
-                        placeholder='Full name'
-                        placeholderTextColor={placeholderText}
-                        autoCapitalize='words'
-                        autoCorrect={false}
-                        textContentType='name'
-                        autoComplete='name'
-                        returnKeyType='next'
-                      />
-                      <TextInput
-                        style={inputStyle}
-                        value={signUpEmail}
-                        onChangeText={setSignUpEmail}
-                        placeholder='Email address'
-                        placeholderTextColor={placeholderText}
-                        autoCapitalize='none'
-                        autoCorrect={false}
-                        keyboardType='email-address'
-                        textContentType='emailAddress'
-                        autoComplete='email'
-                        returnKeyType='next'
-                      />
-                      <TextInput
-                        style={inputStyle}
-                        value={signUpPassword}
-                        onChangeText={setSignUpPassword}
-                        placeholder='Password'
-                        placeholderTextColor={placeholderText}
-                        secureTextEntry
-                        textContentType='newPassword'
-                        autoComplete='new-password'
-                        returnKeyType='next'
-                      />
-                      <TextInput
-                        style={inputStyle}
-                        value={signUpConfirmPassword}
-                        onChangeText={setSignUpConfirmPassword}
-                        placeholder='Confirm password'
-                        placeholderTextColor={placeholderText}
-                        secureTextEntry
-                        textContentType='newPassword'
-                        autoComplete='new-password'
-                        returnKeyType='go'
-                        onSubmitEditing={() => {
-                          void handleSignUpRequest();
-                        }}
-                      />
-                      <Text style={helperTextStyle}>{PASSWORD_REQUIREMENTS}</Text>
-                      {signUpError ? (
-                        <Text style={{ fontSize: 13, color: errorText, lineHeight: 20 }}>
-                          {signUpError}
-                        </Text>
-                      ) : null}
-                      <AuthButton
-                        label={isSignUpLoading ? 'Sending...' : 'Create account'}
-                        onPress={() => {
-                          void handleSignUpRequest();
-                        }}
-                        disabled={
-                          isSignUpLoading ||
-                          !signUpName.trim() ||
-                          !signUpEmail.trim() ||
-                          !signUpPassword ||
-                          !signUpConfirmPassword
-                        }
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <Text style={{ fontSize: 15, fontWeight: '600', color: primaryText }}>
-                        Verify your email
-                      </Text>
-                      <Text style={helperTextStyle}>
-                        We sent a 6-digit code to {signUpEmail.trim()}. It expires in 15 minutes.
-                      </Text>
-                      <TextInput
-                        style={[inputStyle, { textAlign: 'center', letterSpacing: 6 }]}
-                        value={signUpCode}
-                        onChangeText={value => setSignUpCode(value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder='000000'
-                        placeholderTextColor={placeholderText}
-                        keyboardType='number-pad'
-                        maxLength={6}
-                        textContentType='oneTimeCode'
-                        autoComplete='one-time-code'
-                        returnKeyType='go'
-                        onSubmitEditing={() => {
-                          void handleVerifySignUp();
-                        }}
-                      />
-                      {signUpError ? (
-                        <Text style={{ fontSize: 13, color: errorText, lineHeight: 20 }}>
-                          {signUpError}
-                        </Text>
-                      ) : null}
-                      {signUpMessage ? (
-                        <Text style={{ fontSize: 13, color: successText, lineHeight: 20 }}>
-                          {signUpMessage}
-                        </Text>
-                      ) : null}
-                      <AuthButton
-                        label={isSignUpLoading ? 'Verifying...' : 'Verify and continue'}
-                        onPress={() => {
-                          void handleVerifySignUp();
-                        }}
-                        disabled={isSignUpLoading || signUpCode.length !== 6}
-                      />
-                      <Pressable
-                        onPress={() => {
-                          void handleResendSignUpCode();
-                        }}
-                        disabled={isSignUpLoading}
-                        style={{
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          paddingVertical: 8,
-                        }}
-                      >
-                        <Text style={{ fontSize: 13, color: linkText, fontWeight: '600' }}>
-                          Resend code
-                        </Text>
-                      </Pressable>
-                    </>
-                  )}
-                  <Pressable
-                    onPress={() => {
-                      resetSignUpState();
-                      setAuthMode('email');
-                    }}
-                    style={{ alignItems: 'center', justifyContent: 'center', paddingVertical: 8 }}
-                  >
-                    <Text style={{ fontSize: 13, color: secondaryText, fontWeight: '600' }}>
-                      Back to sign in
                     </Text>
                   </Pressable>
                 </>

@@ -63,6 +63,9 @@ function readStoreKey(): string | null {
 
 const storeKey = readStoreKey();
 
+/** False on a phone still locked since it was restarted: the stores then look empty, but are not. */
+export const areStoresReadable = storeKey !== null;
+
 if (!storeKey) {
   // Such as an iPhone that a push started before its first unlock. Start again once the key can be
   // read, but not during a call.

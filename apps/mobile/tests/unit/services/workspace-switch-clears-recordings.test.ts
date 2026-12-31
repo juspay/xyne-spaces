@@ -22,6 +22,11 @@ describe('workspace switch and recordings', () => {
     assert.match(body('clearWorkspaceRuntimeCaches'), /void clearRecordingMediaCache\(\);/);
   });
 
+  it('clears saved pictures and opened files with them', () => {
+    assert.match(body('clearWorkspaceRuntimeCaches'), /void clearMediaPreviewCache\(\);/);
+    assert.match(body('clearWorkspaceRuntimeCaches'), /void clearMtlsAttachmentCache\(\);/);
+  });
+
   it('runs that clear on a switch, a community join and a new workspace', () => {
     const callers = SOURCE.split('clearWorkspaceRuntimeCaches(previousUserId)').length - 1;
     assert.ok(callers >= 3, `expected 3 paths, found ${callers}`);

@@ -6,11 +6,11 @@
  */
 
 import { useState, useCallback } from 'react';
-import { File, Paths } from 'expo-file-system';
 import { Alert } from 'react-native';
 
 import { shareOrSaveAttachment } from '@/src/components/attachments-viewer/utils/saveAttachment';
 import { resolveAttachmentMimeType } from '@/src/components/attachments-viewer/utils/file-viewer';
+import { pictureCacheFile } from '@/src/hooks/useMtlsAttachmentFile';
 import { usePersistentAttachmentDownload } from '@/src/hooks/usePersistentAttachmentDownload';
 import { isVideoFile } from '@/src/components/chat/message/message-attachments.utils';
 
@@ -44,8 +44,8 @@ export function useImageDownload(): UseMediaDownloadResult {
 
       setIsDownloading(true);
       try {
-        const file = new File(Paths.cache, 'images', `${attachmentId}.jpg`);
-        if (!file.exists) {
+        const file = pictureCacheFile('images', attachmentId);
+        if (!file?.exists) {
           Alert.alert('Not ready', 'Image is still loading. Please try again in a moment.');
           return;
         }

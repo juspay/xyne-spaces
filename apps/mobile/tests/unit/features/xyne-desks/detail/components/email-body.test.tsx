@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 import { EmailType } from '@xyne/shared';
 
 import { EmailBody } from '@/src/features/xyne-desks/detail/components/email-tab/email-body';
 
 type BodyProps = { markdown: string; onLinkPress?: (event: { url: string }) => void };
+const mockOpenBrowser = jest.fn<(url: string) => Promise<void>>(() => Promise.resolve());
 const mockMarkdownBody = jest.fn<(props: BodyProps) => null>(() => null);
 
 // The package's index loads the Zero client, which jest cannot read.
@@ -34,6 +35,11 @@ jest.mock('@/src/features/chat/v2/components/conversation-composer/utils/useMent
   useMentionPress: () => {
     throw new Error('mail links must not use the in-app link handling');
   },
+}));
+jest.mock('expo-web-browser', () => ({ openBrowserAsync: (url: string) => mockOpenBrowser(url) }));
+jest.mock('@/src/config', () => ({
+  PUBLIC_DEEP_LINK_ORIGIN: 'https://app.example.com',
+  ALTERNATE_PUBLIC_DEEP_LINK_ORIGINS: ['https://old.example.com'],
 }));
 jest.mock('@/src/contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 jest.mock('@/src/hooks/useCustomEmojis', () => ({ useCustomEmojis: () => ({ data: [] }) }));
@@ -93,21 +99,63 @@ it('shows a mention in the mail quoted under a reply as plain text', () => {
 });
 
 describe('a link pressed in a mail', () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   const press = (url: string): void => {
     render(<EmailBody body='<p>hi</p>' type={EmailType.DEFAULT} />);
     mockMarkdownBody.mock.calls.at(-1)?.[0].onLinkPress?.({ url });
   };
+  const answer = (button: string): void =>
+    alert.mock.calls
+      .at(-1)?.[2]
+      ?.find(({ text }) => text === button)
+      ?.onPress?.();
 
-  it('opens a web link in the browser, even one on our own site that names a person', () => {
-    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  beforeEach(() => {
+    [alert, open, mockOpenBrowser].forEach(mock => mock.mockClear());
+    jest.replaceProperty(Platform, 'OS', 'android');
+  });
+
+  it('shows the address, and opens it only when asked to', () => {
+    press('https://evil.test/pay?to=1');
+    expect(alert.mock.calls[0]?.[1]).toBe('https://evil.test/pay?to=1');
+    answer('Cancel');
+    expect(open).not.toHaveBeenCalled();
+    answer('Open');
+    expect(open.mock.calls).toEqual([['https://evil.test/pay?to=1']]);
+    expect(mockOpenBrowser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://app.example.com/chat/dir/user/u1',
+    'https://APP.example.com:444/call/1',
+    'https://old.example.com/chat/dir/c1',
+  ])('opens %s, on our own site, in the browser itself on Android', url => {
+    press(url);
+    answer('Open');
+    expect(mockOpenBrowser.mock.calls).toEqual([[new URL(url).href]]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('opens our own site in Safari on iOS, which does not come back to the app', () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
     press('https://app.example.com/chat/dir/user/u1');
-    expect(open.mock.calls).toEqual([['https://app.example.com/chat/dir/user/u1']]);
+    answer('Open');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(mockOpenBrowser).not.toHaveBeenCalled();
+  });
+
+  it('opens a mail address or phone number at once, as the next screen shows it', () => {
+    press('mailto:a@example.com');
+    press('tel:+123456');
+    expect(alert).not.toHaveBeenCalled();
+    expect(open.mock.calls).toEqual([['mailto:a@example.com'], ['tel:+123456']]);
   });
 
   it('ignores in-app links', () => {
-    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     press('xyne://user/u1');
     press('javascript:alert(1)');
+    expect(alert).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
   });
 });

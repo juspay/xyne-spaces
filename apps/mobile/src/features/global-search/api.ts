@@ -1,4 +1,5 @@
 import { apiGet } from '@/src/services/apiClient';
+import { ServerWordedError } from '@/src/services/http/request-errors';
 import type { VespaSearchResponse, VespaSearchResultsPage } from '@/src/types/search';
 import { normalizeVespaSearchResponseData } from '@/src/utils/search';
 import { toSearchParams, type SearchRequest } from './utils/search-request';
@@ -19,7 +20,7 @@ export async function fetchSearchResultsPage(
   });
 
   if (!response.success || !response.data) {
-    throw new Error(response.error || 'Search request failed');
+    throw new ServerWordedError(response.error || 'Search request failed');
   }
 
   return normalizeVespaSearchResponseData(response.data);

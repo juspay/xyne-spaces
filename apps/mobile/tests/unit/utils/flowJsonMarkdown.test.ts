@@ -223,10 +223,9 @@ describe('flowDefinitionToMarkdown mention resolution', () => {
         '[@Live Name](xyne://user/user-1)',
       );
     }
-    assert.equal(
-      normalizeFlowTextToMarkdown('[@Ravi](xyne://user/user-2)', { userNames }),
-      '[@Ravi](xyne://user/user-2)',
-    );
+    const unknown = '[@Ravi](xyne://user/user-2)';
+    assert.equal(normalizeFlowTextToMarkdown(unknown, { userNames }), '@Ravi');
+    assert.equal(normalizeFlowTextToMarkdown(unknown, { userNames: new Map() }), unknown);
   });
 
   it('shows the live name in the text of every kind of card', () => {

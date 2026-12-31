@@ -45,6 +45,7 @@ import {
   messageItemToActionsTarget,
   useMessageActions,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
+import { useChatCurrentUser } from '@/src/features/chat/v2/hooks/use-chat-current-user';
 import { JoinChannelCard } from '@/src/components/chat/join-channel-card';
 import {
   ConversationInput,
@@ -65,7 +66,6 @@ import {
   useIsThreadUnreadable,
   useJoinableChannel,
 } from '@/src/hooks/useJoinableChannel';
-import { useSelf } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
 import { forgetSavedThread } from '@/src/machines/queryCacheMachine';
 import { stateMachineActor } from '@/src/machines/stateMachine';
@@ -160,6 +160,7 @@ import {
   CHAT_OPEN_SYNC_TIMEOUT_MS,
   deriveChatOpenCase,
   getChatPaintMessageItemType,
+  isMessageForMember,
   shouldConcealChatListForOpenIdentity,
   shouldHoldWarmChatPlacement,
   shouldKeepSeededTailWindow,
@@ -447,7 +448,8 @@ function ChatThreadInner({
   const [datePillLabel, setDatePillLabel] = useState<string | null>(null);
   const [datePillCreatedAt, setDatePillCreatedAt] = useState<number | null>(null);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
-  const currentUser = useSelf();
+  const currentUser = useChatCurrentUser();
+  const currentUserId = currentUser?.id;
   const usersForIdentityRefresh = useSelector(stateMachineActor, state => state.context.users);
   const zero = useZero();
   const zeroRef = useRef(zero);
@@ -758,8 +760,12 @@ function ChatThreadInner({
       threadId: threadId ?? '',
       preserveOpeningWindow: shouldKeepOpeningThreadWindow,
     });
-    return merged;
+    // The first message stays: the thread hangs on it, and its text is not drawn for anyone else.
+    return merged.filter(
+      (message, index) => index === 0 || isMessageForMember(message, currentUserId),
+    );
   }, [
+    currentUserId,
     isThreadUnreadable,
     messageId,
     messages,

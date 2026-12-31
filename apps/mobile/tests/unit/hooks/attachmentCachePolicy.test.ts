@@ -5,6 +5,7 @@ import {
   buildAttachmentCacheRelativePath,
   buildAttachmentInflightKey,
   buildAttachmentResourceUrl,
+  buildPictureCacheRelativePath,
   createAttachmentCacheScope,
   encodeCachePathSegment,
   isLargeImage,
@@ -112,6 +113,21 @@ describe('attachment cache session isolation', () => {
     assert.notEqual(inflightA, buildAttachmentInflightKey(collidingUser, 'att-1', 'invoice.pdf'));
     assert.notEqual(inflightA, buildAttachmentInflightKey(userB, 'att-1', 'invoice.pdf'));
     assert.equal(JSON.parse(inflightA)[4], 'att-1');
+  });
+
+  it('keeps pictures by member and workspace, and across sessions', () => {
+    const pathOf = (userId: string, workspaceId: string, generation: number): string | null =>
+      buildPictureCacheRelativePath(
+        createAttachmentCacheScope(userId, workspaceId, generation, NONCE_A)!,
+        'images',
+        'att-1',
+      );
+    assert.equal(pathOf('user-a', 'ws-1', 3), `user-a/ws-1/${NONCE_A}/images/att-1.jpg`);
+    assert.equal(pathOf('user-a', 'ws-1', 0), pathOf('user-a', 'ws-1', 3));
+    assert.notEqual(pathOf('user-b', 'ws-1', 3), pathOf('user-a', 'ws-1', 3));
+    assert.notEqual(pathOf('user-a', 'ws-2', 3), pathOf('user-a', 'ws-1', 3));
+    const scope = createAttachmentCacheScope('user-a', 'ws-1', 0, NONCE_A)!;
+    assert.equal(buildPictureCacheRelativePath(scope, 'images', '../secret'), null);
   });
 
   it('treats a replaced account as a different cache scope', () => {

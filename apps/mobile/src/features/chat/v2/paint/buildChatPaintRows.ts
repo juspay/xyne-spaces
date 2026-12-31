@@ -142,7 +142,6 @@ type PaintIdentity = {
 
 type InitialMessageSummary = ReturnType<typeof parseInitialMessageMdCached>;
 type TextLikePreviewSegment = Extract<PaintPreviewSegment, { kind: 'text' | 'link' | 'mention' }>;
-type KnownMentionSplitter = (segments: PaintPreviewSegment[]) => PaintPreviewSegment[];
 
 const SYSTEM_SENDER: SenderPaintModel = {
   senderId: 'system',
@@ -265,8 +264,6 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
   return { url: withoutTrailing, suffix: '', trailing };
 };
 
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 const decodeMentionId = (value: string): string => {
   try {
     return decodeURIComponent(value);
@@ -345,7 +342,7 @@ const getMarkdownUrlSegment = (
 
 const getPreviewMarkdown = (summary: InitialMessageSummary, currentUserId?: string): string => {
   if (!summary) return '';
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return '';
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return '';
 
   const forwarded =
     summary.msgType === MessageType.FORWARDED ? parseForwardedMessageXml(summary.content) : null;
@@ -481,7 +478,7 @@ const getLinkPreview = (
   currentUserId?: string,
 ): LinkPreview | null => {
   if (!summary) return null;
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return null;
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return null;
 
   const storedMetadata = parseLinkPreviewMd(summary.link_preview_md);
   if (storedMetadata?.url) {
@@ -513,48 +510,6 @@ const getLinkPreview = (
   if (!url) return null;
 
   return buildLinkPreviewFromUrl({ url, label, needsMetadataFetch: true });
-};
-
-const createKnownMentionSplitter = (
-  identities: Record<string, PaintIdentity>,
-  currentUserId?: string,
-): KnownMentionSplitter => {
-  const mentionNames = Array.from(
-    new Set(
-      Object.values(identities)
-        .map(identity => identity.name?.trim())
-        .filter((name): name is string => !!name),
-    ),
-  ).sort((a, b) => b.length - a.length);
-  if (mentionNames.length === 0) return segments => segments;
-
-  const mentionPattern = new RegExp(`@(${mentionNames.map(escapeRegExp).join('|')})`, 'g');
-  const identityByName = new Map<string, PaintIdentity>();
-  for (const identity of Object.values(identities)) {
-    const name = identity.name?.trim();
-    if (name) identityByName.set(name, identity);
-  }
-
-  return segments =>
-    segments.flatMap(segment => {
-      if (segment.kind !== 'text') return segment;
-      const next: PaintPreviewSegment[] = [];
-      let cursor = 0;
-      for (const match of segment.text.matchAll(mentionPattern)) {
-        const matchIndex = match.index ?? 0;
-        if (matchIndex > cursor) {
-          appendTextSegment(next, segment.text.slice(cursor, matchIndex));
-        }
-        const matchedName = match[1] ?? '';
-        const identity = identityByName.get(matchedName);
-        appendTextSegment(next, match[0], 'mention', {
-          mentionsYou: !!identity?.id && identity.id === currentUserId,
-        });
-        cursor = matchIndex + match[0].length;
-      }
-      if (cursor < segment.text.length) appendTextSegment(next, segment.text.slice(cursor));
-      return next.length > 0 ? next : segment;
-    });
 };
 
 const getParentPreviewText = (parent: ParentMessageSummary | null): string | null => {
@@ -1006,7 +961,6 @@ const buildChatPaintRow = ({
   currentUser,
   identities,
   contentSignature,
-  splitKnownMentions,
   previousMessageRow,
 }: {
   channelId: string;
@@ -1015,7 +969,6 @@ const buildChatPaintRow = ({
   currentUser?: User | undefined;
   identities: Record<string, PaintIdentity>;
   contentSignature: string;
-  splitKnownMentions: KnownMentionSplitter;
   previousMessageRow: ChatPaintRow | null;
 }): ChatPaintRow => {
   const summary = parseInitialMessageMdCached(conversation.initial_message_md);
@@ -1036,7 +989,7 @@ const buildChatPaintRow = ({
   const parentPreviewSegments = isDeleted
     ? []
     : ensureSpacingBetweenAdjacentMentions(
-        splitKnownMentions(getPreviewSegments(getParentMessagePreviewMarkdown(parentMessage))),
+        getPreviewSegments(getParentMessagePreviewMarkdown(parentMessage)),
       );
   const parentConversationId = getParentConversationId(parentMessage);
   const shouldSuppressBody = isDeleted || kind === 'TICKET' || !!ticketPreview || !!recordingMeta;
@@ -1055,9 +1008,7 @@ const buildChatPaintRow = ({
     ? [{ text: DELETED_MESSAGE_PLACEHOLDER, kind: 'text' as const }]
     : shouldSuppressBody
       ? []
-      : ensureSpacingBetweenAdjacentMentions(
-          splitKnownMentions(getPreviewSegments(fullMarkdown, currentUser?.id)),
-        );
+      : ensureSpacingBetweenAdjacentMentions(getPreviewSegments(fullMarkdown, currentUser?.id));
   const linkPreview = shouldSuppressBody ? null : getLinkPreview(summary, currentUser?.id);
 
   const recordingPreview: RecordingPreview | null = recordingMeta
@@ -1190,7 +1141,6 @@ export const buildChatPaintRows = ({
     return [];
   }
   const identities = getIdentitySnapshot(currentUser);
-  const splitKnownMentions = createKnownMentionSplitter(identities, currentUser?.id);
   const rows: ChatPaintRow[] = [];
   let previousMessageRow: ChatPaintRow | null = null;
 
@@ -1206,7 +1156,6 @@ export const buildChatPaintRows = ({
       currentUser,
       identities,
       contentSignature,
-      splitKnownMentions,
       previousMessageRow,
     });
 
@@ -1279,7 +1228,6 @@ export const buildChatPaintRowsIncremental = ({
   }
 
   const identities = getIdentitySnapshot(currentUser);
-  const splitKnownMentions = createKnownMentionSplitter(identities, currentUser?.id);
   const previousRowsById = previousState?.rowsByConversationId ?? new Map<string, ChatPaintRow>();
 
   const rows: ChatPaintRow[] = [];
@@ -1308,7 +1256,6 @@ export const buildChatPaintRowsIncremental = ({
           currentUser,
           identities,
           contentSignature: signature,
-          splitKnownMentions,
           previousMessageRow,
         });
 

@@ -20,9 +20,18 @@ import {
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
 import axios from 'axios';
-import { redactLogFields, redactLogString } from '@/src/observability/logging/redactLogFields';
+import {
+  readErrorCodes,
+  redactLogFields,
+  redactLogString,
+  toLoggableError,
+} from '@/src/observability/logging/redactLogFields';
 import { RemoteLogDeliveryError } from '@/src/observability/logging/remote/RemoteLogDeliveryError';
-import { isPermanentRefusal } from '@/src/observability/logging/remote/retry/RemoteLogRetryPolicy';
+import {
+  isPermanentRefusal,
+  isSignInRefusal,
+  SignInRefusalPause,
+} from '@/src/observability/logging/remote/retry/RemoteLogRetryPolicy';
 import type { NormalizedLogFields } from '@/src/observability/logging/types';
 import { currentAppState } from '@/src/utils/currentAppState';
 
@@ -121,6 +130,7 @@ class LoggerService {
   private readonly MAX_QUEUE_SIZE = 2000;
   private flushInProgress: boolean = false;
   private activeFlushPromise: Promise<boolean> | null = null;
+  private readonly signInPause = new SignInRefusalPause();
   private flushInterval: number = LOGGER_CONFIG.flushIntervalInMs;
   private maxBatchSize: number = LOGGER_CONFIG.maxBatchSize;
   private maxRetries: number = LOGGER_CONFIG.maxRetries;
@@ -290,10 +300,12 @@ class LoggerService {
    */
   private normalizeValue(value: unknown, seen = new WeakSet<object>()): unknown {
     if (value instanceof Error) {
+      const { name, message, stack } = toLoggableError(value);
       const normalized: Record<string, unknown> = {
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
+        name,
+        message,
+        stack,
+        ...readErrorCodes(value),
       };
       const cause = (value as Error & { cause?: unknown })['cause'];
       if (cause !== undefined) {
@@ -454,6 +466,7 @@ class LoggerService {
   setUserId(userId: string): void {
     this.userId = userId;
     this.isAuthenticatedSession = true;
+    this.signInPause.end();
     this.enrichPreAuthLogs();
   }
 
@@ -549,7 +562,7 @@ class LoggerService {
       this.preAuthFlushTimer = null;
     }
 
-    if (!this.flushInProgress) {
+    if (!this.flushInProgress && !this.signInPause.isActive) {
       void this.flushLogs();
     }
   }
@@ -626,10 +639,11 @@ class LoggerService {
    * Log an error with exception details
    */
   logError(event: EventType, error: unknown, extraFields?: Record<string, unknown>): void {
+    const loggable = error instanceof Error ? toLoggableError(error) : undefined;
     const errorDetails = {
       ...(extraFields || {}),
-      error_message: error instanceof Error ? error.message : String(error),
-      error_stack: error instanceof Error ? error.stack : undefined,
+      error_message: loggable ? loggable.message : String(error),
+      error_stack: loggable?.stack,
     };
     this.error(event, errorDetails);
   }
@@ -708,7 +722,11 @@ class LoggerService {
     this.logs.push(logEntry);
 
     // Flush quickly once we have a full batch so logs show up in Grafana sooner.
-    if (this.logs.length >= this.maxBatchSize && !this.flushInProgress) {
+    if (
+      this.logs.length >= this.maxBatchSize &&
+      !this.flushInProgress &&
+      !this.signInPause.isActive
+    ) {
       void this.flushLogs();
     }
   }
@@ -718,6 +736,10 @@ class LoggerService {
    */
   private startBackgroundFlush(): void {
     this.flushTimer = setInterval(() => {
+      if (this.signInPause.isActive) {
+        this.signInPause.passTurn();
+        return;
+      }
       if (!this.flushInProgress && this.logs.length > 0) {
         this.flushLogs();
       }
@@ -747,9 +769,13 @@ class LoggerService {
     this.logs = [];
 
     const flushPromise = this.sendLogsWithRetry(logsToPush)
-      .then(() => true)
+      .then(() => {
+        this.signInPause.end();
+        return true;
+      })
       .catch(error => {
         console.error('[LotusLogger] Failed to push logs:', error);
+        this.signInPause.noteFailure(error);
         if (isPermanentRefusal(error)) return false;
         this.logs.unshift(...logsToPush);
         if (this.logs.length > this.MAX_QUEUE_SIZE) {
@@ -778,7 +804,7 @@ class LoggerService {
         return;
       } catch (error) {
         lastError = error;
-        if (isPermanentRefusal(error)) break;
+        if (isPermanentRefusal(error) || isSignInRefusal(error)) break;
         console.error(`[LotusLogger] Attempt ${attempt + 1} failed:`, error);
 
         if (attempt < this.maxRetries) {

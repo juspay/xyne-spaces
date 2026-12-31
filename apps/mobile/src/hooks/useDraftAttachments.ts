@@ -16,7 +16,8 @@
 
 import { useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
+import { pictureCacheFile } from './useMtlsAttachmentFile';
 import { useZero } from './useZero';
 import { mutators } from '@/src/zero/mutators';
 import { sanitizeAttachmentFilename } from '@xyne/shared';
@@ -111,14 +112,12 @@ async function generateVideoThumbnail(
  */
 async function preseedThumbnailCache(attachmentId: string, thumbnailUri: string): Promise<void> {
   try {
-    const dest = new File(Paths.cache, 'thumbnails', `${attachmentId}.jpg`);
+    const dest = pictureCacheFile('thumbnails', attachmentId);
+    if (!dest) return;
     dest.parentDirectory.create({ intermediates: true, idempotent: true });
     await new File(thumbnailUri).copy(dest, { overwrite: true });
 
-    console.log('[preseedThumbnailCache] Pre-seeded thumbnail cache:', {
-      attachmentId,
-      cachePath: dest.uri,
-    });
+    console.log('[preseedThumbnailCache] Pre-seeded thumbnail cache');
   } catch (error) {
     console.error('[preseedThumbnailCache] Failed to pre-seed cache:', toReportableError(error));
     // Non-fatal: thumbnail will be fetched from server later
@@ -131,14 +130,12 @@ async function preseedThumbnailCache(attachmentId: string, thumbnailUri: string)
  */
 async function preseedImageCache(attachmentId: string, localUri: string): Promise<void> {
   try {
-    const dest = new File(Paths.cache, 'images', `${attachmentId}.jpg`);
+    const dest = pictureCacheFile('images', attachmentId);
+    if (!dest) return;
     dest.parentDirectory.create({ intermediates: true, idempotent: true });
     await new File(localUri).copy(dest, { overwrite: true });
 
-    console.log('[preseedImageCache] Pre-seeded image cache:', {
-      attachmentId,
-      cachePath: dest.uri,
-    });
+    console.log('[preseedImageCache] Pre-seeded image cache');
   } catch (error) {
     console.error('[preseedImageCache] Failed to pre-seed cache:', toReportableError(error));
     // Non-fatal: image will be fetched from server
@@ -188,9 +185,6 @@ export function useDraftAttachments() {
       console.log('[useDraftAttachments] Starting upload:', {
         totalAttachments: attachments.length,
         localAttachments: localAttachments.length,
-        attachmentIds: localAttachments.map(a => a.attachmentId),
-        channelId,
-        conversationId,
       });
 
       if (localAttachments.length === 0) {
@@ -255,10 +249,7 @@ export function useDraftAttachments() {
 
           // Generate thumbnail for video files
           if (isVideoMime(attachment.mimetype)) {
-            console.log(
-              `[useDraftAttachments] Generating thumbnail for video ${index}:`,
-              attachment.attachmentId,
-            );
+            console.log(`[useDraftAttachments] Generating thumbnail for video ${index}`);
             const thumbnail = await generateVideoThumbnail(attachment.localUri);
             if (thumbnail) {
               base.hasThumbnail = true;
@@ -285,10 +276,7 @@ export function useDraftAttachments() {
             if (dims.width !== undefined) base.width = dims.width;
             if (dims.height !== undefined) base.height = dims.height;
 
-            console.log(
-              `[useDraftAttachments] Pre-seeding image cache for ${index}:`,
-              attachment.attachmentId,
-            );
+            console.log(`[useDraftAttachments] Pre-seeding image cache for ${index}`);
             await preseedImageCache(attachment.attachmentId, attachment.localUri);
           }
 
@@ -341,7 +329,6 @@ export function useDraftAttachments() {
         console.log(
           '[useDraftAttachments] Processed attachments:',
           processedAttachments.map(a => ({
-            attachmentId: a.attachmentId,
             mimetype: a.mimetype,
             hasThumbnail: a.hasThumbnail,
             thumbnailIndex: a.thumbnailIndex,
@@ -375,13 +362,9 @@ export function useDraftAttachments() {
 
         // Perform upload using mTLS multipart upload
         const uploadUrl = `${API_BASE_URL}/drafts/attachments/upload`;
-        console.log('[useDraftAttachments] Sending upload request to:', uploadUrl, {
+        console.log('[useDraftAttachments] Sending upload request:', {
           hasToken: !!headers['Authorization'],
           hasCookie: !!headers['Cookie'],
-          attachmentIds,
-          draftMessageId,
-          channelId,
-          conversationId,
           fileCount: processedAttachments.length,
           thumbnailCount: thumbnailsData.length,
         });
@@ -426,7 +409,7 @@ export function useDraftAttachments() {
           if (failedAttachments.length > 0) {
             console.error(
               '[useDraftAttachments] Some attachments failed to upload:',
-              failedAttachments.map(a => a.attachmentId),
+              failedAttachments.length,
             );
           }
         }
@@ -492,7 +475,7 @@ export function useDraftAttachments() {
   const removeAttachment = useCallback(
     async (attachmentId: string): Promise<boolean> => {
       try {
-        console.log('[useDraftAttachments.removeAttachment] Starting delete', { attachmentId });
+        console.log('[useDraftAttachments.removeAttachment] Starting delete');
 
         // Delete remote draft attachment blob first.
         // The server endpoint may depend on draft attachment metadata still existing.
@@ -504,7 +487,6 @@ export function useDraftAttachments() {
         });
 
         console.log('[useDraftAttachments.removeAttachment] Server delete response', {
-          attachmentId,
           statusCode: response.statusCode,
         });
 
@@ -520,22 +502,19 @@ export function useDraftAttachments() {
           // Treat 404 as non-fatal and still clear local draft state.
           console.warn(
             '[useDraftAttachments.removeAttachment] Server delete returned 404; proceeding with local delete',
-            { attachmentId },
           );
         }
 
         // Delete draft attachment row via mutator after server deletion succeeds.
         await Promise.resolve(zero.mutate(mutators.messageAttachment.delete({ attachmentId })));
-        console.log('[useDraftAttachments.removeAttachment] Local draft delete completed', {
-          attachmentId,
-        });
+        console.log('[useDraftAttachments.removeAttachment] Local draft delete completed');
 
         return true;
       } catch (error) {
-        console.error('[useDraftAttachments.removeAttachment] Failed to remove draft attachment', {
-          attachmentId,
-          error,
-        });
+        console.error(
+          '[useDraftAttachments.removeAttachment] Failed to remove draft attachment:',
+          toReportableError(error),
+        );
         return false;
       }
     },

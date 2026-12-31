@@ -123,14 +123,16 @@ describe('toConversationInput', (): void => {
     assert.equal(input.replyCount, 0);
   });
 
-  it('does not hide rows while currentUserId is still empty', (): void => {
+  it('hides a private message, and only that, while currentUserId is still empty', (): void => {
+    const unknownUser = { ...ctx, currentUserId: '' };
     const input = toConversationInput(
       row({
         ['initial_message_md']: serializeInitialMessageMd(summary({ visibleTo: 'me' })),
       }),
-      { ...ctx, currentUserId: '' },
+      unknownUser,
     );
-    assert.ok(input);
+    assert.equal(input, null);
+    assert.ok(toConversationInput(row({}), unknownUser));
   });
 
   it('falls back to conversation_id and summary.conversationId', (): void => {

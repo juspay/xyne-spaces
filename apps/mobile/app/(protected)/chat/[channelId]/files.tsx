@@ -25,7 +25,7 @@ import { FilesHeaderV3 } from '@/src/components/chat/files-header-v3';
 import { haptics } from '@/src/utils/haptics';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
@@ -85,7 +85,7 @@ const ImageRow = ({
   mutedForeground,
   foregroundColor,
 }: RowProps): ReactElement => {
-  const { uri, error } = useMtlsImage(attachment.id);
+  const { uri, error } = useListImage(attachment.id, attachment.size);
   const failed = !!error && !uri;
 
   return (

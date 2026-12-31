@@ -11,7 +11,10 @@ const fs = require('fs');
 const { readFileIfExists } = require('../utils/fs.cjs');
 const path = require('path');
 
-const { getDefaultAndroidApplicationId } = require('../../config/variants.cjs');
+const {
+  getDefaultAndroidApplicationId,
+  isProductionLikeVariant,
+} = require('../../config/variants.cjs');
 
 const PLUGIN_TAG = '[with-integrity-module-android]';
 
@@ -78,6 +81,19 @@ function getIntegrityOptions(config) {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean);
+
+  // A store build must not lose its checks because of one leftover variable.
+  if (
+    isProductionLikeVariant(config.extra?.appVariant) &&
+    (!enforced || installers.length === 0) &&
+    process.env.LOTUS_INTEGRITY_LOCAL_BUILD !== 'true'
+  ) {
+    throw new Error(
+      `${PLUGIN_TAG} ${enforced ? 'LOTUS_INTEGRITY_ALLOWED_INSTALLERS is empty' : 'LOTUS_INTEGRITY_ENFORCED is false'}, ` +
+        `which turns off integrity checks in a ${config.extra.appVariant} release build. Unset it. For a build that ` +
+        `stays on your own device, also set LOTUS_INTEGRITY_LOCAL_BUILD=true on the command line, and never ship it.`,
+    );
+  }
 
   return { enforced, digests, installers };
 }
@@ -213,6 +229,17 @@ const withIntegrityMainApplication = config => {
 
 // --- 4. BuildConfig fields ------------------------------------------------------------------
 
+/** The store bundle scripts use the Android project as last prepared, so it refuses them itself. */
+const STORE_BUNDLE_REFUSAL = `
+// [Lotus] this project was prepared with its integrity checks off
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.project == project && it.name in ['bundleProdRelease', 'bundleCommunityRelease'] }) {
+        throw new GradleException("This Android project was prepared with its integrity checks off. " +
+            "Run pnpm prebuild:prod or pnpm prebuild:community before building a store bundle.")
+    }
+}
+`;
+
 const withIntegrityBuildConfig = config =>
   // Options are resolved inside the mod, not at plugin-composition time, so the
   // "no certificate pinned" error only fires during native generation (`expo prebuild`).
@@ -276,6 +303,9 @@ const withIntegrityBuildConfig = config =>
     } else {
       throw new Error(`${PLUGIN_TAG} app/build.gradle: could not find buildTypes.release`);
     }
+
+    contents = contents.replace(STORE_BUNDLE_REFUSAL, '');
+    if (!enforced || installers.length === 0) contents += STORE_BUNDLE_REFUSAL;
 
     cfg.modResults.contents = contents;
     return cfg;

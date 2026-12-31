@@ -23,17 +23,15 @@ import {
   joinCommunityWorkspace,
   refreshAuthSession,
   loginToWorkspace,
-  registerWithEmail,
   requestEnterpriseWorkspaceJoin,
-  resendRegistrationCode,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
   switchToWorkspace,
   User,
-  verifyEmailRegistration,
   WorkspaceSummary,
 } from '../services/AuthServices';
+import { ServerWordedError } from '../services/http/request-errors';
 import type {
   AuthExchangeResult,
   CommunityJoinResult,
@@ -42,7 +40,7 @@ import type {
 import { CommunityJoinResultStatus } from '../services/CommunityServices';
 import {
   clearPendingCommunityWorkspace,
-  getPendingCommunityWorkspace,
+  confirmPendingCommunityWorkspace,
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
 import { requestMicrosoftAuthorizationCode } from '../services/microsoftOAuth';
@@ -71,6 +69,7 @@ import { clearMtlsEmojiCache } from '../hooks/useMtlsEmoji';
 import {
   clearMtlsAttachmentCache,
   ATTACHMENT_CACHE_NONCE_KEY,
+  removeUnscopedPictures,
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
@@ -97,6 +96,7 @@ import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentD
 import { logger, Event } from '../utils/logger';
 import { API_BASE_URL } from '../config';
 import type { Context } from '@xyne/shared';
+import { areStoresReadable } from '../storage/mmkv/instances';
 import { setActiveWorkspaceId, getActiveWorkspaceId } from '../utils/activeWorkspace';
 import { clearMemberWorkspacesCache } from '../services/memberWorkspaces';
 import { setLogIdentity, clearLogIdentity } from '@/src/observability/logging/appLogger';
@@ -150,6 +150,37 @@ async function clearPendingShareArtifacts(): Promise<void> {
       clearTimeout(timeoutHandle);
     }
   }
+}
+
+/** What the last member saw or saved on this phone, apart from their login and their messages. */
+async function clearRuntimeCaches(): Promise<void> {
+  clearProfilePictureCache();
+  clearPickedFiles();
+  await Promise.all([
+    clearMtlsAttachmentCache(),
+    clearMtlsEmojiCache(),
+    clearMediaPreviewCache(),
+    clearRecordingMediaCache(),
+    Image.clearDiskCache(),
+    Image.clearMemoryCache(),
+    ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
+  ]);
+  deleteCacheDirectory('attachment-download-jobs');
+  // Android's store of server replies.
+  deleteCacheDirectory('http-cache');
+  clearStartupMetricsQueue();
+  clearDismissedTwinDrafts();
+  clearTranscriptCache();
+  clearDeskPaintCaches();
+  clearCallDetailCaches();
+}
+
+/** At a start with no login: what one that ended without a full sign-out left behind. */
+async function clearLeftoverCaches(): Promise<void> {
+  if (!areStoresReadable) return;
+  await clearRuntimeCaches().catch(error =>
+    logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'runtime_caches_cleanup_failed', error }),
+  );
 }
 
 function clearNativeAuthHandoff(generation: number, operation: number): Promise<void> {
@@ -386,9 +417,6 @@ interface AuthContextType {
   signIn: () => Promise<void>;
   signInWithMicrosoft: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (input: { email: string; password: string; name: string }) => Promise<string>;
-  confirmEmailSignUp: (email: string, code: string) => Promise<void>;
-  resendSignUpCode: (email: string) => Promise<string>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (workspaceName: string) => Promise<void>;
@@ -562,27 +590,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         },
         {
           stage: 'clear_runtime_caches',
-          run: async (): Promise<void> => {
-            clearProfilePictureCache();
-            clearPickedFiles();
-            await Promise.all([
-              clearMtlsAttachmentCache(),
-              clearMtlsEmojiCache(),
-              clearMediaPreviewCache(),
-              clearRecordingMediaCache(),
-              Image.clearDiskCache(),
-              Image.clearMemoryCache(),
-              ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
-            ]);
-            deleteCacheDirectory('attachment-download-jobs');
-            // Android's store of server replies.
-            deleteCacheDirectory('http-cache');
-            clearStartupMetricsQueue();
-            clearDismissedTwinDrafts();
-            clearTranscriptCache();
-            clearDeskPaintCaches();
-            clearCallDetailCaches();
-          },
+          run: clearRuntimeCaches,
         },
         {
           stage: 'clear_persistent_downloads',
@@ -742,6 +750,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'initialization_start' });
       // Unsent text from new DMs that earlier versions, or a closed app, left behind.
       discardNewDmDrafts();
+      void removeUnscopedPictures().catch(() => undefined);
 
       // Restored from a backup or moved to a new phone: the cookie jar (and its `xs`)
       // belongs to the original install's session. Refreshing it here would leave two
@@ -911,6 +920,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -955,7 +965,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
-        await clearMtlsAttachmentCache();
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -982,6 +992,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) return;
           setUser(verified.user);
           setToken(verified.token);
+          setActiveWorkspaceId(verified.user.workspaceId || null);
           setString(USER_ID_KEY, storedUserId);
           if (!(await persistTokenCache(verified.token, generation, operation))) return;
           await persistUserCache(verified.user, generation, operation);
@@ -1039,8 +1050,10 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
     clearTranscriptCache();
-    // Played and downloaded recordings belong to the workspace being left, as at sign-out.
+    // Pictures, opened files and played or downloaded recordings belong to the workspace being left, as at sign-out.
     void clearRecordingMediaCache();
+    void clearMediaPreviewCache();
+    void clearMtlsAttachmentCache();
     clearDeskPaintCaches();
     clearCallDetailCaches();
   };
@@ -1230,13 +1243,16 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     });
 
     if (!authResponse.success) {
-      throw new Error(authResponse.message || 'Backend authentication failed');
+      throw new ServerWordedError(authResponse.message || 'Backend authentication failed');
     }
 
     // A community was picked before signing in, so complete that join instead of dropping the user
     // into workspace selection. Mirrors the dashboard's `hasPendingCommunityWorkspace` guard, which
     // also runs ahead of auto-login. Identity is already in the cookie jar at this point.
-    const pendingCommunity = getPendingCommunityWorkspace();
+    const pendingCommunity = await confirmPendingCommunityWorkspace();
+    if (operation !== undefined && !isAuthOperationCurrent(operation)) {
+      return false;
+    }
     if (pendingCommunity) {
       try {
         const result = await joinCommunityWorkspace(pendingCommunity.id);
@@ -1486,56 +1502,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       }
     }
   };
-
-  /**
-   * Starts email sign-up. Returns the message to show above the code entry field.
-   *
-   * The pending community selection is forwarded as `workspaceId` so the backend scopes the
-   * registration to it; `confirmEmailSignUp` then completes the join.
-   */
-  const signUpWithEmail = async (input: {
-    email: string;
-    password: string;
-    name: string;
-  }): Promise<string> => {
-    setIsLoading(true);
-    try {
-      logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'signup_start', provider: 'email' });
-      const pendingCommunity = getPendingCommunityWorkspace();
-      return await registerWithEmail({
-        ...input,
-        ...(pendingCommunity ? { workspaceId: pendingCommunity.id } : {}),
-      });
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_registration_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  /**
-   * Completes email sign-up with the emailed code.
-   *
-   * Verification leaves a pending-auth cookie behind, so this reuses `applyAuthenticationResult` —
-   * the same path as every other provider — which picks up any pending community selection and
-   * finishes the join without a second sign-in.
-   */
-  const confirmEmailSignUp = async (email: string, code: string): Promise<void> => {
-    setIsLoading(true);
-    try {
-      setGoogleUser(null);
-      const authResponse = await verifyEmailRegistration({ email, code });
-      await applyAuthenticationResult('email', authResponse);
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_verification_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const resendSignUpCode = async (email: string): Promise<string> => resendRegistrationCode(email);
 
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     const operation = beginAuthOperation();
@@ -2028,9 +1994,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         signIn,
         signInWithMicrosoft,
         signInWithEmail,
-        signUpWithEmail,
-        confirmEmailSignUp,
-        resendSignUpCode,
         selectWorkspace,
         switchWorkspace,
         createWorkspace,

@@ -51,6 +51,7 @@ export const readActivitySnapshot = <TActivity extends ActivityLike = ActivityLi
   }
 
   if (Date.now() - snapshot.savedAt > ACTIVITY_SNAPSHOT_MAX_AGE_MS) {
+    clearActivitySnapshot(currentUserId, workspaceId, activeTab);
     return null;
   }
 
@@ -70,12 +71,11 @@ export const persistActivitySnapshot = <TActivity extends ActivityLike = Activit
     return;
   }
 
-  // Rows past the first page are not checked with the server on each save, so each one expires on
-  // its own: saving the list again must not keep it for another week.
-  const oldestKept = Date.now() - ACTIVITY_SNAPSHOT_MAX_AGE_MS;
+  // Only the first page is checked with the server on each save. Rows past it can have been deleted
+  // since they loaded, and scrolling loads them again, so they are not saved.
   const workspaceActivities = selectActivitiesForWorkspace(activities, workspaceId).filter(
-    ({ updatedAt }) =>
-      !nextCursor || !updatedAt || updatedAt >= Math.min(oldestKept, nextCursor.updatedAt),
+    ({ updatedAt, createdAt }) =>
+      !nextCursor || (updatedAt ?? createdAt ?? Infinity) >= nextCursor.updatedAt,
   );
   if (workspaceActivities.length === 0 && options.allowEmptyOverwrite !== true) {
     return;
@@ -102,16 +102,19 @@ export const clearActivitySnapshot = (
   lotusStorage.remove(activitySnapshotCacheKey(currentUserId, workspaceId, activeTab));
 };
 
-/** Drops activities the server deleted from the saved list of every tab. */
+export const ACTIVITY_TABS = Object.keys(EMPTY_ACTIVITY_COUNTS) as ActivityTab[];
+
+/** Drops the matching activities from the saved list of every tab, or of the given ones. */
 export const removeFromActivitySnapshots = (
   currentUserId: string,
   workspaceId: string,
-  removedIds: ReadonlySet<string>,
+  isRemoved: (activity: ActivityLike) => boolean,
+  tabs: readonly ActivityTab[] = ACTIVITY_TABS,
 ): void => {
-  for (const tab of Object.keys(EMPTY_ACTIVITY_COUNTS) as ActivityTab[]) {
+  for (const tab of tabs) {
     const key = activitySnapshotCacheKey(currentUserId, workspaceId, tab);
     const snapshot = getJson<ActivitySnapshot>(key);
-    const kept = snapshot?.activities?.filter(({ id }) => !id || !removedIds.has(id));
+    const kept = snapshot?.activities?.filter(activity => !isRemoved(activity));
     if (snapshot && kept && kept.length < snapshot.activities.length) {
       setJson(key, { ...snapshot, activities: kept });
     }

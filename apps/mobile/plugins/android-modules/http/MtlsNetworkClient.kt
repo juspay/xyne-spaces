@@ -157,7 +157,7 @@ class MtlsNetworkClient(
             existingBytes = partFile.length()
             storedValidators = readDownloadValidators(validatorFile)
         } else if (partFile.exists() && !partFile.delete()) {
-            throw IOException("Failed to clear incomplete download: ${partFile.absolutePath}")
+            throw IOException("Failed to clear incomplete download")
         } else {
             validatorFile.delete()
         }
@@ -355,7 +355,7 @@ class MtlsNetworkClient(
 
             publishPartFile(partFile, destination)
             validatorFile.delete()
-            Log.d(TAG, "Downloaded $bytesWritten bytes to ${destination.absolutePath} status=$statusCode")
+            Log.d(TAG, "Downloaded $bytesWritten bytes status=$statusCode")
 
             return MtlsFileDownloadResult(
                 statusCode = statusCode,
@@ -372,7 +372,8 @@ class MtlsNetworkClient(
                 validatorFile.delete()
                 destination.takeIf { it.exists() && it.length() == 0L }?.delete()
             }
-            Log.e(TAG, "Download failed: ${error.javaClass.simpleName}: ${error.message}")
+            // The message can hold a file path or a URL, so only the kind of error is logged.
+            Log.e(TAG, "Download failed: ${error.javaClass.simpleName}")
             throw error
         } finally {
             try {
@@ -421,7 +422,7 @@ class MtlsNetworkClient(
                 httpsConnection
             }
             "http" -> {
-                Log.w(TAG, "Using non-mTLS HTTP connection for URL: $url")
+                Log.w(TAG, "Using non-mTLS HTTP connection")
                 url.openConnection() as HttpURLConnection
             }
             else -> throw IllegalArgumentException("Unsupported URL protocol: ${url.protocol}")
@@ -545,7 +546,7 @@ class MtlsNetworkClient(
                 }.toString(),
             )
         } catch (error: Exception) {
-            Log.w(TAG, "Failed to persist download validators: ${error.message}")
+            Log.w(TAG, "Failed to persist download validators: ${error.javaClass.simpleName}")
         }
     }
 
@@ -600,12 +601,12 @@ class MtlsNetworkClient(
 
     private fun publishPartFile(partFile: File, destination: File) {
         if (destination.exists() && !destination.delete()) {
-            throw IOException("Failed to replace destination file: ${destination.absolutePath}")
+            throw IOException("Failed to replace destination file")
         }
         if (!partFile.renameTo(destination)) {
             partFile.copyTo(destination, overwrite = true)
             if (!partFile.delete()) {
-                Log.w(TAG, "Copied download but failed to delete part file: ${partFile.absolutePath}")
+                Log.w(TAG, "Copied download but failed to delete part file")
             }
         }
     }
@@ -771,7 +772,7 @@ class MtlsNetworkClient(
                 }
 
                 "http" -> {
-                    Log.w(TAG, "Using non-mTLS HTTP connection for URL: $urlString")
+                    Log.w(TAG, "Using non-mTLS HTTP connection")
                     url.openConnection() as HttpURLConnection
                 }
 
@@ -859,7 +860,7 @@ class MtlsNetworkClient(
 
                 MtlsResponse(responseCode, responseBody, responseHeaders, isBase64)
             } catch (e: Exception) {
-                Log.e(TAG, "Request failed: ${e.javaClass.simpleName}: ${e.message}")
+                Log.e(TAG, "Request failed: ${e.javaClass.simpleName}")
                 throw Exception("Network error: ${e.message}", e)
             } finally {
                 try {
@@ -868,7 +869,7 @@ class MtlsNetworkClient(
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "SSL config error: ${e.javaClass.simpleName}: ${e.message}")
+            Log.e(TAG, "Request or SSL config error: ${e.javaClass.simpleName}")
             throw e
         }
     }
@@ -958,8 +959,10 @@ class MtlsNetworkClient(
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to read file: ${file.filePath}", e)
-                throw Exception("Failed to read file ${file.fileName}: ${e.message}")
+                Log.e(TAG, "Failed to read upload file: ${e.javaClass.simpleName}")
+                // Only the message of a file that would not open holds its path; a network error keeps its own.
+                val reason = e.message.takeUnless { e is java.io.FileNotFoundException } ?: "file not available"
+                throw Exception("Failed to read upload file: $reason")
             }
 
             outputStream.write(crlf)

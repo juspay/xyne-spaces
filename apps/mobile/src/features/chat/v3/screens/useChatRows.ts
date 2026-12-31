@@ -2,6 +2,7 @@ import { BookmarkEntityType } from '@xyne/shared';
 import { useSelector } from '@xstate/react';
 import { useMemo, useRef } from 'react';
 
+import { useAuth } from '@/src/contexts/AuthContext';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 
 import { conversationsForRows } from '../data/conversationsForRows';
@@ -49,7 +50,8 @@ export const useChatRows = (
 ): ChatRow[] => {
   const { channel, self, bookmarks } = useChatSubscriptions(intent.surface.channelId);
   const previous = useRef<readonly ChatRow[]>([]);
-  const currentUserId = self?.id ?? '';
+  const { user } = useAuth();
+  const currentUserId = self?.id ?? user?.user_id ?? '';
   const channelId = intent.surface.channelId;
   const threadId = intent.surface.kind === 'channel' ? undefined : intent.surface.threadId;
   const scopeType = channel?.scopeType;

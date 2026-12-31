@@ -151,6 +151,24 @@ describe('twin draft partition + parse', () => {
     );
   });
 
+  it('names the reaction that is sent with a reply', () => {
+    const view = {
+      id: '1',
+      channelId: 'ch',
+      conversationId: 'c',
+      action: 'react_and_reply',
+      emoji: '👀',
+      destinationKind: 'origin_thread',
+      createdAt: 1,
+    } as const;
+    assert.equal(formatTwinDestinationLabel(view), 'React 👀 · Reply in this thread');
+    assert.equal(
+      formatTwinDestinationLabel(view, { source: '#eng', isSent: true }),
+      'Reacted 👀 · Replied in #eng',
+    );
+    assert.equal(formatTwinDestinationLabel({ ...view, action: 'reply' }), 'Reply in this thread');
+  });
+
   it('formats destination labels', () => {
     assert.equal(
       formatTwinDestinationLabel(

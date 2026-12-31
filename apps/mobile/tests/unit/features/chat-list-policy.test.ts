@@ -17,6 +17,7 @@ import {
   getDuplicateChatConversationIds,
   getDuplicateChatRowIds,
   getChatRowItemType,
+  isMessageForMember,
   resolveChatInitialScrollMode,
   shouldAllowChatPagination,
   shouldRestoreAnchoredOpenPosition,
@@ -858,5 +859,41 @@ describe('chat row neighbours', () => {
     );
     assert.equal(again, run);
     assert.notEqual(grown, run);
+  });
+});
+
+describe('isMessageForMember', () => {
+  const conversation = (visibleTo: string | null): { ['initial_message_md']: string | null } => ({
+    ['initial_message_md']: serializeInitialMessageMd({
+      messageId: 'm1',
+      conversationId: 'c1',
+      senderId: 'u2',
+      content: `for ${visibleTo}`,
+      msgType: MessageType.SYSTEM,
+      hasAttachment: false,
+      edited: false,
+      isDeleted: false,
+      showInChannel: false,
+      visibleTo,
+      createdAt: 1,
+      isSent: true,
+    }),
+  });
+
+  it('is true for a message to everyone, even before the member is known', () => {
+    assert.equal(isMessageForMember(conversation(null), 'me'), true);
+    assert.equal(isMessageForMember(conversation(null), undefined), true);
+    assert.equal(isMessageForMember({ ['initial_message_md']: null }, 'me'), true);
+  });
+
+  it('is true for a private message only for the member it is meant for', () => {
+    assert.equal(isMessageForMember(conversation('me'), 'me'), true);
+    assert.equal(isMessageForMember(conversation('other'), 'me'), false);
+    assert.equal(isMessageForMember(conversation('me'), undefined), false);
+  });
+
+  it('reads it from a thread message too', () => {
+    assert.equal(isMessageForMember({ visibleTo: 'other' }, 'me'), false);
+    assert.equal(isMessageForMember({ visibleTo: 'me' }, 'me'), true);
   });
 });

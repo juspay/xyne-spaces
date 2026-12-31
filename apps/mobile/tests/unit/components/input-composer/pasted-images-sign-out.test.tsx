@@ -57,7 +57,10 @@ jest.mock('@/src/components/input-composer/utils/attachments', () => ({
   getFirstUploadFailure: () => undefined,
 }));
 
-import { pastedImagesToComposerAttachments } from '@/src/components/input-composer/utils/pasteComposerAttachments';
+import {
+  deletePastedImage,
+  pastedImagesToComposerAttachments,
+} from '@/src/components/input-composer/utils/pasteComposerAttachments';
 
 const pasted = { uri: 'tmp/ABC.png', type: 'image/png', width: 1, height: 1 };
 
@@ -72,6 +75,12 @@ describe('pasted pictures', () => {
     const [attachment] = await pastedImagesToComposerAttachments([pasted]);
     expect(attachment?.localUri).toBe('cache/PastedImages/ABC.png');
     expect([...mockOnDisk]).toEqual(['cache/PastedImages/ABC.png']);
+  });
+
+  it('are deleted by a box that takes no pictures', () => {
+    [pasted].forEach(deletePastedImage);
+    expect(mockOnDisk.size).toBe(0);
+    expect(() => deletePastedImage(pasted)).not.toThrow();
   });
 
   it('leave nothing behind when they cannot be moved', async () => {

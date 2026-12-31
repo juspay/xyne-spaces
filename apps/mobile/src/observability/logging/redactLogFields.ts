@@ -1,3 +1,5 @@
+import { ServerWordedError } from '@/src/services/http/request-errors';
+
 import type { JsonObject, JsonValue, NormalizedLogFields } from './types';
 
 const REDACTED_VALUE = '[Redacted]';
@@ -24,6 +26,9 @@ const SENSITIVE_FIELD_NAMES: ReadonlySet<string> = new Set([
   'email',
   'emailid',
 ]);
+
+/** Fields that hold an error's text. Its quotes can hold what a server or a member wrote. */
+const ERROR_TEXT_FIELD_NAMES: ReadonlySet<string> = new Set(['error', 'errormessage']);
 
 const SENSITIVE_STRING_PATTERNS: readonly [RegExp, string][] = [
   [/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [Redacted]'],
@@ -53,10 +58,12 @@ function redactJsonObject(value: JsonObject): JsonObject {
 
   for (const [fieldName, fieldValue] of Object.entries(value)) {
     const normalizedFieldName = normalizeFieldName(fieldName);
+    const isErrorText =
+      typeof fieldValue === 'string' && ERROR_TEXT_FIELD_NAMES.has(normalizedFieldName);
 
     redacted[fieldName] = SENSITIVE_FIELD_NAMES.has(normalizedFieldName)
       ? REDACTED_VALUE
-      : redactJsonValue(fieldValue);
+      : redactJsonValue(isErrorText ? maskQuotedText(fieldValue) : fieldValue);
   }
 
   return redacted;
@@ -99,4 +106,33 @@ export function toReportableError(error: unknown): Error {
   reportable.name = name;
   reportable.stack = [`${name}: ${reportable.message}`, ...frames].join('\n');
   return reportable;
+}
+
+/** The error to send in a log. Its text says what failed, but not what it quotes. */
+export function toLoggableError(error: Error): Error {
+  if (error instanceof ServerWordedError) return toReportableError(error);
+  const { name, message, stack } = error;
+  const masked = ENGINE_ERRORS.has(name) ? message : maskQuotedText(message);
+  if (masked === message) return error;
+  const loggable = new Error(masked);
+  loggable.name = name;
+  loggable.stack = String(stack ?? '').replace(message, () => masked);
+  return loggable;
+}
+
+/** The status and the native code of an error: why it failed, without quoting anyone. */
+export function readErrorCodes(error: Error): { statusCode?: number; code?: string | number } {
+  const { statusCode, status, code } = error as Error & Record<string, unknown>;
+  const httpStatus = statusCode ?? status;
+  return {
+    ...(typeof httpStatus === 'number' ? { statusCode: httpStatus } : {}),
+    ...(typeof code === 'number' || (typeof code === 'string' && /^[\w.-]{1,64}$/.test(code))
+      ? { code }
+      : {}),
+  };
+}
+
+/** Our server's errors quote the names people typed: `Board with name 'x' already exists`. */
+export function maskQuotedText(value: string): string {
+  return value.replace(/".*"|(?<!\w)'.*'(?!\w)/gs, '[…]');
 }

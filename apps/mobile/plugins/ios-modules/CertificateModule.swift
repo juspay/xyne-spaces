@@ -824,7 +824,7 @@ X3Lzm0UE40jWh56ZL+VDzSbZQsxBuweMAM4lZfo=
           body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
 
           guard let fileData = try? Data(contentsOf: fileUrl) else {
-            let message = "Failed to read multipart file at \(fileUrl.absoluteString)"
+            let message = "Failed to read multipart file"
             NSLog("[CertificateModule] %@", message)
             throw multipartBodyBuildError(message)
           }

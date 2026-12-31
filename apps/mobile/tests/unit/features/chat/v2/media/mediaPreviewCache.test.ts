@@ -19,8 +19,12 @@ describe('media preview session ownership', () => {
     assert.match(source, /if \(!ownsCompletion\(\)\) return;/);
   });
 
-  it('writes previews below a generation-owned directory', () => {
-    assert.match(source, /\/g\$\{generation\}\/\$\{attachmentId\}\.jpg/);
+  it('writes previews to the folder of the signed-in member and workspace', () => {
+    assert.match(
+      source,
+      /pictureCacheFile\(kind === 'video' \? 'thumbnails' : 'images', attachmentId\)/,
+    );
+    assert.match(source, /deleteCacheDirectory\(PICTURE_CACHE_DIRECTORY\)/);
     assert.match(source, /getAuthSessionGeneration\(\) !== generation/);
     assert.match(source, /activeRequestIds\.clear\(\)/);
     assert.match(source, /inflightRequestIds\.clear\(\)/);

@@ -4,7 +4,10 @@ import { ChannelScopeType, ChannelVisibility, type ForwardedMessageData } from '
 import { CornerUpRight, Hash, Lock, MessageSquare } from 'lucide-react-native';
 
 import { useChannel } from '@/src/hooks/useChannels';
-import { useForwardedMessageNavigation } from '@/src/hooks/useForwardedMessageNavigation';
+import {
+  useForwardedAuthorName,
+  useForwardedMessageNavigation,
+} from '@/src/hooks/useForwardedMessageNavigation';
 
 import type { ForwardedPreview, MessageRowModel } from '../../model/chatRow.types';
 import { useChatRenderTokens } from '../../theme/ChatRenderProvider';
@@ -30,6 +33,7 @@ export function ForwardedBanner({
   const tokens = useChatRenderTokens();
   const nameColor = useSenderColor(forwarded.colorIndex);
   const originalChannel = useChannel(forwarded.originalChannelId ?? '');
+  const authorName = useForwardedAuthorName(forwarded.originalSenderId, forwarded.fromName);
   const openForwardedSource = useForwardedMessageNavigation();
   const accent = forwarded.originalSenderId ? nameColor : tokens.foreground;
   const timestamp = forwarded.originalCreatedAt ? formatTime(forwarded.originalCreatedAt) : null;
@@ -82,7 +86,7 @@ export function ForwardedBanner({
           numberOfLines={1}
           ellipsizeMode='tail'
         >
-          {forwarded.fromName || 'Unknown User'}
+          {authorName}
         </Text>
         {timestamp ? (
           <Text

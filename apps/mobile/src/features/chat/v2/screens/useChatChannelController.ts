@@ -35,7 +35,7 @@ import { sendMessage } from '@xyne/shared/messages';
 import { useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useJoinableChannel } from '@/src/hooks/useJoinableChannel';
 import { useSelf } from '@/src/hooks/useUsers';
-import { useAuth } from '@/src/contexts/AuthContext';
+import { useChatCurrentUser } from '@/src/features/chat/v2/hooks/use-chat-current-user';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { queries } from '@/src/zero/queries';
@@ -272,15 +272,7 @@ export function useChatChannelController(
     return fallbackOpenStartedAtMsRef.current.value;
   }, [openStartedAtMsParam, routeOpenFallbackKey]);
   const currentUser = useSelf();
-  const { user } = useAuth();
-  const chatListCurrentUser = useMemo<User | undefined>(() => {
-    if (currentUser || !user?.user_id) return currentUser;
-    return {
-      id: user.user_id,
-      name: user.name || 'You',
-      picture: user.photo_url ?? null,
-    } as User;
-  }, [currentUser, user?.name, user?.photo_url, user?.user_id]);
+  const chatListCurrentUser = useChatCurrentUser();
   const {
     channel: activeChannel,
     channelUserStatus,
