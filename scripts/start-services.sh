@@ -579,9 +579,11 @@ else
         echo -e "${BLUE}  Flushing Redis (stale queue jobs reference the dropped database)...${NC}"
         $COMPOSE_CMD -f "$REPO_ROOT/$COMPOSE_FILE" exec -T redis redis-cli FLUSHALL >/dev/null 2>&1 || true
 
-        # Push schema with force-reset (first time setup - ensures tables are created)
+        # The brain_pages GIN indexes need btree_gin, which db push does not create. No --force-reset:
+        # the database was just recreated, and a reset would drop the extension with the public schema.
         echo -e "${BLUE}  Creating database schema...${NC}"
-        pnpm exec dotenv -e .env.local -- pnpm exec prisma db push --force-reset --accept-data-loss --skip-generate
+        echo 'CREATE EXTENSION IF NOT EXISTS btree_gin;' | pnpm exec dotenv -e .env.local -- pnpm exec prisma db execute --stdin --schema prisma/schema.prisma
+        pnpm exec dotenv -e .env.local -- pnpm exec prisma db push --accept-data-loss --skip-generate
 
         # Push common database schema (same postgres, different DB)
         echo -e "${BLUE}  Creating common database schema...${NC}"
@@ -611,6 +613,7 @@ else
     else
         # Existing DB — sync schema without dropping data
         echo -e "${BLUE}  Syncing database schema...${NC}"
+        echo 'CREATE EXTENSION IF NOT EXISTS btree_gin;' | pnpm exec dotenv -e .env.local -- pnpm exec prisma db execute --stdin --schema prisma/schema.prisma
         pnpm exec dotenv -e .env.local -- pnpm exec prisma db push
 
         echo -e "${BLUE}  Syncing common database schema...${NC}"
@@ -843,7 +846,10 @@ if [ -f "apps/xyne-claw-auth/backend/.env" ]; then
         fi
         pnpm exec prisma db push --skip-generate --accept-data-loss
         pnpm exec prisma generate
-        NODE_OPTIONS="" pnpm exec tsx prisma/seed.ts
+        # Seeded prompts and skills are stored at the Claw data plane (private claw-encryption).
+        # Without CLAW_ENCRYPTION_URL the seed stops at the first one; the rest still starts.
+        NODE_OPTIONS="" pnpm exec tsx prisma/seed.ts \
+            || echo -e "${YELLOW}  claw-auth seed did not finish (set CLAW_DATA_PLANE_URL and CLAW_ENCRYPTION_URL to a running claw-encryption) — continuing.${NC}"
     )
     echo -e "${GREEN}✓ xyne-claw-auth database schema ready${NC}"
     cd "$REPO_ROOT"
