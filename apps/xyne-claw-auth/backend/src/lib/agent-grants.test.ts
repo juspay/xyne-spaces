@@ -5,7 +5,9 @@ vi.mock("./data-plane.js", () => ({ deviceCall: async () => ({ grants: mocks.gra
 vi.mock("./connector-availability.js", () => ({ orgCredentialsFallBack: (_type: string, isOauth?: boolean) => !isOauth }));
 vi.mock("../db.js", () => ({
   prisma: {
-    agent: { findMany: async () => [{ id: "a1", slug: "one", name: "One", config: {} }, { id: "a2", slug: "two", name: "Two", config: {} }, { id: "a3", slug: "two-b", name: "Two", config: {} }] },
+    agent: { findMany: async () => [{ id: "a1", slug: "one", name: "One" }, { id: "a2", slug: "two", name: "Two" }, { id: "a3", slug: "two-b", name: "Two" }].map((a) => ({ ...a, config: {}, createdAt: new Date(0), owner: a.id === "a1" ? { name: "Asha", email: "asha@example.com" } : null })) },
+    subagentDefinition: { findMany: async () => [{ id: "s1", name: "triage", createdByUserId: "u1" }] },
+    user: { findMany: async () => [{ id: "u1", name: "Ravi", email: "ravi@example.com" }] },
     subagentMcpConnection: { findMany: async () => [{ subagentDefinitionId: "s1", mcpServer: { type: "github" } }] },
     globalMcpCredentials: { findMany: async () => mocks.logins.map((mcpServer) => ({ mcpServer })) },
     agentMcpConnection: { findMany: async () => [] },
@@ -40,6 +42,13 @@ it("says who may use each, also one whose login is gone, without deleted agents 
   ]);
 });
 
-it("tells agents of one name apart by slug", async () => {
-  expect((await ask()).names).toEqual({ a1: "One", a2: "Two (@two)", a3: "Two (@two-b)" });
+it("names each agent with its slug, owner and creation date, and each subagent with who made it", async () => {
+  const { names, requests, subagents } = await ask();
+  expect(names).toEqual({ a1: "One (@one)", a2: "Two (@two)", a3: "Two (@two-b)" });
+  expect(requests.map((r) => [r.slug, r.owner, r.createdAt])).toEqual([
+    ["one", "Asha (asha@example.com)", "1970-01-01T00:00:00.000Z"],
+    ["two", null, "1970-01-01T00:00:00.000Z"],
+    ["two-b", null, "1970-01-01T00:00:00.000Z"],
+  ]);
+  expect(subagents).toEqual({ s1: "triage, made by Ravi (ravi@example.com)" });
 });

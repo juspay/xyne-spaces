@@ -67,21 +67,38 @@ async function sharedLogins(orgId: string, agentIds: ReadonlySet<string>, grants
   });
 }
 
-export type GrantRequest = { agentId: string; slug: string; name: string; grants: AgentGrant[] };
+/** `owner`, `createdAt`: whose agent it is and since when, for the admin to tell agents apart. */
+export type GrantRequest = { agentId: string; slug: string; name: string; owner: string | null; createdAt: string; grants: AgentGrant[] };
+
+const person = (u: { name: string; email: string }) => `${u.name} (${u.email})`;
+
+/** The org's subagents among `grants`, by id: "name, made by whom". */
+async function subagentNames(orgId: string, grants: readonly AgentGrant[]): Promise<Record<string, string>> {
+  const ids = [...new Set(grants.filter((g) => g.credential.startsWith("subagent:")).map((g) => g.credential.slice("subagent:".length)))];
+  if (ids.length === 0) return {};
+  const rows = await prisma.subagentDefinition.findMany({ where: { orgId, id: { in: ids } }, select: { id: true, name: true, createdByUserId: true } });
+  const makers = await prisma.user.findMany({ where: { id: { in: rows.flatMap((r) => r.createdByUserId ?? []) } }, select: { id: true, name: true, email: true } });
+  return Object.fromEntries(
+    rows.map((r) => {
+      const maker = makers.find((u) => u.id === r.createdByUserId);
+      return [r.id, maker ? `${r.name}, made by ${person(maker)}` : r.name];
+    }),
+  );
+}
 
 /**
  * The grants an org admin has still to give in their org: each agent's proposed grants it doesn't
- * have yet; and the org's own logins with who may use them. `names`: the org's agents' names by id.
+ * have yet; and the org's own logins with who may use them. `names`: the org's agents by id,
+ * each with its slug, as two may have one name. `subagents`: those asked about, by id, with who made them.
  */
-export async function grantRequests(admin: { orgId: string; userId: string }): Promise<{ requests: GrantRequest[]; shared: SharedLogin[]; names: Record<string, string> }> {
-  const agents = await prisma.agent.findMany({ where: { orgId: admin.orgId }, select: { id: true, slug: true, name: true, config: true }, orderBy: { name: "asc" } });
+export async function grantRequests(admin: { orgId: string; userId: string }): Promise<{ requests: GrantRequest[]; shared: SharedLogin[]; names: Record<string, string>; subagents: Record<string, string> }> {
+  const agents = await prisma.agent.findMany({ where: { orgId: admin.orgId }, select: { id: true, slug: true, name: true, config: true, createdAt: true, owner: { select: { name: true, email: true } } }, orderBy: { name: "asc" } });
   const [proposed, { grants }] = await Promise.all([proposedGrants(admin.orgId, agents), deviceCall("agent-grants", admin, {}).then((r) => GrantList.parse(r))]);
   const has = new Set(grants.map((g) => `${g.agent} ${g.server} ${g.credential}`));
   const requests = agents
-    .map((a) => ({ agentId: a.id, slug: a.slug, name: a.name, grants: (proposed.get(a.id) ?? []).filter((g) => !has.has(`${a.id} ${g.server} ${g.credential}`)) }))
+    .map((a) => ({ agentId: a.id, slug: a.slug, name: a.name, owner: a.owner ? person(a.owner) : null, createdAt: a.createdAt.toISOString(), grants: (proposed.get(a.id) ?? []).filter((g) => !has.has(`${a.id} ${g.server} ${g.credential}`)) }))
     .filter((r) => r.grants.length > 0);
-  // Two agents may have one name: their slugs tell them apart.
-  const named = (a: { name: string }) => agents.filter((o) => o.name === a.name).length;
-  const names = Object.fromEntries(agents.map((a) => [a.id, named(a) > 1 ? `${a.name} (@${a.slug})` : a.name]));
-  return { requests, shared: await sharedLogins(admin.orgId, new Set(agents.map((a) => a.id)), grants), names };
+  const names = Object.fromEntries(agents.map((a) => [a.id, `${a.name} (@${a.slug})`]));
+  const subagents = await subagentNames(admin.orgId, requests.flatMap((r) => r.grants));
+  return { requests, shared: await sharedLogins(admin.orgId, new Set(agents.map((a) => a.id)), grants), names, subagents };
 }

@@ -31,6 +31,12 @@ function parsed(text: string): unknown {
   }
 }
 
+/** `rows` with the stored texts in `fields` opened, asked for once; every other field stays as it came. */
+export async function openStoredFields<T extends object>(rows: readonly T[], fields: ReadonlyArray<keyof T>): Promise<T[]> {
+  const opened = await openStoredTexts(rows.map((row) => Object.fromEntries(fields.filter((f) => f in row).map((f) => [f, row[f]]))));
+  return rows.map((row, i) => ({ ...row, ...opened[i] }));
+}
+
 /** A list row's `value` with its stored texts opened once it is on screen; as it came until then. */
 export function useOpenedTexts<T>(value: T): T {
   const [opened, setOpened] = useState<{ from: T; to: T } | null>(null);

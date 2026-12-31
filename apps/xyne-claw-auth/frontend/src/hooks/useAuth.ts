@@ -5,6 +5,7 @@ import { forgetDevice } from "../lib/device";
 import { setCurrentUserIds, setPasskeyAccount } from "../lib/identity";
 import { endSession, finishSignIn, takeSignInReturn } from "../lib/signIn";
 import type { User } from "../lib/types";
+import { forgetCustomTitles } from "../v3/hooks/useConversationMeta";
 
 type AuthState =
   | { status: "loading" }
@@ -90,6 +91,7 @@ export function useAuth() {
     }
     // Whoever uses this browser next can't sign with the person's key.
     await forgetDevice().catch(() => {});
+    if (settledAuth?.status === "authenticated") forgetCustomTitles(settledAuth.user.id);
     if (SIGNS_IN_ON_SPACES) window.location.assign("/");
     else window.location.reload();
   }, []);

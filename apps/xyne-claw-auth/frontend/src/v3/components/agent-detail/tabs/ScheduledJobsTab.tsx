@@ -26,6 +26,8 @@ import {
 } from "../../../../lib/api";
 import { useSnackbar } from "../../ui/Snackbar";
 import { humanizeCron } from "../../../../lib/humanizeCron";
+import { jobToApprove } from "../../../../lib/jobApproval";
+import { asShown } from "../../../../lib/asShown";
 import { hasAnyMarker } from "../../../../lib/transit";
 import { SealedText } from "../../DevicesCard";
 
@@ -244,7 +246,16 @@ function JobCard({
       onUpdate(updated);
       setEditingTask(false);
       // The delegation covers the task it was signed for: sign one for the new task.
-      await approve(updated);
+      const target = jobToApprove(job, next, updated);
+      if (target) {
+        await approve(target);
+      } else {
+        approval.onApproved(job.id, false);
+        const title = hasAnyMarker([updated.context, updated.label])
+          ? "Saved. This browser couldn't open the job's texts: reload the page, then approve it to run."
+          : "This job changed in the meantime. Check it, then approve it to run.";
+        showSnackbar({ variant: "info", title });
+      }
     } catch (err) {
       onUpdate(previous);
       showSnackbar({ variant: "error", title: err instanceof Error ? err.message : "Failed to update prompt" });
@@ -444,7 +455,7 @@ function JobCard({
             ) : (
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate text-[14px] font-medium text-xyne-fg-primary">
-                  {runTaskText(job.label || job.task || RUN_TEXT_HIDDEN)}
+                  {asShown(runTaskText(job.label || job.task || RUN_TEXT_HIDDEN))}
                 </span>
                 {canEditJob && !hasAnyMarker(job.label) && (
                   <button
@@ -473,7 +484,7 @@ function JobCard({
           )}
           {/* task snippet when a label is set */}
           {job.label && (
-            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{runTaskText(job.task) ?? RUN_TEXT_HIDDEN}</p>
+            <p className="mt-0.5 truncate text-[12px] text-xyne-fg-muted">{asShown(runTaskText(job.task) ?? RUN_TEXT_HIDDEN)}</p>
           )}
         </div>
         {/* Pause / resume + delete controls */}
@@ -482,8 +493,8 @@ function JobCard({
             <button
               type="button"
               onClick={() => void approve(job)}
-              disabled={approving}
-              title="This job runs while you're away only after you approve it on this device"
+              disabled={approving || editingTask}
+              title={editingTask ? "Save or cancel the prompt first" : "This job runs while you're away only after you approve it on this device"}
               className="rounded-md bg-xyne-warning-bg px-2 py-1 text-[12px] font-medium text-xyne-warning-fg transition-colors hover:opacity-90 disabled:opacity-40"
             >
               {approving ? "Approving…" : "Approve to run"}
@@ -579,10 +590,20 @@ function JobCard({
           </div>
         ) : (
           <p className="whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
-            <SealedText value={job.task}>{job.task ?? RUN_TEXT_HIDDEN}</SealedText>
+            <SealedText value={job.task}>{asShown(job.task ?? RUN_TEXT_HIDDEN)}</SealedText>
           </p>
         )}
       </div>
+
+      {/* The context it runs with: approving covers it too, so it is shown whole. */}
+      {job.context && (
+        <div className="flex flex-col gap-1.5 pl-11">
+          <span className="text-[12px] text-xyne-fg-tertiary">context:</span>
+          <p className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-snug text-xyne-fg-secondary">
+            <SealedText value={job.context}>{asShown(job.context)}</SealedText>
+          </p>
+        </div>
+      )}
 
       {/* Schedule row — active cron jobs can edit the cron expression */}
       {isCron && (

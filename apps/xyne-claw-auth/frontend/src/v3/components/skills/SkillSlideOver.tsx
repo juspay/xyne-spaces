@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useCallback, useEffect, useMemo } from "react";
 import { isCurrentUser } from "../../../lib/identity";
 import {
   SparkleIcon,
@@ -73,7 +73,10 @@ export function SkillSlideOver({
   onDeleteRequest,
 }: SkillSlideOverProps) {
   const { show: showSnackbar } = useSnackbar();
-  const skill = useOpenedTexts(listed);
+  // Opened again for each row the list loads: a saved text keeps its marker, so the marker doesn't tell.
+  const stored = useMemo(() => ({ content: listed?.content }), [listed]);
+  const { content } = useOpenedTexts(stored);
+  const skill = useMemo(() => listed && { ...listed, content: content ?? listed.content }, [listed, content]);
 
   /* Meta editing */
   const [editingMeta, setEditingMeta] = useState(false);
@@ -97,12 +100,19 @@ export function SkillSlideOver({
   const localEnabled = skill?.enabled ?? false;
 
   /* Reset state when skill changes */
+  const editedId = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (skill) {
+    // A reload of the skill shown keeps what is being typed.
+    const same = editedId.current === skill?.id;
+    editedId.current = skill?.id;
+    if (!skill) return;
+    if (!same || !editingMeta) {
       setEditName(skill.name);
       setEditDescription(skill.description ?? "");
-      setEditContent(skill.content ?? "");
       setEditingMeta(false);
+    }
+    if (!same || !editingContent) {
+      setEditContent(skill.content ?? "");
       setEditingContent(false);
     }
   }, [skill?.id, skill?.content]);
@@ -151,7 +161,9 @@ export function SkillSlideOver({
         title:
           status === 403 || status === 404
             ? "Only the owner can modify this skill"
-            : "Failed to update skill",
+            : status === 400 && err instanceof Error
+              ? err.message
+              : "Failed to update skill",
       });
     } finally {
       setSaving(false);
@@ -174,7 +186,9 @@ export function SkillSlideOver({
         title:
           status === 403 || status === 404
             ? "Only the owner can modify this skill"
-            : "Failed to update skill",
+            : status === 400 && err instanceof Error
+              ? err.message
+              : "Failed to update skill",
       });
     } finally {
       setSaving(false);

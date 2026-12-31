@@ -7,7 +7,7 @@ import {
   submitSkillRequest,
   type Skill,
 } from "../../lib/api";
-import { openStoredTexts } from "../../lib/transit";
+import { openStoredFields } from "../../lib/transit";
 import { ChevronRight, Trash2, Globe } from "lucide-react";
 
 // ── SkillCard ─────────────────────────────────────────────────────────
@@ -127,7 +127,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
+      setSkills(await openStoredFields(await listSkills(userId), ["content"])); // every row shows its content
     } catch (err) {
       console.error("[SkillsV2] failed to load skills:", err);
     } finally {
@@ -147,6 +147,7 @@ export function SkillsPageV2({ userId, isAgentAdmin }: Props) {
       load();
     } catch (err) {
       console.error("[SkillsV2] create skill error:", err);
+      alert(err instanceof Error ? err.message : "Failed to create the skill");
     } finally {
       setSaving(false);
     }

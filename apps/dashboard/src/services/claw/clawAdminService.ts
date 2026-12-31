@@ -83,10 +83,16 @@ export async function getClawAgentBySlug(
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}`, { userId });
 }
 
-export async function approveAgentRequest(userId: string, requestId: string): Promise<void> {
+/** `reviewed`: the skill version the admin was shown; the server refuses (409) another one. */
+export async function approveAgentRequest(
+  userId: string,
+  requestId: string,
+  reviewed?: { updatedAt: string; fileIds: string[] },
+): Promise<void> {
   await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(requestId)}/approve`, {
     userId,
     method: 'POST',
+    ...(reviewed ? { body: JSON.stringify({ reviewed }) } : {}),
   });
 }
 

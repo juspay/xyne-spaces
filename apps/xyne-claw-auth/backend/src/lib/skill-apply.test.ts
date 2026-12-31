@@ -50,6 +50,12 @@ describe("isCreateSkillAction", () => {
 });
 
 describe("applyCreateSkill", () => {
+  it("takes only plain text as name and description", async () => {
+    const outcome = await applyCreateSkill({ ...PARAMS, description: `About ⟦text:t_${"a".repeat(24)}⟧` }, "user-1");
+    expect(outcome).toMatchObject({ status: "invalid" });
+    expect(state.created).toEqual([]);
+  });
+
   it("creates the skill and derives a slug from the name", async () => {
     const outcome = await applyCreateSkill(PARAMS, "user-1");
 

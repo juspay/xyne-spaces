@@ -319,6 +319,17 @@ export const agentRepository = {
       return created;
     }),
 
+  /** Runs `save`, which changes the prompt in use before the row: `updatedAt` changes before and after it, also when it fails (lib/skill-review.ts). */
+  savingPrompt: async <T>(agentId: string, save: () => Promise<T>): Promise<T> => {
+    const touch = () => prisma.agent.update({ where: { id: agentId }, data: { updatedAt: new Date() } });
+    await touch();
+    try {
+      return await save();
+    } finally {
+      await touch();
+    }
+  },
+
   /**
    * Roll back: point the agent at an existing version the data plane has made active again
    * (activateText). Only the pointers move: `systemPrompt` stays the unpinned marker.

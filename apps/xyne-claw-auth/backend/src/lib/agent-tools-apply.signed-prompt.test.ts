@@ -9,6 +9,7 @@ vi.mock("../repositories/index.js", () => ({
   agentRepository: {
     findBySlug: async () => ({ id: "agent-1", orgId: "org-1", slug: "triage", ownerUserId: "user-1", config: {} }),
     createAndActivatePromptVersion: vi.fn(),
+    savingPrompt: (_id: string, save: () => unknown) => save(),
     update: m.update,
   },
   agentShareRepository: { findByAgentAndUser: async () => null },
@@ -51,4 +52,10 @@ describe("update-agent", () => {
     refuse(503, "vault unavailable");
     expect(await applyAgentToolAction("update-agent", params, "user-1")).not.toHaveProperty("reason");
   });
+});
+
+it.each(["create-subagent", "update-subagent"])("%s takes only plain text as descriptions", async (tool) => {
+  const sent = { name: "triage", systemPrompt: "Be brief.", paramDescription: "The question", description: `About ⟦text:t_${"a".repeat(24)}⟧` };
+  expect(await applyAgentToolAction(tool, sent, "user-1")).toMatchObject({ ok: false, error: expect.stringContaining("plain text") });
+  expect(m.storeText).not.toHaveBeenCalled();
 });

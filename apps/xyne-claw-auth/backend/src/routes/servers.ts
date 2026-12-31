@@ -90,11 +90,24 @@ function catalogTemplate(template: unknown) {
   };
 }
 
+/** Header and URL parameter names whose value is a credential. */
+const CREDENTIAL_NAME = /((^|[-_])(auth|authorization|cookie|signature)|token|secret|password|(api|access|private|subscription|functions)[-_]?key|^key)$/i;
+
+/** The header or URL parameter whose credential is typed in instead of naming a `{{field}}` of the credential form. */
+function typedCredential(url: string, headers: unknown): string | undefined {
+  const parameters = [...url.matchAll(/[?&]([^=&#]+)=([^&#]*)/g)].map(([, name, value]) => [name!, value] as const);
+  return [...Object.entries(isRecord(headers) ? headers : {}), ...parameters].find(
+    ([name, value]) => CREDENTIAL_NAME.test(name) && String(value ?? "").trim() !== "" && !/\{\{[^{}]+\}\}/.test(String(value)),
+  )?.[0];
+}
+
 /**
  * A custom connector's config: http only. A stdio connector would spawn a process inside the
  * gateway from database text, so stdio connectors exist only as code-reviewed adapters.
  */
 function validateConnectorConfig(input: {
+  /** The registry row's address, saved beside the template's. */
+  url?: string;
   transport: "stdio" | "http";
   launchConfigTemplate?: Prisma.InputJsonValue | undefined;
   httpConfigTemplate?: Prisma.InputJsonValue | undefined;
@@ -107,7 +120,18 @@ function validateConnectorConfig(input: {
   const url = http["url"];
   if (typeof url !== "string" || url.trim().length === 0) return "HTTP Config JSON must include non-empty url";
   if (!url.includes("{{") && !isAbsoluteHttpUrl(url)) return "HTTP Config JSON url must be an absolute http(s) URL";
+  const typed = [url, input.url ?? ""].map((u) => typedCredential(u, http["headers"])).find(Boolean);
+  if (typed) return `The value of "${typed}" can't be typed here. On Claw's MCP page, add a credential field for it and write the field's name instead, for example Bearer {{token}}.`;
   return null;
+}
+
+/** The first `{{name}}` in the template that isn't a field of the credential form: it would be filled with nothing. */
+function missingField(httpConfigTemplate: unknown, credentialForm: unknown): string | undefined {
+  const listed = isRecord(credentialForm) ? credentialForm["fields"] : undefined;
+  const fields = (Array.isArray(listed) ? listed : []).map((f: unknown) => (isRecord(f) ? f["name"] : undefined));
+  const http = isRecord(httpConfigTemplate) ? httpConfigTemplate : {};
+  const used = JSON.stringify([http["url"], http["headers"]]).matchAll(/\{\{\s*(?:b64:)?([a-zA-Z0-9_.:-]+)\s*\}\}/g);
+  return [...used].map(([, name]) => name!).find((name) => !fields.includes(name));
 }
 
 const NOT_APPROVABLE = "The connector's URL must start with a fixed https host, and its URL and headers must be plain ASCII text";
@@ -216,6 +240,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
     throw badRequest("Reload the connector definition to edit masked values.");
   }
   const validationError = validateConnectorConfig({
+    url,
     transport: transport === "stdio" ? "stdio" : "http",
     launchConfigTemplate,
     httpConfigTemplate,
@@ -246,6 +271,9 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   }
 
   const existing = await prisma.mcpServer.findUnique({ where: { type: serverType }, include: { custom: true } });
+  // An edit that doesn't send the form keeps the saved one. Another org's connector is refused below.
+  const missing = missingField(httpConfigTemplate, credentialForm !== undefined || existing?.custom?.orgId !== orgId ? credentialForm : existing.custom.credentialForm);
+  if (missing) throw badRequest(`{{${missing}}} has no credential field. On Claw's MCP page, add a field named "${missing}".`);
   if (!existing) {
     const pending = await prisma.mcpServer.count({ where: { custom: { ownerUserId: requesterId, status: "pending" } } });
     if (pending >= MAX_PENDING_PER_PERSON) {
@@ -418,4 +446,4 @@ router.delete("/:id", guard({ who: ["user"], params: { id: connector.customEdit 
   ok(res);
 }));
 
-export { router as serversRouter, validateConnectorConfig };
+export { router as serversRouter, missingField, validateConnectorConfig };

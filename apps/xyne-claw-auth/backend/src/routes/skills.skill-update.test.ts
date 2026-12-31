@@ -49,6 +49,7 @@ vi.mock("../repositories/index.js", () => ({
   skillRepository: {
     findById: vi.fn(async () => state.skill),
     findBySlug: vi.fn(async () => state.skill),
+    savingTexts: (_id: string, save: () => unknown) => save(),
     update: vi.fn(async (slug: string, orgId: string, data: any) => { state.updateCalls.push({ slug, orgId, data }); return { ...state.skill, ...data }; }),
   },
   agentRequestRepository: {

@@ -49,6 +49,15 @@ export function getSkillFile(slug: string, fileId: string): Promise<SkillFileCon
   );
 }
 
+/** A skill as an admin reviews it: its row and every file, with their texts opened. */
+export async function getSkillForReview(
+  slug: string,
+): Promise<{ skill: Skill; files: SkillFileContent[] }> {
+  const skill = await clawApiRequest<Skill>(`/skills/${encodeURIComponent(slug)}`);
+  const metas = await listSkillFiles(slug);
+  return { skill, files: await Promise.all(metas.map(f => getSkillFile(slug, f.id))) };
+}
+
 /**
  * Patches a skill (`PUT /skills/{slug}`). Send only changed fields. Requires
  * edit permission server-side (throws {@link ClawApiError} 403 otherwise).

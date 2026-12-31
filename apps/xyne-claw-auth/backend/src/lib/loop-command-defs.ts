@@ -11,7 +11,7 @@ import {
   type LoopSequenceStep,
   type LoopTemplateId,
 } from "xyne-claw-shared";
-import { isTextMarker } from "xyne-claw-shared/text-refs";
+import { hasAnyMarker, isTextMarker } from "xyne-claw-shared/text-refs";
 import { prisma } from "../db.js";
 import { EXPERIMENT_PROVIDERS } from "./experiment.js";
 
@@ -75,6 +75,7 @@ function validateSteps(raw: unknown, selfName: string): LoopSequenceStep[] {
     const args = typeof o["args"] === "string" ? o["args"].trim() : "";
     if (!STEP_COMMAND_RE.test(command)) throw new LoopCommandValidationError(`steps[${i}].command`, "must be a loop command like /ui-test");
     if (command === `/${selfName}`) throw new LoopCommandValidationError(`steps[${i}].command`, "a sequence cannot run itself");
+    if (hasAnyMarker(args)) throw new LoopCommandValidationError(`steps[${i}].args`, "must be plain text");
     if (args.length > 300) throw new LoopCommandValidationError(`steps[${i}].args`, "at most 300 characters");
     return { command, args };
   });
@@ -97,6 +98,7 @@ export async function checkSequenceSteps(orgId: string, steps: LoopSequenceStep[
 function str(v: unknown, field: string, min: number, max: number): string {
   const s = typeof v === "string" ? v.trim() : "";
   if (s.length < min || s.length > max) throw new LoopCommandValidationError(field, `must be ${min}–${max} characters`);
+  if (hasAnyMarker(s)) throw new LoopCommandValidationError(field, "must be plain text");
   return s;
 }
 

@@ -39,11 +39,14 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
     void load();
   }, [load]);
 
-  const whose = (c: string) => {
-    if (c === "global") return "the org's";
-    if (c.startsWith("subagent:")) return "a subagent's";
+  const connection = (c: string) => {
+    if (c === "global") return "the org's connection";
+    if (c.startsWith("subagent:")) {
+      const sub = c.slice("subagent:".length);
+      return `the connection of the subagent ${data?.subagents[sub] ?? sub}`;
+    }
     const id = c.slice("agent:".length);
-    return `${data?.names[id] ?? id}'s`;
+    return `the connection of ${data?.names[id] ?? id}`;
   };
 
   const grant = async (r: AccessRequest) => {
@@ -110,11 +113,14 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
                       {r.name}
                     </Link>
                   </h2>
+                  <p className="mt-0.5 break-all text-[12px] text-xyne-fg-muted">
+                    @{r.slug} · {r.owner ? `owned by ${r.owner}` : "no owner"} · created {new Date(r.createdAt).toLocaleDateString()}
+                  </p>
                   <p className="mt-0.5 text-[12px] text-xyne-fg-muted">Asks to use, in its runs:</p>
                   <ul className="mt-1 text-[12px] text-xyne-fg-muted">
                     {r.grants.map((g) => (
                       <li key={`${g.server} ${g.credential}`}>
-                        <span className="text-xyne-fg-primary">{g.server}</span> with {whose(g.credential)} connection
+                        <span className="text-xyne-fg-primary">{g.server}</span> with {connection(g.credential)}
                       </li>
                     ))}
                   </ul>

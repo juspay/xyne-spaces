@@ -22,7 +22,6 @@ import {
   listSkills,
   getAgentDashboard,
   deleteAgent,
-  promoteAgent,
   demoteAgent,
   cloneAgent,
   listDelegationGrants,
@@ -284,8 +283,8 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
    * AgentSlideOver — Promote, Demote, Delete — each gated behind a
    * ConfirmDialog so a mis-click doesn't ship a workspace-wide change. */
   const [adminConfirm, setAdminConfirm] =
-    useState<"promote" | "demote" | null>(null);
-  const [adminBusy, setAdminBusy] = useState<"promote" | "demote" | null>(null);
+    useState<"demote" | null>(null);
+  const [adminBusy, setAdminBusy] = useState<"demote" | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
 
   /* ── data fetching ─────────────────────────────────────────────── */
@@ -948,36 +947,28 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
   }, [agent, cloning, userId, navigate, showSnackbar]);
 
   /**
-   * Admin moderation — promote or demote an agent the viewer does NOT own.
-   * Both routes immediately mutate scope (no admin-request queue), so the
-   * caller must have isAgentAdmin = true; the UI gates the button accordingly.
+   * Admin moderation — demote an agent the viewer does NOT own; promoting
+   * one goes through its review on the admin page. The route immediately
+   * mutates scope (no admin-request queue), so the caller must have
+   * isAgentAdmin = true; the UI gates the button accordingly.
    * On success we optimistically flip `agent.scope` locally so the header
    * badge updates without a refetch.
    */
   const runAdminAction = useCallback(
-    async (action: "promote" | "demote") => {
+    async (action: "demote") => {
       if (!agent || adminBusy) return;
       setAdminBusy(action);
       try {
-        if (action === "promote") {
-          await promoteAgent(agent.slug, userId);
-          setAgent({ ...agent, scope: "global" });
-          showSnackbar({
-            variant: "success",
-            title: `${agent.name} promoted to global`,
-          });
-        } else {
-          await demoteAgent(agent.slug, userId);
-          setAgent({ ...agent, scope: "personal" });
-          showSnackbar({
-            variant: "success",
-            title: `${agent.name} demoted to personal`,
-          });
-        }
+        await demoteAgent(agent.slug, userId);
+        setAgent({ ...agent, scope: "personal" });
+        showSnackbar({
+          variant: "success",
+          title: `${agent.name} demoted to personal`,
+        });
       } catch (err) {
         showSnackbar({
           variant: "error",
-          title: action === "promote" ? "Promote failed" : "Demote failed",
+          title: "Demote failed",
           description: err instanceof Error ? err.message : undefined,
         });
       } finally {
@@ -1027,7 +1018,7 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
           publishing={pushing === "push_to_global"}
           userId={userId}
           isAgentAdmin={isAgentAdmin}
-          onAdminPromote={() => setAdminConfirm("promote")}
+          onAdminPromote={() => navigate(`/v3/admin?promote=${encodeURIComponent(agent.slug)}`)}
           onAdminDemote={() => setAdminConfirm("demote")}
           adminBusy={adminBusy}
           onClone={() => setCloneDialogOpen(true)}
@@ -1173,13 +1164,11 @@ export function AgentDetailPageV3({ userId, isAgentAdmin }: Props) {
         onOpenChange={(open) => {
           if (!open && !adminBusy) setAdminConfirm(null);
         }}
-        title={adminConfirm === "promote" ? "Promote agent?" : "Demote agent?"}
+        title="Demote agent?"
         description={
-          adminConfirm === "promote"
-            ? `Promote "${agent.name}" to global? It will become visible to everyone in the workspace.`
-            : `Demote "${agent.name}" to personal? It will no longer be visible to other users.`
+          `Demote "${agent.name}" to personal? It will no longer be visible to other users.`
         }
-        confirmLabel={adminConfirm === "promote" ? "Promote" : "Demote"}
+        confirmLabel="Demote"
         onConfirm={() => {
           if (adminConfirm) void runAdminAction(adminConfirm);
         }}

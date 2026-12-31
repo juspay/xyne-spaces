@@ -26,15 +26,23 @@ const m = vi.hoisted(() => {
     order: [] as string[],
     store: vi.fn(async () => ({ marker: "⟦text:t_000000000000000000000001⟧" })),
     audit: vi.fn(async () => undefined),
+    skillUpdate: vi.fn(async () => ({})),
+    resolve: vi.fn(async () => ({})),
   };
 });
 
 vi.mock("../repositories/index.js", () => m.stub({
-  agentRequestRepository: { findById: vi.fn(async () => m.request), claimPendingClone: m.claim },
+  agentRequestRepository: { findById: vi.fn(async () => m.request), claimPendingClone: m.claim, updateStatus: m.resolve },
+  skillRepository: {
+    findById: vi.fn(async () => ({ id: "sk-1", slug: "runbook", name: "Runbook", orgId: "org-1", updatedAt: new Date(1000) })),
+    listFiles: vi.fn(async () => [{ id: "f1" }]),
+    update: m.skillUpdate,
+  },
   agentRepository: { findById: vi.fn(async () => m.agent) },
 }));
 vi.mock("../middleware/agent-acl.js", () => m.stub({
   getRequesterId: (req: { headers: Record<string, string> }) => req.headers["x-user-id"],
+  getOrgId: () => "org-1",
   isAgentAdmin: vi.fn(async (userId: string) => m.admins.has(userId)),
 }));
 for (const path of [
@@ -140,5 +148,27 @@ describe("delegation request decision", () => {
     await runAs(person(ids[0], [...ids]), () => decide(req as never, res as never, vi.fn()));
     expect(res.statusCode).toBe(status);
     expect(updateMany).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+  });
+});
+
+describe("approving a skill request", () => {
+  const seen = { updatedAt: new Date(1000).toISOString(), fileIds: ["f1"] };
+  it.each([
+    ["the version the admin looked at", "push_to_global", { reviewed: seen }, 200],
+    ["a page that names no version", "push_to_global", {}, 200],
+    ["a skill saved since", "push_to_global", { reviewed: { ...seen, updatedAt: new Date(999).toISOString() } }, 409],
+    ["files replaced since", "push_to_global", { reviewed: { ...seen, fileIds: ["f0"] } }, 409],
+    ["a version of another shape", "push_to_global", { reviewed: "latest" }, 400],
+    ["a proposed text, which has its own route", "skill_update", {}, 400],
+  ] as const)("%s", async (_what, requestType, body, status) => {
+    m.request = { id: "req-1", orgId: "org-1", targetType: "skill", skillId: "sk-1", requestType, status: "pending" };
+    const route = agentsRouter.stack.find((layer) => layer.route?.path === "/requests/:requestId/approve");
+    const approve = route!.route!.stack.at(-1)!.handle;
+    const req = { headers: { "x-user-id": "admin", "x-org-id": "org-1" }, params: { requestId: "req-1" }, body };
+    const res = { statusCode: 200, status(code: number) { this.statusCode = code; return this; }, json: vi.fn() };
+    await approve(req as never, res as never, vi.fn());
+    expect(res.statusCode).toBe(status);
+    expect(m.skillUpdate).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    expect(m.resolve).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 });

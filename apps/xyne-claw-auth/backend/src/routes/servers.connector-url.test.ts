@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateConnectorConfig } from "./servers.js";
+import { missingField, validateConnectorConfig } from "./servers.js";
 
 function httpUrl(url: string): string | null {
   return validateConnectorConfig({ transport: "http", httpConfigTemplate: { url } });
@@ -63,4 +63,11 @@ describe("MCP http connector URL — save-time destination policy", () => {
     expect(mcpRemoteArg("http://169.254.169.254/")).toMatch(/blocked address/);
     expect(mcpRemoteArg("https://{{host}}/sse")).toMatch(/templated host is not allowed/);
   });
+});
+
+it("names a template field the credential form doesn't have", () => {
+  const http = { url: "https://mcp.vendor.example/sse?key={{ apiKey }}", headers: { Authorization: "Basic {{b64:login}}" } };
+  expect(missingField(http, { fields: [{ name: "apiKey" }, { name: "login" }] })).toBeUndefined();
+  expect(missingField(http, { fields: [{ name: "apiKey" }] })).toBe("login");
+  expect(missingField(http, undefined)).toBe("apiKey");
 });

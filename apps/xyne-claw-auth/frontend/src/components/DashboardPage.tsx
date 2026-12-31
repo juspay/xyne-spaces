@@ -34,7 +34,7 @@ import { listSubagents, type SubagentDef } from "../lib/api";
 import { SkillFilesPanel, readSkillFilesFromFileList, readSkillBundleFromFileList, type PendingSkillFile } from "./SkillFilesPanel";
 import { replaceSkillFiles } from "../lib/api";
 import { withAdminRequestAlert } from "../lib/admin-request-notice";
-import { openStoredTexts } from "../lib/transit";
+import { openStoredFields } from "../lib/transit";
 
 function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill, savingSkill, onDelete, onSave, onRequestGlobal }: {
   skill: Skill; canDelete: boolean; canEdit: boolean; canRequestGlobal: boolean;
@@ -236,7 +236,7 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
   const loadSkills = useCallback(async () => {
     setSkillsLoading(true);
     try {
-      setSkills(await openStoredTexts(await listSkills(userId))); // every row shows its content
+      setSkills(await openStoredFields(await listSkills(userId), ["content"])); // every row shows its content
     } catch (err) {
       console.error("[dashboard] load skills error:", err);
     } finally {
@@ -541,7 +541,10 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                     setNewSkill({ slug: "", description: "", content: "" });
                     setNewSkillFiles([]);
                     loadSkills();
-                  } catch (err) { console.error("[dashboard] create skill error:", err); }
+                  } catch (err) {
+                    console.error("[dashboard] create skill error:", err);
+                    alert(err instanceof Error ? err.message : "Failed to create the skill");
+                  }
                   finally { setSavingSkill(false); }
                 }} disabled={savingSkill || !newSkill.slug || !newSkill.content}
                   className="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 transition hover:bg-white disabled:opacity-50">
