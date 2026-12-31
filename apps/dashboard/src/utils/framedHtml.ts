@@ -35,11 +35,32 @@ const withinFrame = (page: string, meta: string): string =>
   `if(e.source===parent)inner.postMessage(e.data,'*');else if(e.source===inner)parent.postMessage(e.data,'*');});})();</script>`;
 
 /**
+ * A page without the links Chrome follows whatever the policy and the sandbox say (`prerender`
+ * makes a request with no click): only a plain stylesheet link stays. For a page that runs no
+ * script, which could put one back. Read as the frame will read it, and again until none is left,
+ * since writing a page out can bring one into being.
+ */
+function withoutLinkLoads(html: string): string {
+  let page = html;
+  for (let pass = 0; pass < 5; pass++) {
+    const doc = new DOMParser().parseFromString(page, 'text/html');
+    const links = [...doc.querySelectorAll('link')].filter(
+      link => link.getAttribute('rel')?.trim().toLowerCase() !== 'stylesheet',
+    );
+    if (links.length === 0) return page;
+    for (const link of links) link.remove();
+    page = `${doc.doctype ? '<!DOCTYPE html>' : ''}${doc.documentElement.outerHTML}`;
+  }
+  return '';
+}
+
+/**
  * `html` for an iframe's srcdoc, under the policy above (`scripts: false` for a frame whose
  * sandbox runs none). A page without an absolute base of its own gets one that keeps its #links
  * inside it.
  */
-export function framedHtml(html: string, { scripts = true }: { scripts?: boolean } = {}): string {
+export function framedHtml(raw: string, { scripts = true }: { scripts?: boolean } = {}): string {
+  const html = scripts ? raw : withoutLinkLoads(raw);
   // Comments out first, until none is left: removing one can join the halves of another.
   let bare = html;
   for (let before = ''; before !== bare; ) {
