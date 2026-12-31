@@ -131,7 +131,7 @@ import {
   renderTemplate,
   type StructuredOutputRef,
 } from "../agent-model-settings.js";
-import { fetchLiteLLMWithRetry } from "@xyne/litellm-client";
+import { fetchGatewayLLM } from "../gateway-llm.js";
 import { generateRoutingCard } from "../routing-card.js";
 import {
   asFollowUpPendingQuestion,
@@ -5639,7 +5639,7 @@ router.post(
 
     try {
       const startedAt = Date.now();
-      const llmRes = await fetchLiteLLMWithRetry(
+      const llmRes = await fetchGatewayLLM(
         litellmEndpoint("/v1/chat/completions"),
         {
           method: "POST",

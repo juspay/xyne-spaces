@@ -47,8 +47,11 @@ apps = {
 }
 ```
 
-`LITELLM_URL` is the base without `/v1`. Without a reachable gateway every Ask AI and agent run
-fails with `Connection error.` in the claw log and `getaddrinfo ENOTFOUND litellm`.
+`LITELLM_URL` is the base without `/v1`, and must be `https`: the runtime refuses to boot on plain
+`http` to any host but localhost. A gateway on a private network over plain `http` (an in-cluster
+Service) also needs `LITELLM_ALLOW_INSECURE_HTTP: "true"` in the same `env`. Without a reachable
+gateway every Ask AI and agent run fails with `Connection error.` in the claw log and
+`getaddrinfo ENOTFOUND litellm.example.com` (the chart's placeholder).
 
 `setup.sh --env prod --only platform`. The backend gets `XYNE_CLAW_URL=http://xyne-claw:8081` and
 `XYNE_CLAW_AUTH_URL=http://xyne-claw-auth:3003`, and the gateway serves the claw UI at `/claw/`

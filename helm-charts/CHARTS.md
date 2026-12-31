@@ -478,7 +478,7 @@ put in tool or sandbox env), `CLAW_SERVICE_PUBLIC_KEYS`, `LITELLM_API_KEY` (requ
 | `SPACES_BACKEND_URL` | `http://xyne-backend` | the API |
 | `REDIS_HOST`, `REDIS_PORT` | `redis`, `"6379"` | the run queue |
 | `XYNE_CLAW_DATA_DIR`, `XYNE_PGM_DATA_PATH` | `/repo/apps/xyne-claw/data`, `.../data/pgm` | session data |
-| `LITELLM_URL`, `LITELLM_MODEL` | `http://litellm:4000`, `claude-sonnet-4-20250514` | the LLM gateway; the URL is a placeholder |
+| `LITELLM_URL`, `LITELLM_MODEL` | `https://litellm.example.com`, `claude-sonnet-4-20250514` | the LLM gateway; the URL is a placeholder. It must be https: plain http to any host but localhost stops the runtime at boot, unless `LITELLM_ALLOW_INSECURE_HTTP: "true"` (a gateway on a private network) |
 | `STORAGE_PROVIDER` | `s3` | attachments; `s3`, `gcs` or `azure` |
 | `KATA_ROUTER_URL` | `""` | the sandbox router (`http://xyne-sandbox-router:8080`); empty means the sandbox tools fail closed |
 | `KATA_NAMESPACE` | `{{ .Release.Namespace }}` | where sandboxes live; sent to the router |

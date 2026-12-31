@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
-import { fetchLiteLLM } from '@xyne/litellm-client';
+import { fetchLiteLLM, LiteLLMConfigError } from '@xyne/litellm-client';
 import { OrgLLMServiceAccountPurpose } from '@xyne/shared';
 import { UnreadableString } from '@xyne/spec';
 import { orgLLMCredentialService } from '@/services/orgLLMCredentialService';
@@ -143,7 +143,8 @@ export class LLMClient {
         const retryAfter = Number(response.headers.get('retry-after'));
         if (Number.isFinite(retryAfter) && retryAfter > 0) retryAfterMs = retryAfter * 1_000;
       } catch (error) {
-        if (attempt >= retry.maxAttempts || (error instanceof Error && error.message.startsWith('LiteLLM error:'))) throw error;
+        // A bad gateway URL is a setting to fix: retrying it only delays the error.
+        if (attempt >= retry.maxAttempts || error instanceof LiteLLMConfigError || (error instanceof Error && error.message.startsWith('LiteLLM error:'))) throw error;
         failure = error instanceof Error ? error.message : String(error);
       }
       const backoff = retry.exponentialBackoff ? retry.baseDelay * 2 ** (attempt - 1) : retry.baseDelay;

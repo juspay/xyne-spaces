@@ -18,6 +18,9 @@ export function ssrfRules(message) {
         // the global). node:http's createServer and node:net's isIP stay allowed.
         paths: [
           ...["undici", "node-fetch", "axios", "got", "ws", "http2", "node:http2", "tls", "node:tls"].map((name) => ({ name, message })),
+          // Sends with its own undici client, out of these rules' sight: model calls go through
+          // the runtime's gateway-llm.ts, which holds them to the gateway's origin.
+          { name: "@xyne/litellm-client", message },
           ...["http", "https", "node:http", "node:https"].map((name) => ({ name, importNames: ["request", "get", "ClientRequest", "default"], message })),
           ...["net", "node:net"].map((name) => ({ name, importNames: ["connect", "createConnection", "Socket", "default"], message })),
         ],

@@ -438,6 +438,17 @@ jobs:
         if: steps.affected.outputs.run == 'true'
         run: pnpm --filter xyne-claw run lint
 
+      # The model gateway's client: a redirect is never followed, the URL must be https.
+      - name: Test @xyne/litellm-client
+        if: steps.affected.outputs.run == 'true'
+        run: pnpm --filter @xyne/litellm-client run test
+
+      # The outbound guards only (safe-fetch, and gateway-llm's hold to LITELLM_URL's origin):
+      # the rest of xyne-claw's suite does not run in CI yet.
+      - name: Test xyne-claw's outbound guards
+        if: steps.affected.outputs.run == 'true'
+        run: pnpm --filter xyne-claw exec vitest run test/safe-fetch.test.ts test/gateway-llm.test.ts
+
   # apps/mobile has its own lockfile; @xyne/shared is linked, so build it first.
   mobile:
     name: Mobile checks
