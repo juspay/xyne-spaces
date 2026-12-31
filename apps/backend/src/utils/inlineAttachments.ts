@@ -1,12 +1,12 @@
 import type { OutgoingAttachment } from '@/integrations/core/baseMailReplySender';
-import type { MailText } from '@/services/email/unreadableMail';
+import type { MailAttachmentContent, MailText } from '@/services/email/unreadableMail';
 import { logger } from '@/utils/logger';
 
 interface PreparedAttachment {
   /** May be sealed (a staged MessageAttachment's originalFilename). */
   name: MailText;
   contentType: string;
-  content: Buffer | string;
+  content: MailAttachmentContent;
   attachmentId?: string;
 }
 

@@ -111,3 +111,22 @@ for (const [what, limits, reason] of [
     }
   });
 }
+
+test('extract-file with the bytes profile answers the whole file as one base64 chunk', async () => {
+  const server = createTransformerServer({ port: 0, s2sKey: 'k' });
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const file = Buffer.alloc(8_000_000, Buffer.from([0, 255, 13, 10, 128, 37]));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/extract-file`, {
+      method: 'POST',
+      headers: { 'x-s2s-key': 'k', 'x-extract-profile': 'bytes' },
+      body: file,
+    });
+    const { chunks, processingMethod } = (await res.json()) as { chunks: string[]; processingMethod: string };
+    assert.equal(processingMethod, 'bytes');
+    assert.equal(chunks.length, 1);
+    assert.ok(Buffer.from(chunks[0]!, 'base64').equals(file));
+  } finally {
+    server.close();
+  }
+});

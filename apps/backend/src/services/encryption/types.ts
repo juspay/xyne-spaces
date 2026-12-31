@@ -533,9 +533,9 @@ export type ExtractFileInput = {
   /**
    * `text`: chunk as plain text (TextStrategy) instead of running the file processor; `canvas`: the bytes are a canvas's
    * Y-Sweet state, chunked as canvases are indexed; `brain-*`: a Brain file's index data (the transformer's
-   * packExtract), all its written text in `chunks`.
+   * packExtract), all its written text in `chunks`; `bytes`: the whole file as one base64 chunk.
    */
-  profile?: 'text' | 'canvas' | 'brain-thing' | 'brain-event' | 'brain-source' | 'brain-task';
+  profile?: 'text' | 'bytes' | 'canvas' | 'brain-thing' | 'brain-event' | 'brain-source' | 'brain-task';
 };
 
 /**
