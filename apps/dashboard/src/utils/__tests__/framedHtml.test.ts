@@ -17,28 +17,46 @@ describe('framedHtml', () => {
       expect(pageIn(framedHtml(own)).endsWith(own)).toBe(true);
       expect(pageIn(framedHtml(own))).not.toContain(added);
     }
-    for (const none of [`<!-- ${saved} -->`, '<base href="/">', '<base href=./>', '<a href="#x">x</a>'])
+    for (const none of [
+      `<!-- ${saved} -->`,
+      '<base href="/">',
+      '<base href=./>',
+      '<a href="#x">x</a>',
+    ])
       expect(pageIn(framedHtml(none)).endsWith(`${added}${none}`)).toBe(true);
   });
 
   it('puts a policy that loads nothing from another site ahead of the page, after its doctype', () => {
     const page = '<!DOCTYPE html><img src="https://evil.test/p.png?budget=48250">';
     const still = framedHtml(page, { scripts: false });
-    expect(still).toMatch(/^<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="[^"]+">/);
+    expect(still).toMatch(
+      /^<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="[^"]+">/,
+    );
     expect(still).toContain("script-src 'none'");
     expect(framedHtml('<p>no doctype</p>', { scripts: false })).toMatch(/^<meta http-equiv/);
 
     const policy = /content="([^"]+)"/.exec(pageIn(framedHtml(page)))?.[1] ?? '';
-    for (const part of ["default-src 'none'", 'img-src data: blob:;', "connect-src 'none'", "script-src 'unsafe-inline'"])
+    for (const part of [
+      "default-src 'none'",
+      'img-src data: blob:;',
+      "connect-src 'none'",
+      "script-src 'unsafe-inline'",
+    ])
       expect(policy).toContain(part);
     // Only the script and font hosts Claw's previews allow.
     const hosts = policy.match(/https:\/\/[^\s;/]+/g) ?? [];
-    expect(hosts.filter(host => !/^https:\/\/(cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com)$/.test(host))).toEqual([]);
+    expect(
+      hosts.filter(
+        host => !/^https:\/\/(cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com)$/.test(host),
+      ),
+    ).toEqual([]);
   });
 
   it('frames a script-running page under the same policy, in a sandbox of its own', () => {
     const framed = framedHtml('<script>location.href = "https://evil.test/?budget=48250"</script>');
-    expect(framed).toMatch(/^<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'[^"]+">/);
+    expect(framed).toMatch(
+      /^<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'[^"]+">/,
+    );
     expect(framed).toMatch(/<iframe sandbox="allow-scripts[^"]*"/);
     expect(framed).not.toMatch(/sandbox="[^"]*allow-same-origin/);
     expect(pageIn(framed)).toContain('location.href = "https://evil.test/?budget=48250"');

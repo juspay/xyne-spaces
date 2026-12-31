@@ -40,9 +40,13 @@ const withinFrame = (page: string, meta: string): string =>
  * inside it.
  */
 export function framedHtml(html: string, { scripts = true }: { scripts?: boolean } = {}): string {
-  const ownBase = /<base\s[^>]*href\s*=\s*["']?\s*(?:https?:)?\/\//i.test(
-    html.replace(/<!--[\s\S]*?-->/g, ''),
-  );
+  // Comments out first, until none is left: removing one can join the halves of another.
+  let bare = html;
+  for (let before = ''; before !== bare; ) {
+    before = bare;
+    bare = bare.replace(/<!--[\s\S]*?-->/g, '');
+  }
+  const ownBase = /<base\s[^>]*href\s*=\s*["']?\s*(?:https?:)?\/\//i.test(bare);
   // Ahead of everything in the page but its doctype, which must stay first to count.
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? '';
   const meta = `<meta http-equiv="Content-Security-Policy" content="${framedPolicy(scripts)}"><meta name="referrer" content="no-referrer">`;
