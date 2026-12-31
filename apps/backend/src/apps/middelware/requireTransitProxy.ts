@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { config } from '@/config/env';
-import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '../../auth/core/logins/appAuthenticator';
+import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/auth/core/logins/app';
 
 /**
  * In front of every /api/apps route: the backend's transit-proxy setting and where the request

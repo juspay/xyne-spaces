@@ -6,7 +6,7 @@ import { redisService } from '@/services/redisService';
 import { websocketService } from '@/services/websocketService';
 import { logger } from '@/utils/logger';
 import { legacyRequireAdmin } from '@/framework/dashboardAccess';
-import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/auth/core/sessions/accessTokenService';
+import { LAST_WORKSPACE_COOKIE, workspaceTokenCookieName } from '@/auth/core/sessions/accessCookies';
 import type { TransitCaller } from '@/services/encryption/types';
 import { handleMutate, handleMutateFallback, handleQueries, handleQueriesFallback } from '@/zero/server';
 

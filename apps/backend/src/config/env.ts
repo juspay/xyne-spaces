@@ -593,7 +593,7 @@ const envSchema = Joi.object({
   XYNE_CLAW_ENABLED: Joi.boolean().default(true),
   XYNE_CLAW_URL: Joi.string().uri().default('http://localhost:3002'),
   // EC P-256 private key (PKCS#8 PEM) that signs Spaces→claw-auth delegation tokens
-  // (auth/core/tokens/clawDelegationToken.ts). claw-auth holds the public key.
+  // (auth/core/tokens/claw/delegation.ts). claw-auth holds the public key.
   CLAW_DELEGATION_PRIVATE_KEY: Joi.string().allow('').default(''),
   // The shared key of the non-Claw internal routes (validateS2SKey); Claw services sign instead.
   INTERNAL_S2S_KEY: Joi.string().allow('').default(''),
@@ -603,9 +603,9 @@ const envSchema = Joi.object({
   // claw-auth's public keys for its service assertions: JSON {"<kid>":"<SPKI PEM>"} (not secret).
   CLAW_SERVICE_PUBLIC_KEYS: Joi.string().allow('').default(''),
   CLAW_RUNTIME_PUBLIC_KEYS: Joi.string().allow('').default(''),
-  // Claw's data plane's public keys, for scheduled jobs' tickets (auth/core/tokens/botNote.ts).
+  // Claw's data plane's public keys, for scheduled jobs' tickets (auth/core/tokens/claw/botNote.ts).
   CLAW_DATA_PLANE_PUBLIC_KEYS: Joi.string().allow('').default(''),
-  // The /api/claw-agents/service routes answer only with a bot note (auth/core/tokens/botNote.ts).
+  // The /api/claw-agents/service routes answer only with a bot note (auth/core/tokens/claw/botNote.ts).
   XYNE_CLAW_AUTH_URL: Joi.string().uri().default('http://localhost:3003'),
   XYNE_CLAW_WEBHOOK_URL: Joi.string().uri().default('http://localhost:3003/claw/api/v1/webhook'),
   XYNE_CLAW_AUTH_CALLBACK_URL_AUTOMATION: Joi.string()

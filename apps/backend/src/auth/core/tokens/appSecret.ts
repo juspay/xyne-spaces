@@ -9,7 +9,7 @@ import jwt from 'jsonwebtoken';
 import { openForEgress, openForEncryptionService, type UnreadableString } from '@xyne/spec';
 import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
-import { signAppRequest } from '@/auth/core/tokens/webhookRequestSigner';
+import { signAppRequest } from '@/auth/core/tokens/appRequestSigner';
 import { isEgressGatewayOn } from '@/services/encryption/egress';
 import { getEncryptionProvider } from '@/services/encryption/provider';
 import type { AppSecretOperation } from '@/services/encryption/types';

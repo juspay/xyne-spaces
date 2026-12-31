@@ -20,7 +20,6 @@ import {
   mintScopeToken,
   SCOPE_TOKEN_HEADER,
   SCOPE_TOKEN_TTL_SECONDS,
-  scopeTokenOrg,
   scopeTokenWorkspace,
   ScopeTokenError,
   verifyScopeToken,
@@ -28,7 +27,7 @@ import {
 import { runWithJobScope } from '@/services/scopeContext';
 import { callScopeToken, scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
 import * as scopeHeaders from '@/services/scopeHeaders';
-import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/edJws';
+import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/eddsa';
 
 const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(PUBLIC, 'hex')]), format: 'der', type: 'spki' });
 
@@ -67,8 +66,6 @@ describe('mintScopeToken', () => {
   it('names the org of its workspace when given one', () => {
     const token = mintScopeToken({ wid: 'ws1', oid: 'o1', sub: 'job:report' });
     expect(open(token).claims).toMatchObject({ sub: 'job:report', wid: 'ws1', oid: 'o1' });
-    expect(scopeTokenOrg(token)).toBe('o1');
-    expect(scopeTokenOrg(mintScopeToken({ wid: 'ws1', sub: 'x' }))).toBeUndefined();
   });
 
   it('needs the key and a workspace', () => {

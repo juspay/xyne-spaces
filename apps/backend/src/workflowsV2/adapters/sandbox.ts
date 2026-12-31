@@ -28,7 +28,7 @@ import type {
 } from '@xyne/workflow-sdk';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { serviceAuthHeaders, signServiceAssertion } from '@/auth/core/s2s/serviceAssertion';
+import { serviceAuthHeaders, signServiceAssertion } from '@/auth/core/s2s/signedCalls';
 
 const RUN_PATH = '/claw/api/v1/internal/workflow-sandbox/run';
 /** Matches claw's default when the step gives none. */

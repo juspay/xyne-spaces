@@ -36,11 +36,11 @@ import {
   sdkRouteNames,
 } from '@xyne/spec';
 import { config } from '@/config/env';
-import { authMiddleware } from '@/auth/core/logins/auth';
+import { authMiddleware } from '@/auth/core/logins/session';
 import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
-import { authenticateSdk } from '@/auth/core/logins/sdkAuth';
-import { validateS2SKey } from '@/auth/core/s2s/validateS2SKey';
-import { authenticateClawService, authenticateService, authenticateServiceBody, requireYSweetServerToken } from '@/auth/core/s2s/serviceAssertion';
+import { authenticateSdk } from '@/auth/core/logins/sdk';
+import { validateS2SKey } from '@/auth/core/s2s/sharedKey';
+import { authenticateClawService, authenticateService, authenticateServiceBody, requireYSweetServerToken } from '@/auth/core/s2s/signedCalls';
 import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -49,7 +49,7 @@ import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decry
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
-import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/auth/core/logins/appAuthenticator';
+import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/auth/core/logins/app';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
@@ -188,7 +188,7 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
- *   auth/core/s2s/serviceAssertion.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
+ *   auth/core/s2s/signedCalls.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
  *   when the replay check cannot run). Sets req.clawService, no user.
  * - `guest`: someone without an account (the call lobby's guests), through the ingress transit
  *   proxy, which encrypts their requests and decrypts their answers as it does for bots

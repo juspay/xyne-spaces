@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { WorkflowMappingEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { encrypt, decrypt } from '@/services/encryptionService';
-import { keysMatch } from '@/auth/core/secrets';
+import { keysMatch } from '@/auth/core/verify';
 
 const ENTITY_TYPE = WorkflowMappingEntityType.AUTOMATION_WEBHOOK;
 

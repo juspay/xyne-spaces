@@ -3,7 +3,7 @@ import { BaseQueryACL, ACLContext } from '../base-acl'
 import type { Db } from '@/database/db';
 
 /**
- * A Claw user binding (auth/core/tokens/passkeyVouch.ts) belongs to one person (org member), not to a
+ * A Claw user binding (auth/core/tokens/claw/passkeyVouch.ts) belongs to one person (org member), not to a
  * workspace: the person sees and binds only their own. A binding is never moved, so no
  * updates or deletes.
  */

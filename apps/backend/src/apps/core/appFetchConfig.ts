@@ -25,7 +25,7 @@ import {
   isSensitiveHeader,
 } from '@/automations/engine/webhook-step-encryption';
 import { buildWebhookHeaders, toWebhookFormBody } from '@/automations/engine/webhook-request';
-import { buildSignedAppRequestHeaders } from '../../auth/core/tokens/webhookRequestSigner';
+import { buildSignedAppRequestHeaders } from '@/auth/core/tokens/appRequestSigner';
 import { signAppFetch, type AppSecret } from '@/auth/core/tokens/appSecret';
 
 /** Path suggested when an install has no config yet. */

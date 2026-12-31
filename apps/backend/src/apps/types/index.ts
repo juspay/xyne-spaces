@@ -80,7 +80,7 @@ export interface AppMentionEventPayload {
     metadata?: Record<string, unknown>;
     /**
      * Only to a Claw agent (a recipient whose user is an AGENT): the token it calls
-     * /internal/claw/user/... with, as the user who mentioned it (auth/core/tokens/clawUserToken.ts).
+     * /internal/claw/user/... with, as the user who mentioned it (auth/core/tokens/claw/user.ts).
      */
     clawUserToken?: string;
 }

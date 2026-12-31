@@ -1,4 +1,6 @@
-import { bitbucketWebhookMiddleware, githubWebhookMiddleware, jenkinsWebhookMiddleware } from '@/auth/core/external/ciWebhookValidators';
+import { bitbucketWebhookMiddleware } from '@/auth/core/external/bitbucket';
+import { githubWebhookMiddleware } from '@/auth/core/external/github';
+import { jenkinsWebhookMiddleware } from '@/auth/core/external/jenkins';
 import type { IncomingHttpHeaders } from 'node:http';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';

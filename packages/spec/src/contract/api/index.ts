@@ -648,7 +648,7 @@ export const auth = defineAuth(api, {
   formFieldValues: 'session',
   officeConversion: 'session',
   flow: 'session',
-  // claw-auth's signed service assertion (auth/core/s2s/serviceAssertion.ts); the user routes take the session.
+  // claw-auth's signed service assertion (auth/core/s2s/signedCalls.ts); the user routes take the session.
   // The Claw user binding is claw-auth calling on the user's own session: a session login, and the
   // controller's access check is claw-auth's assertion (clawService).
   // @xyne/workflow-sdk's routes: the dashboard's session, except the providers' webhooks (no login;
@@ -712,7 +712,7 @@ export const auth = defineAuth(api, {
 
 /**
  * The `session` routes claw-auth may also call for a signed-in user, with its service assertion
- * and that user's Claw session token (the backend's auth/core/tokens/clawSessionToken.ts). A route not here
+ * and that user's Claw session token (the backend's auth/core/tokens/claw/session.ts). A route not here
  * refuses the token.
  */
 export const clawSessionRoutes = [

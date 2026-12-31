@@ -1,6 +1,6 @@
 /**
  * Bot notes: Spaces' signed word that claw-auth may act as the agents of one workspace (Spaces
- * auth/core/tokens/botNote.ts). Sent back when claw-auth asks Spaces for a bot's token or a directory read
+ * auth/core/tokens/claw/botNote.ts). Sent back when claw-auth asks Spaces for a bot's token or a directory read
  * (lib/spaces-agent-client.ts). They come from:
  *   - `x-claw-bot-note` on an event, a card click, a chat or a run Spaces starts (a day),
  *   - the session of a person using Claw's own pages (a day),

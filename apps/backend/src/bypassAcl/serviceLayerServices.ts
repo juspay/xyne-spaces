@@ -13,7 +13,7 @@ import { adapterRegistry } from '@/integrations/core/adapterRegistry';
 import { ExternalSourcePlatform } from '@/integrations/core/types';
 import type { ExternalSourceAdapter, IngestionOptions } from '@/integrations/core/types';
 import { facebookPageIdsInPayload } from '@/integrations/adapters/social-media/facebook/flow';
-import { AuthSessionStatus } from '@/auth/core/sessions/authSessionService';
+import { AuthSessionStatus } from '@/auth/core/sessions/authSession';
 import { bookmarkReminderService, type BookmarkReminderJobData } from '@/services/bookmarkReminderService';
 import { botProcessor } from '@/services/bots/botProcessor';
 import { configSyncService } from '@/services/configSyncService';
@@ -185,7 +185,7 @@ export function backfillExternalSourceCredentials(
 }
 
 /**
- * Relocated from auth/core/sessions/authSessionService.ts's deadTransitKeyOwners. Of these workspace logins, the live ones:
+ * Relocated from auth/core/sessions/authSession.ts's deadTransitKeyOwners. Of these workspace logins, the live ones:
  * the row and its session active and unexpired, and the person too (the user of that workspace active with no
  * `leftAt`, the member not left). The ids carry no tenant: one query for the rows and one for their users, across
  * workspaces. The encryption service asks on every key-owner cache miss, so it must not cost a query per workspace.
@@ -259,7 +259,7 @@ export async function findWorkspaceAccessRowsOutsideWorkspace(
 }
 
 /**
- * Relocated from auth/core/sessions/authSessionService.ts's isLiveWorkspaceLogin. The workspace login's row, when it is
+ * Relocated from auth/core/sessions/authSession.ts's isLiveWorkspaceLogin. The workspace login's row, when it is
  * active, of `workspaceId`, and on a live session. Asked by the encryption service, so no tenant context is open.
  */
 export async function findLiveWorkspaceLogin(

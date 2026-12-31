@@ -28,7 +28,7 @@
 
 import { PrismaClient } from '@prisma/client';
 import { createId } from '@paralleldrive/cuid2';
-import { hashPassword } from '../src/auth/core/sessions/passwordUtils';
+import { hashPassword } from '@/auth/core/sessions/passwords';
 import {
   serializeInitialMessageMd,
   serializeTicketMd,

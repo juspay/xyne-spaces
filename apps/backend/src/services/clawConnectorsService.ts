@@ -1,6 +1,6 @@
 // DISABLED: route removed (/api/sdk); kept for reference. Re-enable by uncommenting.
 export {};
-// import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
+// import { serviceAuthHeaders } from '@/auth/core/s2s/signedCalls';
 // /**
 //  * Claw Connectors Service
 //  *

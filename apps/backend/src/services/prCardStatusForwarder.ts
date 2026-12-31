@@ -4,7 +4,7 @@
 
 import { config } from '@/config/env';
 import { sanitizeForLog } from '@/utils/sanitizeForLog';
-import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
+import { serviceAuthHeaders } from '@/auth/core/s2s/signedCalls';
 import { workspaceQuery } from '@/claw/workspaceFacts';
 import { logger } from '@/utils/logger';
 

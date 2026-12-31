@@ -7,7 +7,7 @@ import { isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { startEmailLoginAttempt } from '@/services/emailLoginLimitService';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
-import { DUMMY_PASSWORD_HASH, verifyEmailPassword } from '@/auth/core/sessions/passwordUtils';
+import { DUMMY_PASSWORD_HASH, verifyEmailPassword } from '@/auth/core/sessions/passwords';
 
 type EmailLoginAnswer = {
   success: boolean;

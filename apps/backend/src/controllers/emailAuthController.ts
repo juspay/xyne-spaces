@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { AuthProvider } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { signPendingAuthToken } from '@/auth/core/tokens/pendingAuthToken';
-import { authSessionService, AuthSessionRevokeReason } from '../auth/core/sessions/authSessionService';
+import { signPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSession';
 import { deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
 import {
@@ -12,7 +12,9 @@ import {
   isClientPasswordHash,
   verifyEmailPassword,
   DUMMY_PASSWORD_HASH,
-} from '../auth/core/sessions/passwordUtils';
+  resetCodeHash,
+  resetCodeMatches,
+} from '@/auth/core/sessions/passwords';
 import { DatabaseClient } from '@/database/client';
 import { completeEmailLoginInWorkspaceData, findLoginPendingInvitationData, findLoginMemberWorkspacesData } from '@/bypassAcl/appCoreServices';
 import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
@@ -29,8 +31,7 @@ import { setPasswordHash, getPasswordHash } from '@/services/orgMemberCredential
 import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
-import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessTokenService';
-import { resetCodeHash, resetCodeMatches } from '@/auth/core/sessions/passwordResetCode';
+import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessCookies';
 import { ContractError, controller } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;

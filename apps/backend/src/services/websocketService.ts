@@ -9,7 +9,7 @@ import { userStatusService } from './userStatusService';
 import { WebSocketWorkspaceGate, type WorkspaceSessionLogins } from './websocketWorkspaceGate';
 // import { ConversationRepository } from '../database/repositories/conversationRepository';
 import { logger } from '@/utils/logger';
-import { authMiddleware } from '../auth/core/logins/auth';
+import { authMiddleware } from '@/auth/core/logins/session';
 import { notificationService } from '@/notification-service';
 import { type NotificationData } from './notificationService';
 import { presenceCleanupQueue } from '@/queues/presenceCleanupQueue';
@@ -29,7 +29,7 @@ import {
   transformPushForSocket,
   type SocketScope,
 } from '@/bypassAcl/websocketServices';
-import { authSessionService } from '@/auth/core/sessions/authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSession';
 import { eventForWire } from '@/framework/unreadableEvent';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';

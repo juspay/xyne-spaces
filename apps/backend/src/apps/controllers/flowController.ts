@@ -7,12 +7,12 @@ import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
 import { signForApp } from '@/auth/core/tokens/appSecret';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
-import { mintFlowToken, verifyFlowToken } from '@/auth/core/tokens/flowToken';
+import { mintFlowToken, verifyFlowToken } from '@/auth/core/tokens/flow';
 import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
-import { botNoteHeader } from '@/auth/core/tokens/botNote';
+import { botNoteHeader } from '@/auth/core/tokens/claw/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
-import { clawUserTokenHeader } from '@/auth/core/tokens/clawUserToken';
+import { clawUserTokenHeader } from '@/auth/core/tokens/claw/user';
 import { getFrontendUrl } from '@/utils/publicUrls';
 import { WORKFLOW_APP_ID } from '@/services/workflowChat/adapters/spaces/cards';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
@@ -207,7 +207,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     } else if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
       // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
-      // The bot note for the answer (auth/core/tokens/botNote.ts), for a stored card the agent's own bot posted.
+      // The bot note for the answer (auth/core/tokens/claw/botNote.ts), for a stored card the agent's own bot posted.
       // An ephemeral card has no stored sender to check, so it gets none.
       const note =
         card?.senderId === agent.botUserId && card.msgType === MessageType.BOT

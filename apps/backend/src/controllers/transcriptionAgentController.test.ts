@@ -37,7 +37,7 @@ jest.mock('@xyne/shared', () => ({
 import { internalApi } from '@xyne/spec';
 import { answerTranscriptionAgentInCallWorkspace } from '@/bypassAcl/workspace/transcriptionAgent';
 import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
-import { isAgentSessionFor, signAgentSession } from '@/auth/core/tokens/agentSessionToken';
+import { isAgentSessionFor, signAgentSession } from '@/auth/core/tokens/callAgentSession';
 import { transcriptionAgentController } from './transcriptionAgentController';
 
 const session = (body: Record<string, unknown>) => transcriptionAgentController.callSessionAnswer('room-1', body);

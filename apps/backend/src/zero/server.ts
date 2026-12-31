@@ -10,7 +10,7 @@ import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCa
 import { AuthData, createMutators } from './mutators';
 import { queries } from './queries';
 import { scopeQueryToTenant } from './tenant-scope';
-import { jwtService } from '@/auth/core/tokens/jwtService';
+import { jwtService } from '@/auth/core/tokens/accessToken';
 import { logger } from '@/utils/logger';
 import { getConnectAclMode, getConnectQueryMode, getZeroMutationLatency, getZeroMutationOperations, getZeroQueryLatency, getZeroQueryOperations } from '@/services/otel';
 import {
@@ -35,8 +35,8 @@ import type { DerivedFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { capQueryLists, checkRateLimit } from '@/services/zeroRateLimiter';
 import { superpositionClient } from '@/services/superpositionClient';
-import { removedFromOrg, removedFromWorkspace } from '@/auth/core/admit';
-import { bearerFromHeader } from '@/auth/core/credentials';
+import { removedFromOrg, removedFromWorkspace } from '@/auth/core/checkMember';
+import { bearerFromHeader } from '@/auth/core/readToken';
 
 const mustGetBackendQuery = (name: string): AnyCustomQuery =>
   mustGetQuery(queries as never, name) as AnyCustomQuery;
@@ -143,7 +143,7 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
       throw new Error('User authentication data inconsistent');
     }
 
-    // Same checks as the session login (auth/core/logins/auth.ts): a removed or deactivated member gets
+    // Same checks as the session login (auth/core/logins/session.ts): a removed or deactivated member gets
     // no Zero identity, even with a token minted before the removal.
     if (removedFromWorkspace(user) || removedFromOrg(orgMember)) {
       logger.warn('Zero auth refused: user removed or inactive', { userId: decoded.sub });

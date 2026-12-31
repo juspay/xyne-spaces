@@ -1,8 +1,6 @@
-import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { controller } from '@/framework/api';
-import { resourceAccess } from '@/framework/dashboardAccess';
-import { BACKFILL_ADMIN_RESOURCE } from '@/auth/core/s2s/backfillAdminAuth';
+import { backfillAdminAccess } from '@/framework/dashboardAccess';
 import { logger } from '@/utils/logger';
 import { runM1, setM1Stopped, statusM1 } from '@/services/canvasMigration/m1';
 import { backfillM2, statusM2, verifyM2 } from '@/services/canvasMigration/m2';
@@ -13,7 +11,7 @@ import { repairYSweetDocKeys } from '@/services/ysweetDocKeys';
 // The contract checks every body and query (defaults included); bad input is the framework's 400.
 
 /** The backfill admins (TICKET-MIGRATION admin). */
-const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
+const backfillAdmin = { backfillAdmin: backfillAdminAccess() };
 const m = api.admin.canvasMigration;
 
 export const canvasMigrationM1Run = controller(m.m1Run, { checks: backfillAdmin }, async (input) => {

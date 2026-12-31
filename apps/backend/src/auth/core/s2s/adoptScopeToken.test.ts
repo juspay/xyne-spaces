@@ -16,8 +16,8 @@ import type { Request, Response } from 'express';
 import { adoptScopeToken } from '@/auth/core/s2s/adoptScopeToken';
 import { config } from '@/config/env';
 import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/auth/core/tokens/scopeToken';
-import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/edJws';
-import { jwtService } from '@/auth/core/tokens/jwtService';
+import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/eddsa';
+import { jwtService } from '@/auth/core/tokens/accessToken';
 import { currentJobScopeToken } from '@/services/scopeContext';
 
 afterEach(() => {

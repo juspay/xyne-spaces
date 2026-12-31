@@ -53,7 +53,7 @@ import {
   type ClawChatProjectInput,
 } from '@/services/clawAgentService';
 import { buildCmdkAnswerContext } from '@/services/cmdkAnswer/context';
-import { attachXyneAiFlowToken } from '@/auth/core/tokens/flowToken';
+import { attachXyneAiFlowToken } from '@/auth/core/tokens/flow';
 import { resolveAuthorizedSdlcLinkedContext } from '@/sdlc/SdlcLinkedContextResolver';
 import type { UnreadableText } from '@/services/encryption/egress';
 import {

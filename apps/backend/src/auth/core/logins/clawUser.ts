@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { admitMember } from '@/auth/core/admit';
-import { memberUser } from '@/auth/core/principal';
+import { checkMember } from '@/auth/core/checkMember';
+import { requestUser } from '@/auth/core/requestUser';
 import { config } from '@/config/env';
 import { openedClawDoor } from '@/middleware/encryptedRoute';
-import { authSessionService } from '@/auth/core/sessions/authSessionService';
-import { clawUserTokenClaims } from '@/auth/core/tokens/clawUserToken';
+import { authSessionService } from '@/auth/core/sessions/authSession';
+import { clawUserTokenClaims } from '@/auth/core/tokens/claw/user';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 
@@ -110,8 +110,8 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
         return;
       }
       if (!fresh) return refuse(res, 'door replayed', req);
-      // The session login's checks (auth/core/logins/auth.ts), scoped to the token's workspace like its lookup.
-      const admission = await admitMember(claims);
+      // The session login's checks (auth/core/logins/session.ts), scoped to the token's workspace like its lookup.
+      const admission = await checkMember(claims);
       if (!admission.ok) {
         if (admission.reason === 'not-found') return refuse(res, 'user not found', req);
         if (admission.reason === 'email-domain') return refuse(res, 'email domain not allowed', req);
@@ -120,7 +120,7 @@ export function clawUserLogin(transform: DoorTransform, rawBody: (req: Request) 
       const { user, orgMember } = admission;
 
       req.user = {
-        ...memberUser(user, orgMember.role, claims),
+        ...requestUser(user, orgMember.role, claims),
         // An agent run started from this call ends with the same login.
         ...(claims.sid ? { sid: claims.sid } : {}),
       };

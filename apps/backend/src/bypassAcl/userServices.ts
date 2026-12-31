@@ -20,7 +20,7 @@ import {
   UserPresenceStatus,
 } from '@xyne/shared';
 import { asSystem, asService } from './base';
-import { removedFromOrg, removedFromWorkspace } from '@/auth/core/admit';
+import { removedFromOrg, removedFromWorkspace } from '@/auth/core/checkMember';
 
 interface WorkspaceCreateError extends Error {
   statusCode?: number;
@@ -419,7 +419,7 @@ export interface UserIdentity {
  * Resolve a member's identity (role, org role, org member id) from a user id and workspace id, for
  * code outside an HTTP request that must query as that member, e.g. a worker running a job the
  * member caused. The ids usually come from a job payload, so this makes the same checks
- * auth/core/logins/auth.ts makes for a JWT and returns null when the member cannot act: not in the
+ * auth/core/logins/session.ts makes for a JWT and returns null when the member cannot act: not in the
  * workspace, deactivated, or gone from the workspace or the org.
  *
  * Runs as system: it is the lookup that builds a context, so none exists yet, and org_members

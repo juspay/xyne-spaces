@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { asSystem, transaction } from '../base';
 import { db } from '@/database/client';
-import type { AuthSessionStatus } from '@/auth/core/sessions/authSessionService';
+import type { AuthSessionStatus } from '@/auth/core/sessions/authSession';
 import type { DbTx } from '@/database/db';
 import type { TransitKeyLogin } from '@/services/encryption/types';
 

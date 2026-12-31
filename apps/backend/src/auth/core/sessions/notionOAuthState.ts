@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import { config } from '@/config/env';
-import { keysMatch } from '@/auth/core/secrets';
+import { keysMatch } from '@/auth/core/verify';
 import type { OAuthState } from '@/api/notion-migration/notion-migration.jobs';
 
 const signingKey = () => config.jwt.secret || config.encryptionKey;

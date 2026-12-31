@@ -133,7 +133,7 @@ zero-cache forwards the browser cookies.
 
 ## Session Management
 
-**Service:** `authSessionService` (`src/auth/core/sessions/authSessionService.ts`)
+**Service:** `authSessionService` (`src/auth/core/sessions/authSession.ts`)
 
 **Table:** `non_zero.auth_sessions` (+ `auth_session_workspace_access`: one row per workspace the session entered)
 
@@ -163,10 +163,10 @@ remain only until a later cleanup.
 | `src/middleware/decryptionMiddleware.ts` | Session-key request decryption (run by the auth middlewares) / response encryption |
 | `src/middleware/acl.ts` | ACL middleware (checkAccess, optionalCheckAccess, skipACL) |
 | `src/middleware/authorize.ts` | Legacy resource-based authorization |
-| `src/auth/core/tokens/jwtService.ts` | JWT generation and verification |
-| `src/auth/core/sessions/accessTokenService.ts` | Mint the JWT (`sid`, capped lifetime) and write the access cookies |
+| `src/auth/core/tokens/accessToken.ts` | JWT generation and verification |
+| `src/auth/core/sessions/accessCookies.ts` | Mint the JWT (`sid`, capped lifetime) and write the access cookies |
 | `src/services/loginCompletionService.ts` | Shared login tail: auth session + cookies + activity + contacts grant |
-| `src/auth/core/sessions/authSessionService.ts` | Refresh sessions (`xs`, `auth_sessions`) |
+| `src/auth/core/sessions/authSession.ts` | Refresh sessions (`xs`, `auth_sessions`) |
 | `src/services/aclService.ts` | ACL logic, permission checking |
 
 ---

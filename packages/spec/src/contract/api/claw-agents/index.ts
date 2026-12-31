@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 // ─── Claw agents (/claw-agents/...): Claw agents are Spaces apps with an AGENT bot ───────────
 // (claw/agentApps.ts). The service routes are claw-auth's (`claw-service` login: its signed
-// one-shot assertion in `x-service-assertion`, auth/core/s2s/serviceAssertion.ts); they name the agent install
+// one-shot assertion in `x-service-assertion`, auth/core/s2s/signedCalls.ts); they name the agent install
 // claw-auth acts for (`appId`, `workspaceId`, `botUserId`, with a bot note for that workspace in
 // `x-claw-bot-note`) and Spaces reads as that bot, so every answer covers only that workspace. The
 // user routes take the Spaces session; the Claw user binding is claw-auth calling on the user's own

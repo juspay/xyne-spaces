@@ -1,11 +1,9 @@
 import { z } from 'zod';
-import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { db } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
-import { resourceAccess } from '@/framework/dashboardAccess';
+import { backfillAdminAccess } from '@/framework/dashboardAccess';
 import { WORKSPACE_LEVEL } from '@/integrations/core/sourceScope';
-import { BACKFILL_ADMIN_RESOURCE } from '@/auth/core/s2s/backfillAdminAuth';
 import { callConnectionService } from '@/services/telephony/callConnectionService';
 import { CALL_PROVIDER_IDS } from '@/services/telephony/callProviderIds';
 import type { AuthenticatedUser } from '@/types/express';
@@ -19,7 +17,7 @@ import { logger } from '@/utils/logger';
 const TAG = '[call-routing-backfill]';
 
 /** The backfill admins (TICKET-MIGRATION admin). */
-const backfillAdmin = { backfillAdmin: resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN) };
+const backfillAdmin = { backfillAdmin: backfillAdminAccess() };
 
 type ConnectionStatus = { connectionId: string; status: 'pending' | 'moved' | 'failed' };
 

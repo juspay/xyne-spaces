@@ -1,11 +1,11 @@
 import { api } from '@xyne/spec';
-import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/auth/core/s2s/serviceAssertion';
+import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/auth/core/s2s/signedCalls';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
-import { authSessionService } from '@/auth/core/sessions/authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSession';
 import { logger } from '@/utils/logger';
 
 // ─── The encryption service's routes back into the backend: only its signed service assertion ──
-// ─── (auth/core/s2s/serviceAssertion.ts, ENCRYPTION_SERVICE_PUBLIC_KEYS) is accepted, for this exact body. ────
+// ─── (auth/core/s2s/signedCalls.ts, ENCRYPTION_SERVICE_PUBLIC_KEYS) is accepted, for this exact body. ────
 
 /** The encryption service's service assertion for this route and body (`bh`), else 401 (503 when Redis is down). */
 async function encryptionService(input: CheckInput<unknown>): Promise<void> {

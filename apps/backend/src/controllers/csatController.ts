@@ -1,9 +1,9 @@
 import { api } from '@xyne/spec';
 import { CSAT_MAX_SCORE } from '@/services/csatFields';
-import { csatTokenService } from '@/auth/core/tokens/csatTokenService';
+import { csatTokenService } from '@/auth/core/tokens/csat';
 import { logger } from '@/utils/logger';
 import { ContractError, controller, html } from '@/framework/api';
-// import { apiSupportCsatKey } from '@/auth/core/s2s/apiSupportCsatAuth'; DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace.
+// import { apiSupportCsatKey } from '@/auth/core/s2s/sharedKey'; DISABLED (finding R-spec-contract-0d4ed5-5): one shared key rates tickets in every workspace.
 import { getCsatResponseStateData, recordCsatRatingInTicketWorkspaceData } from '@/bypassAcl/appCoreServices';
 
 function escapeHtml(value: string): string {

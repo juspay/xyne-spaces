@@ -1,5 +1,5 @@
 import apn from '@parse/node-apn';
-import { signApnsProviderToken } from '@/auth/core/external/appleTokens';
+import { signApnsProviderToken } from '@/auth/core/external/apple';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';

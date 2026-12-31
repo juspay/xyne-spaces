@@ -8,13 +8,13 @@ import {
 } from '@/bypassAcl/appCoreServices';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
-import { signPendingAuthToken, verifyPendingAuthToken } from '@/auth/core/tokens/pendingAuthToken';
+import { signPendingAuthToken, verifyPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
-import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../auth/core/sessions/authSessionService';
+import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '@/auth/core/sessions/authSession';
 import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout } from '../services/loginCompletionService';
-import { oauthStateServiceV2 } from '../auth/core/sessions/oauthStateServiceV2';
-import { pkceServiceV2 } from '../auth/core/sessions/pkceServiceV2';
+import { oauthStateServiceV2 } from '@/auth/core/sessions/oauthState';
+import { pkceServiceV2 } from '@/auth/core/sessions/pkce';
 import { MicrosoftAuthController } from './microsoftAuthController';
 import { AccessType, AuthProvider, OrgRole, WorkspaceType } from '@xyne/shared';
 import { api } from '@xyne/spec';
@@ -36,7 +36,7 @@ import {
   LAST_WORKSPACE_COOKIE,
   PENDING_AUTH_COOKIE,
   type AccessCookieOverrides,
-} from '@/auth/core/sessions/accessTokenService';
+} from '@/auth/core/sessions/accessCookies';
 import {
   switchWorkspaceData,
   ensureSelfDmForUserData,
@@ -56,7 +56,7 @@ import { setOnboardingCookie } from '@/utils/onboardingCookie';
 import { ContractError, controller, type CookieWriter, redirect } from '@/framework/api';
 import { assertJsonBody } from '@/utils/assertJsonBody';
 import { orgCreationEnabled, resourceAccess } from '@/framework/dashboardAccess';
-import { removedFromWorkspace } from '@/auth/core/admit';
+import { removedFromWorkspace } from '@/auth/core/checkMember';
 
 const canCreateWorkspace = resourceAccess('WORKSPACE', AccessType.WRITE);
 

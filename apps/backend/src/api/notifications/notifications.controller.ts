@@ -1,7 +1,7 @@
 import { NotificationType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { deviceKeyFromHeaders } from '@/auth/core/sessions/authSessionService';
+import { deviceKeyFromHeaders } from '@/auth/core/sessions/authSession';
 import { notificationService } from '@/services/notificationService';
 import { unreadService } from '@/services/unreadService';
 import type { AuthenticatedUser } from '@/types/express';

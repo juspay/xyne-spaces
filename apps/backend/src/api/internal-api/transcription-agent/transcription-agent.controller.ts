@@ -1,6 +1,6 @@
 import { internalApi } from '@xyne/spec';
 import { ContractError, controller } from '@/framework/api';
-import { AGENT_SESSION_HEADER } from '@/auth/core/tokens/agentSessionToken';
+import { AGENT_SESSION_HEADER } from '@/auth/core/tokens/callAgentSession';
 import { livekitService } from '@/services/liveKitService';
 import { transcriptionAgentController, type AgentAnswer } from '@/controllers/transcriptionAgentController';
 

@@ -6,7 +6,7 @@ import type { AutomationContext } from '../types/context';
 import { variableRef } from '../engine/variable-ref';
 import { db } from '@/database/client';
 import { ensureCsatFormFields } from '@/services/csatFields';
-import { csatTokenService } from '@/auth/core/tokens/csatTokenService';
+import { csatTokenService } from '@/auth/core/tokens/csat';
 import { logger } from '@/utils/logger';
 import { emailService } from '@/services/emailService';
 import { config as appConfig } from '@/config/env';

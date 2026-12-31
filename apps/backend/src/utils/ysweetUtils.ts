@@ -8,7 +8,7 @@ import type { ClientToken } from '@y-sweet/sdk';
 import * as Y from 'yjs';
 import { getServerEditor, YSWEET_XML_FRAGMENT } from '@xyne/transform/utils/canvas';
 import { config } from '@/config/env.js';
-import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from '@/auth/core/s2s/serviceAssertion.js';
+import { SERVICE_ASSERTION_HEADER, signServiceAssertion } from '@/auth/core/s2s/signedCalls.js';
 import { logger } from '@/utils/logger.js';
 import { prepareYSweetDocKey } from '@/services/ysweetDocKeys.js';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes.js';

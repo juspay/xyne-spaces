@@ -2,7 +2,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
 import type { Server as HttpServer, IncomingMessage } from 'http';
 import type { Socket } from 'net';
-import { authMiddleware } from '@/auth/core/logins/auth';
+import { authMiddleware } from '@/auth/core/logins/session';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { bridgeToElevenLabs } from '@/services/voiceInputElevenLabsStream';

@@ -1,16 +1,16 @@
 /** GET sign-out ends the session only for a page someone opens. */
 const mods = [
-  '@/auth/core/sessions/authSessionService',
+  '@/auth/core/sessions/authSession',
   '../services/loginCompletionService',
-  '@/auth/core/sessions/oauthStateServiceV2',
-  '@/auth/core/sessions/pkceServiceV2',
+  '@/auth/core/sessions/oauthState',
+  '@/auth/core/sessions/pkce',
   '../services/userService',
   './microsoftAuthController',
   '@/bypassAcl/appCoreServices',
   '@/bypassAcl/authServices',
   '@/database/client',
   '@/framework/dashboardAccess',
-  '@/auth/core/sessions/accessTokenService',
+  '@/auth/core/sessions/accessCookies',
   '@/services/clawAgentService',
   '@/services/emailDomainPolicy',
   '@/services/googleOAuth',
@@ -18,7 +18,7 @@ const mods = [
   '@/services/organizationDomainService',
   '@/services/redisService',
   '@/utils/onboardingCookie',
-  '@/auth/core/tokens/pendingAuthToken',
+  '@/auth/core/tokens/pendingLogin',
   '@/utils/publicUrls',
 ];
 // A stand-in for any module: every property and every call gives another stand-in.

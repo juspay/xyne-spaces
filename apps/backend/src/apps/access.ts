@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { repositories } from '@/database/repositories';
 import { type AccessCheck, ContractError } from '@/framework/api';
 import { decrypt } from '@/services/encryptionService';
-import { keysMatch } from '@/auth/core/secrets';
+import { keysMatch } from '@/auth/core/verify';
 import { logger } from '@/utils/logger';
 import type { WebhookContext } from './controllers/incomingWebhookController';
 import { ChannelValidationSchema, checkChannelAccess, isConversationInChannel, resolveBotDmChannelId } from './middelware/channelValidation';

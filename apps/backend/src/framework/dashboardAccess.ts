@@ -8,11 +8,19 @@ import { ContractError, type AccessCheck } from './api';
 
 /**
  * Typed access checks for dashboard (`session`) routes: the same decisions and answers as the
- * middlewares they replace (`authorize` in middleware/authorize.ts, `requireAdminOrOwner` in
- * auth/core/logins/auth.ts), as checks that run after the request is validated.
+ * middlewares they replace (`authorize` in middleware/authorize.ts, and the session login's former
+ * `requireAdmin` / `requireAdminOrOwner`), as checks that run after the request is validated.
  */
 
 const prisma = DatabaseClient.getInstance();
+
+/** The ACL resource the backfill and migration admin routes need ADMIN on. */
+const BACKFILL_ADMIN_RESOURCE = 'TICKET-MIGRATION';
+
+/** ADMIN on the backfill resource: the backfill and migration admin routes. */
+export function backfillAdminAccess(): AccessCheck<void> {
+  return resourceAccess(BACKFILL_ADMIN_RESOURCE, AccessType.ADMIN);
+}
 
 /**
  * The logged-in user must hold `resourceName` at `requiredAccess` (READ is also met by WRITE and

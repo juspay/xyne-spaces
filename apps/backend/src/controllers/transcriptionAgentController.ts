@@ -5,7 +5,7 @@ import { repositories } from '@/database/repositories';
 import { answerTranscriptionAgentInCallWorkspace, type TranscriptionAgentRequest } from '@/bypassAcl/workspace/transcriptionAgent';
 import { logger } from '@/utils/logger';
 import { redisService } from '@/services/redisService';
-import { isAgentSessionFor, signAgentSession } from '@/auth/core/tokens/agentSessionToken';
+import { isAgentSessionFor, signAgentSession } from '@/auth/core/tokens/callAgentSession';
 import { transcriptReadyQueue } from '@/queues/transcriptReadyQueue';
 import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';

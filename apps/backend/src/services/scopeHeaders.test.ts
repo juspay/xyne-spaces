@@ -14,7 +14,7 @@ jest.mock('@/database/tenant/context', () => ({
 }));
 
 import { mintScopeToken, ScopeTokenError, SCOPE_TOKEN_HEADER } from '@/auth/core/tokens/scopeToken';
-import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/edJws';
+import { ed25519KeyFromSeed, signEdJws } from '@/auth/core/tokens/eddsa';
 import { runWithJobScope } from '@/services/scopeContext';
 import { callScopeToken, scopeHeadersFor, scopeTokenFor } from './scopeHeaders';
 

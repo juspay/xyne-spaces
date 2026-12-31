@@ -4,7 +4,7 @@
  *
  * - No long-lived token. The app's HS256 JWT (no expiry) is refused for an AGENT install; claw-auth
  *   asks for a 10-minute ES256 token signed by Spaces (POST /api/claw-agents/service/app-token,
- *   claw-auth's service assertion) each time it needs one and stores nothing (auth/core/tokens/agentAppToken.ts).
+ *   claw-auth's service assertion) each time it needs one and stores nothing (auth/core/tokens/claw/agentApp.ts).
  *   Header typ "claw-app+jwt", claims { iss "xyne-spaces", aud "xyne-spaces-api", appId,
  *   userId (the bot), iid (installed app), ws, iat, exp, jti }. Same appId / userId claims as an
  *   app JWT, so the app middlewares route it the same way.

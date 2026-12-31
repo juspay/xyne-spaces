@@ -1,7 +1,7 @@
 import type { UnreadableString } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
-import { signAppStoreConnectToken } from '@/auth/core/external/appleTokens';
+import { signAppStoreConnectToken } from '@/auth/core/external/apple';
 import type { DbExternalSource } from '@/database/db';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';

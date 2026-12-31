@@ -20,7 +20,7 @@
  * Spaces' word for that instead, in the same body field (mintOwnRunToken): typ "claw-own-run+jwt",
  * claims { iss "xyne-spaces", aud "xyne-claw-data-plane", app, ws, conv?, iat, exp (+1 day), jti }.
  *
- * An event that starts a run also carries a bot note (auth/core/tokens/botNote.ts) for the agent's replies.
+ * An event that starts a run also carries a bot note (auth/core/tokens/claw/botNote.ts) for the agent's replies.
  */
 
 import { randomUUID } from 'crypto';
@@ -31,9 +31,9 @@ import { logger } from '@/utils/logger';
 import { AppEventType, type BaseAppEvent } from '@/apps/types';
 import { db } from '@/database/client';
 import { externalBody } from '@/services/encryption/egress';
-import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from '../auth/core/s2s/es256';
+import { CLAW_AUTH_AUDIENCE, CLAW_EVENT_TYP, DATA_PLANE_AUDIENCE, SPACES_ISSUER, bodyHash, signSpacesJwt } from '@/auth/core/s2s/serviceKeys';
 import type { AgentInstall } from './agentApps';
-import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from '../auth/core/tokens/botNote';
+import { BOT_NOTE_LIFETIME_SECONDS, botNoteHeader } from '@/auth/core/tokens/claw/botNote';
 import { runApprovalFor } from './runApproval';
 
 export const CLAW_EVENT_HEADER = 'x-spaces-event';
@@ -112,7 +112,7 @@ export function agentEventUrl(appId: string): string {
 }
 
 /**
- * The bot note (auth/core/tokens/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or a
+ * The bot note (auth/core/tokens/claw/botNote.ts) of an event that starts a run: a mention of the agent, a DM, or a
  * mention of a person (the Digital Twin's). `{}` for any other event, which claw-auth only acknowledges,
  * and for an agent's own message: the run it starts uses the note the agent's run had.
  */

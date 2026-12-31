@@ -24,7 +24,7 @@ import {
   UserType,
 } from '@xyne/shared';
 import { runAsSystem } from '../src/database/tenant/context';
-import { hashPassword } from '../src/auth/core/sessions/passwordUtils';
+import { hashPassword } from '@/auth/core/sessions/passwords';
 import { vespaQueue } from '../src/queues/vespaQueue';
 
 const prisma = new PrismaClient();

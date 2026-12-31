@@ -1,5 +1,5 @@
-import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/auth/core/tokens/edJws';
-import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/auth/core/tokens/tokenSignKey';
+import { decodeJwsUnverified, signEdJws, type Ed25519Key } from '@/auth/core/tokens/eddsa';
+import { tokenSignKey, tokenVerifyKey, verifySignedToken } from '@/auth/core/tokens/signingKeys';
 
 /**
  * The backend's signed statement to the services it calls (header `x-scope-token`): which workspace (or
@@ -34,7 +34,7 @@ export const SCOPE_TOKEN_HEADER = 'x-scope-token';
 /** Header `typ` of a scope token. */
 export const SCOPE_TOKEN_TYP = 'enc-scope';
 
-/** The key that signs scope tokens (auth/core/tokens/tokenSignKey.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
+/** The key that signs scope tokens (auth/core/tokens/signingKeys.ts); null where SCOPE_TOKEN_SIGNING_KEY is not set. */
 export function scopeSigningKey(): ScopeSigningKey | null {
   return tokenSignKey('scope');
 }
@@ -107,7 +107,7 @@ export function verifyScopeToken(token: string): ScopeClaims | null {
   };
 }
 
-/** Header `typ` of a user's access token (auth/core/tokens/jwtService.ts). */
+/** Header `typ` of a user's access token (auth/core/tokens/accessToken.ts). */
 export const ACCESS_TOKEN_TYP = 'xyne-access';
 
 /** Whether `token` is a user's access token rather than a scope token, read without checking it. */
@@ -124,12 +124,4 @@ export function scopeTokenWorkspace(token: string): string | undefined {
   if (!decoded) return undefined;
   const wid = decoded.header.typ === ACCESS_TOKEN_TYP ? decoded.payload.workspaceId : decoded.payload.wid;
   return typeof wid === 'string' ? wid : undefined;
-}
-
-/** The org a scope token names (`oid`), read without checking it; undefined for an access token or none. */
-export function scopeTokenOrg(token: string): string | undefined {
-  const decoded = decodeJwsUnverified(token);
-  if (!decoded || decoded.header.typ !== SCOPE_TOKEN_TYP) return undefined;
-  const oid = decoded.payload.oid;
-  return typeof oid === 'string' && oid ? oid : undefined;
 }
