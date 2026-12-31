@@ -689,7 +689,7 @@ export class RecordingEmailController {
     const attachments = mail.attachments.map((a) => ({
       ...a,
       name: withFallbacks(a.name),
-      content: Buffer.isBuffer(a.content) || typeof a.content === 'string' ? a.content : withFallbacks(a.content.text),
+      content: Buffer.isBuffer(a.content) || typeof a.content === 'string' || 'base64' in a.content ? a.content : withFallbacks(a.content.text),
     }));
     const { accessToken, body } = await (provider === 'gmail'
       ? GoogleService.buildRecordingEmail(sender.sourceId, { ...mail, attachments })
