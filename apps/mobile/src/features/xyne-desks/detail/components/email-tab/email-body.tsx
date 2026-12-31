@@ -1,9 +1,11 @@
 import { memo, useCallback, useMemo } from 'react';
-import { Linking, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Text, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
 import { type LinkPressEvent, type MarkdownStyle } from 'react-native-enriched-markdown';
 import { useCSSVariable } from 'uniwind';
 import { EmailType } from '@xyne/shared';
 
+import { ALTERNATE_PUBLIC_DEEP_LINK_ORIGINS, PUBLIC_DEEP_LINK_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
 import { buildComposerMarkdownStyle } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
@@ -11,7 +13,7 @@ import { hasMarkdownTable } from '@/src/utils/markdownTable';
 import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import { replaceEmojiShortcodesWithMarkdown } from '@/src/utils/flowJsonMarkdown';
 import { mentionLinksToLabels } from '@/src/utils/mentionHtmlToMarkdown';
-import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
+import { isSafeExternalUrl, isSafeExternalWebViewUrl } from '@/src/utils/webViewSecurity';
 
 import { emailHtmlToMarkdown } from '../../utils/email-html-to-markdown';
 
@@ -37,6 +39,31 @@ const emailMarkdown = (body: string, type: string | null): string => {
   ]
     .filter(Boolean)
     .join('\n\n');
+};
+
+const OWN_HOSTS = [PUBLIC_DEEP_LINK_ORIGIN, ...ALTERNATE_PUBLIC_DEEP_LINK_ORIGINS].map(
+  origin => new URL(origin).hostname,
+);
+
+/**
+ * Anyone can write to a desk, and a link's text can name another place, so its address is shown
+ * first. It goes only to the browser (or mail, phone), never through the app's own link handling,
+ * where a link to our site can start a chat with whoever it names, or join a call.
+ */
+const openMailLink = (url: string): void => {
+  if (!isSafeExternalUrl(url)) return;
+  const { href, hostname } = new URL(url);
+  const open = (): void => {
+    // Android would give a link to our own site back to this app.
+    const isOwnOnAndroid = Platform.OS === 'android' && OWN_HOSTS.includes(hostname);
+    const opened = isOwnOnAndroid ? WebBrowser.openBrowserAsync(href) : Linking.openURL(href);
+    void opened.catch(() => undefined);
+  };
+  if (!isSafeExternalWebViewUrl(url)) return open();
+  Alert.alert('Open this link?', href, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Open', onPress: open },
+  ]);
 };
 
 const customEmojiMapCache = new WeakMap<object, Map<string, { id: string; name: string }>>();
@@ -96,12 +123,7 @@ export const EmailBody = memo(function EmailBody({ body, type }: EmailBodyProps)
     };
   }, [foreground, foregroundMuted, cardBg, brand, linkColor, tableHeaderBg, tableBorder]);
 
-  // Anyone can write to a desk. A link goes only to the browser (or mail, phone): never through
-  // the app's own link handling, where a link to our site can start a chat with whoever it
-  // names, or join a call.
-  const onLinkPress = useCallback((event: LinkPressEvent) => {
-    if (isSafeExternalUrl(event.url)) void Linking.openURL(event.url).catch(() => undefined);
-  }, []);
+  const onLinkPress = useCallback((event: LinkPressEvent) => openMailLink(event.url), []);
 
   if (!markdown.trim()) {
     return <Text className='mt-3 text-[14px] italic text-secondary-foreground'>No content</Text>;
