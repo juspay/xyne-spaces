@@ -1255,14 +1255,12 @@ const getApp = async (req: Request<{ id: string }>, res: Response): Promise<void
     return;
   }
 
-  const isOwner = app.ownerUserId === requesterId;
-  if (!isOwner) {
-    const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req));
-    if (workspaceId !== app.workspaceId || app.visibility !== VISIBILITY_WORKSPACE) {
-      res.status(404).json({ success: false, error: "App not found" });
-      return;
-    }
+  const access = await artifactApp.accessTo(app, [requesterId], await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req)));
+  if (!access) {
+    res.status(404).json({ success: false, error: "App not found" });
+    return;
   }
+  const isOwner = access === "owner";
 
   const versions = await prisma.artifactAppVersion.findMany({
     where: isOwner
@@ -1326,15 +1324,12 @@ const getAppPayload = async (req: Request<{ id: string }>, res: Response): Promi
     return;
   }
 
-  const isOwner = app.ownerUserId === requesterId;
-  if (!isOwner) {
-    const workspaceId = await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req));
-    const sameWorkspace = workspaceId !== null && workspaceId === app.workspaceId;
-    if (!sameWorkspace || app.visibility !== VISIBILITY_WORKSPACE) {
-      res.status(403).json({ success: false, error: "Forbidden" });
-      return;
-    }
+  const access = await artifactApp.accessTo(app, [requesterId], await getWorkspaceIdForUser(requesterId, "artifact-apps", requestWorkspaceHint(req)));
+  if (!access) {
+    res.status(403).json({ success: false, error: "Forbidden" });
+    return;
   }
+  const isOwner = access === "owner";
 
   const requestedVersionId = typeof req.query["versionId"] === "string" ? req.query["versionId"] : null;
   // Owner default is HEAD — the version they and the agent are working on —

@@ -3217,13 +3217,14 @@ export async function changeAgentGrants(userId: string, orgId: string, change: "
 /**
  * The org's custom LLM endpoints for an admin: origins its saved credentials point at, not approved
  * yet (backend admin /llm-endpoints), and those the data plane sends to (approved with a passkey).
+ * `providers`: the AI providers this deployment allows, empty when it allows every one.
  */
-export async function llmEndpoints(userId: string): Promise<{ pending: string[]; approved: string[] }> {
+export async function llmEndpoints(userId: string): Promise<{ pending: string[]; approved: string[]; providers: string[] }> {
   const [saved, listed] = await Promise.all([
-    request<{ success: boolean; data: { pending: string[] } }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints`, { headers: { "x-user-id": userId } }),
+    request<{ success: boolean; data: { pending: string[]; providers: string[] } }>(`${AUTH_API_URL}/api/v1/admin/llm-endpoints`, { headers: { "x-user-id": userId } }),
     devices.llmEndpoints(),
   ]);
-  return { pending: saved.data.pending, approved: listed.endpoints.map((e) => e.origin) };
+  return { pending: saved.data.pending, approved: listed.endpoints.map((e) => e.origin), providers: saved.data.providers };
 }
 
 /** Approve or remove a custom LLM endpoint with the admin's passkey, at the data plane, which decides. */

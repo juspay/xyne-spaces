@@ -91,7 +91,6 @@ export function AgentPeopleTabV2({
 
   const { isAgentAdmin, isOwner } = actions;
   const canShare = isOwner || isAgentAdmin;
-  const canEdit = actions.permissions?.canEdit ?? false;
   const [transferTarget, setTransferTarget] = useState<{ userId: string; name: string } | null>(
     null,
   );
@@ -325,12 +324,12 @@ export function AgentPeopleTabV2({
           <DetailRow
             title='Who can use this agent'
             hint='Separate from roles. Owners and admins are not exempt: only the people listed can run it.'
-            last={!whitelist || !canEdit}
+            last={!whitelist || !canShare}
           >
             <BehaviourSelect
               value={whitelist ? 'whitelist' : 'everyone'}
               options={INVOKE_OPTIONS}
-              editable={canEdit}
+              editable={canShare}
               disabled={savingPrivacy}
               label='Who can use this agent'
               trackName='Agent detail v2: set who can use'
@@ -342,7 +341,7 @@ export function AgentPeopleTabV2({
             />
           </DetailRow>
 
-          {whitelist && canEdit && (
+          {whitelist && canShare && (
             <div className='border-t border-border'>
               {whitelist.length === 0 && (
                 <p className='p-4 text-sm leading-5 text-warning'>Nobody can run this agent.</p>

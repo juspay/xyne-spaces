@@ -61,6 +61,7 @@ vi.mock("../../lib/users-jit.js", () => ({
 }));
 vi.mock("../../lib/spaces-db.js", () => ({
   getWorkspaceIdForUser: vi.fn(async (userId: string) => (userId.endsWith("-c") ? "ws-2" : "ws-1")),
+  isWorkspaceMember: vi.fn(async () => true),
   requestWorkspaceHint: vi.fn(() => undefined),
 }));
 
@@ -180,10 +181,14 @@ describe("skill policy", () => {
     expect(await skill.read(runOfA, "mine")).toBe(true);
   });
 
-  it("edits for the owner or an agent admin, owns for the owner only", async () => {
+  it("edits a personal one for its owner or an agent admin, a global one for an agent admin only", async () => {
     expect(await skill.edit(A, "mine")).toBe(true);
     expect(await skill.edit(admin, "mine")).toBe(true);
-    expect(await skill.edit(B, "shared")).toBe(false);
+    // user-a owns "shared" too.
+    expect([await skill.edit(A, "shared"), await skill.edit(B, "shared"), await skill.edit(admin, "shared")]).toEqual([false, false, true]);
+  });
+
+  it("owns for the owner only, and is made global or personal by an agent admin only", async () => {
     expect(await skill.own(admin, "mine")).toBe(false);
     expect(await skill.administer(admin, "mine")).toBe(true);
     expect(await skill.administer(A, "mine")).toBe(false);

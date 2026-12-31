@@ -304,7 +304,7 @@ export function AgentDetailHeader({
           />
         )}
 
-        {permissions?.canEdit && (
+        {permissions?.role === "owner" && (
           // Switch + reveal-on-hover label. The state is already legible
           // from the toggle's color (green on / gray off), so the word
           // "Enabled" / "Paused" only fades in when the user hovers or

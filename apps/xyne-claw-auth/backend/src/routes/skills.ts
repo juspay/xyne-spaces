@@ -297,7 +297,7 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   ok(res, skill);
 }));
 
-// Update a skill (owner or admin)
+// Update a skill (an admin, or its owner while it is personal)
 router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const existing = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
   if (!existing) {
@@ -328,7 +328,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), 
   ok(res, skill);
 }));
 
-// Delete a skill (owner or admin)
+// Delete a skill (an admin, or its owner while it is personal)
 router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const existing = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -513,7 +513,7 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
     log.warn(`[skills/upsert-files] skill org-scoped miss slug=${req.params.slug} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("Skill not found");
   }
-  // ACL: the skill's own owner (personal OR global), OR an agent admin of the skill's org (the guard).
+  // ACL: an agent admin of the skill's org, or the owner of a personal skill (the guard).
 
   const body = req.body as { files?: Array<{ relativePath?: string; content?: unknown; contentType?: string }>; deleteSignature?: unknown };
   // The browser's signature over the texts of the files this upload removes.

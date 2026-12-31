@@ -42,7 +42,8 @@ vi.mock("../lib/users-jit.js", () => ({
   resolveCanonicalUserIdOrSelf: vi.fn(async (id: string) => id),
   spacesUserIdForClawUser: vi.fn(async (id: string) => id),
 }));
-vi.mock("../lib/spaces-db.js", () => ({
+vi.mock("../lib/spaces-db.js", async (original) => ({
+  ...(await original<object>()),
   getWorkspaceIdForUser: vi.fn(async () => state.homeWorkspace),
   requestWorkspaceHint: (req: Request) => req.headers["x-spaces-workspace-id"] as string | undefined,
 }));

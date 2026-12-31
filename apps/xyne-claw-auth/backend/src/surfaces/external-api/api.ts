@@ -5,9 +5,9 @@
  * `fetch` must not appear anywhere else in surfaces/external-api/.
  *
  * Deliberate deviation from surfaces/slack/api.ts: this RETURNS an outcome
- * instead of throwing. A thrown fetch error can carry the request headers —
- * which include the integrator's callback secret — so the underlying error is
- * never propagated, wrapped, or logged. Callers get a CallbackOutcome instead.
+ * instead of throwing. A thrown fetch error can carry the request headers, which
+ * include the callback's signature, so the underlying error is never propagated,
+ * wrapped, or logged. Callers get a CallbackOutcome instead.
  */
 import { createHmac } from "node:crypto";
 import {
@@ -19,7 +19,7 @@ import { safeFetch } from "../../lib/safe-fetch.js";
 
 /**
  * Result of a single callback attempt.
- * `networkFailure` carries no detail by design — see the secret-leak note above.
+ * `networkFailure` carries no detail by design — see the note above.
  */
 export type CallbackOutcome =
   | { kind: "delivered"; httpStatus: number }
@@ -31,9 +31,17 @@ function isRetryableStatus(status: number): boolean {
   return status >= RETRYABLE_STATUS_MIN || RETRYABLE_STATUSES.has(status);
 }
 
-/** `sha256=<hex>` HMAC over the exact bytes sent, so integrators can verify. */
-export function signCallbackBody(body: string, secret: string): string {
-  return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
+/**
+ * What an integrator checks a callback with: `x-claw-timestamp` (Unix seconds) and `x-claw-signature`,
+ * `sha256=<hex>` of the HMAC with their secret over `<timestamp>.<raw body>`. They refuse a timestamp
+ * more than a few minutes old. The secret itself is never sent.
+ */
+function callbackSignature(body: string, secret: string): Record<string, string> {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  return {
+    "x-claw-timestamp": timestamp,
+    "x-claw-signature": `sha256=${createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`,
+  };
 }
 
 export async function postExternalCallback(input: {
@@ -45,10 +53,6 @@ export async function postExternalCallback(input: {
   secret?: string;
   timeoutMs?: number;
 }): Promise<CallbackOutcome> {
-  const signature = input.secret !== undefined
-    ? signCallbackBody(input.body, input.secret)
-    : undefined;
-
   try {
     // safeFetch: an integrator's URL, public only (as the delivery gate checked; loopback in
     // dev, as that gate allows). maxRedirects: 0 keeps the never-follow policy below.
@@ -56,8 +60,7 @@ export async function postExternalCallback(input: {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(input.secret !== undefined ? { "x-s2s-key": input.secret } : {}),
-        ...(signature ? { "x-claw-signature": signature } : {}),
+        ...(input.secret !== undefined ? callbackSignature(input.body, input.secret) : {}),
       },
       body: input.body,
       // Never follow redirects: a redirect could bounce an allow-listed host to
@@ -74,7 +77,7 @@ export async function postExternalCallback(input: {
     };
   } catch {
     // Invariant: swallow the error object entirely. Some fetch implementations
-    // attach request headers to it, which would expose the callback secret.
+    // attach request headers to it, which hold the callback's signature.
     return { kind: "networkFailure" };
   }
 }

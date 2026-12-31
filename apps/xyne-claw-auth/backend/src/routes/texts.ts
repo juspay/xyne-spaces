@@ -31,6 +31,7 @@ import { agentRepository, agentRequestRepository, skillRepository, subagentDefin
 import { normalizeSkillRelativePath } from "../repositories/skillRepository.js";
 import { MEMORY_FILE_NAME_RE } from "../services/agentMemoryFiles.js";
 import { guard } from "../acl/guard.js";
+import { edit as editSkill } from "../acl/policies/skill.js";
 import { principalOf, type Principal } from "../acl/principal.js";
 import { isTextId, isTextKey, parseTextMarker } from "xyne-claw-shared/text-refs";
 import { errMsg } from "../lib/errors.js";
@@ -135,7 +136,7 @@ async function resolveIntake(body: IntakeBody, orgId: string, userId: string, al
       const slug = kind === "skill-body" ? need(f.skillSlug, "skillSlug", kind) : need(f.skillFile, "skillFile", kind).skillSlug;
       const skill = await skillRepository.findBySlug(slug, orgId);
       if (!skill) throw notFound("Skill not found");
-      if (!aliases.includes(skill.ownerUserId ?? "") && !(await isAgentAdmin(userId, orgId))) throw forbidden("Only the owner or admins can edit this skill");
+      if (!principal || !(await editSkill(principal, slug))) throw forbidden(skill.scope === "global" ? "Only an admin can edit a skill the whole org uses. Ask an agent to propose the change." : "Only the owner or admins can edit this skill");
       if (kind === "skill-body") return { target: textTarget(kind, { orgId, skillId: skill.id }), current: skill.content };
       let relativePath: string;
       try {

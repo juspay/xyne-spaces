@@ -287,18 +287,20 @@ export function AgentList({ agents, loading, onUpdate, userId, isAgentAdmin }: P
               >
                 Provider
               </button>
-              <button
-                onClick={() => handleToggle(agent)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
-                  agent.enabled ? "bg-green-600" : "bg-zinc-700"
-                }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                    agent.enabled ? "translate-x-5" : "translate-x-0"
+              {(isCurrentUser(agent.ownerUserId) || isAgentAdmin) && (
+                <button
+                  onClick={() => handleToggle(agent)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                    agent.enabled ? "bg-green-600" : "bg-zinc-700"
                   }`}
-                />
-              </button>
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      agent.enabled ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              )}
               <span className={`text-xs ${agent.enabled ? "text-green-400" : "text-zinc-500"}`}>
                 {agent.enabled ? "On" : "Off"}
               </span>

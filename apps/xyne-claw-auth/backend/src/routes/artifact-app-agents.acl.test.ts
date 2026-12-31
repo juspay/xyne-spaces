@@ -102,6 +102,7 @@ beforeEach(() => {
   state.tables = {
     ArtifactApp: [{ id: "app-1", ownerUserId: "user-a", workspaceId: "ws-1", orgId: "org-1", isArchived: false, visibility: "workspace", publishedVersionId: null }],
     ArtifactAppVersion: [],
+    UserSurfaceIdentity: [{ id: "id-a", surfaceId: "spaces", surfaceUserId: "user-a", userId: "user-a", surfaceWorkspaceId: "ws-1", orgId: "org-1", status: "ACTIVE" }],
     Agent: [{ id: "ag-1", orgId: "org-1", slug: "helper", name: "Helper", description: "", color: "#000", enabled: true, scope: "global", config: {} }],
     ArtifactAppAgentRun: [],
     AgentRun: [],

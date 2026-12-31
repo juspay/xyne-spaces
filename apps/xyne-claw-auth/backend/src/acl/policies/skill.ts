@@ -29,10 +29,10 @@ export async function read(p: Principal, slug: string): Promise<boolean> {
   return !!skill && canRead(p, skill);
 }
 
-/** May `p` change it? Its owner or an agent admin, even for a global one. */
+/** May `p` change it? An agent admin, or its owner while it is personal: the owner of a global one proposes changes. */
 export async function edit(p: Principal, slug: string): Promise<boolean> {
   const skill = await skillOf(p, slug);
-  return !!skill && (isSelf(p, skill.ownerUserId) || agentAdmin(p));
+  return !!skill && ((skill.scope !== "global" && isSelf(p, skill.ownerUserId)) || agentAdmin(p));
 }
 
 /** Is it their own skill? Agent admins don't pass. */

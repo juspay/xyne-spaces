@@ -17,6 +17,13 @@ vi.mock("xyne-claw-shared/mcp/xyne-spaces-client", () => ({
   spacesFetch: vi.fn(),
   spacesFetchBuffer: vi.fn(),
 }));
+const apps = vi.hoisted(() => ({ memberOf: "ws-1", app: { title: "Board", ownerUserId: "owner", workspaceId: "ws-1", visibility: "PRIVATE", isArchived: false } }));
+vi.mock("../db.js", () => ({ prisma: { artifactApp: { findUnique: async () => apps.app } } }));
+vi.mock("../lib/spaces-db.js", async (original) => ({
+  ...(await original<object>()),
+  getWorkspaceIdForUser: async () => apps.memberOf,
+  isWorkspaceMember: async (_ids: string[], workspaceId: string) => workspaceId === apps.memberOf,
+}));
 
 const { buildAttachedContextPayload, normalizeAttachedContext } = await import(
   "./agentChatContextService.js"
@@ -63,4 +70,14 @@ describe("context picked from the composer's @ menu", () => {
     expect(res.promptPrefix).toContain("spaces-fetch-attachment` (attachmentId=a1)");
     expect(getClawMessage).not.toHaveBeenCalled();
   });
+});
+
+it("describes an attached app only to someone who may open it", async () => {
+  const attach = async (userId: string) => (await buildAttachedContextPayload([{ type: "app", id: "app-1", title: "Board" }], undefined, { userId })).promptPrefix;
+  expect(await attach("owner")).toContain("my own app");
+  expect(await attach("other")).toContain("This app is unavailable");
+  apps.app.visibility = "WORKSPACE";
+  expect(await attach("other")).toContain("read-only for me");
+  apps.memberOf = "ws-2";
+  for (const who of ["owner", "other"]) expect(await attach(who)).toContain("This app is unavailable");
 });

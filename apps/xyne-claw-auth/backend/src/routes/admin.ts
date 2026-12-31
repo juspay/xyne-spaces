@@ -11,6 +11,7 @@ import { writeAuditLog } from "../lib/audit.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { orgLlmEndpointPolicy, pendingLlmEndpoints, setOrgCustomLlmEndpoints } from "../lib/llm-endpoints.js";
 import { userRoleRepository, userRepository, auditLogRepository, agentRunRepository, agentRepository, sharedProviderCredentialRepository, agentProviderCredentialsRepository } from "../repositories/index.js";
+import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { findUserByAnyId } from "../lib/users-jit.js";
 import { evictSession } from "../mcp/runner.js";
@@ -183,13 +184,14 @@ async function requireOrgAdminOrg(req: Request): Promise<{ userId: string; orgId
   return { userId, orgId };
 }
 
-// The custom origins the org's saved credentials point at, not approved yet. Approving and removing
+// The custom origins the org's saved credentials point at, not approved yet,
+// and the AI providers this deployment allows (empty: every one). Approving and removing
 // is the admin's passkey at the data plane (routes/devices.ts llm-endpoints-change).
 router.get("/llm-endpoints", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const { orgId } = await requireOrgAdminOrg(req);
   // An org admin (requireOrgAdminOrg) sees where all of the org's keys point, not only their own.
   addGrant("UserProviderCredentials", { user: { orgId } }, { read: true });
-  ok(res, { pending: await pendingLlmEndpoints(orgId) });
+  ok(res, { pending: await pendingLlmEndpoints(orgId), providers: CONFIG.allowedLlmProviders });
 }));
 
 // The org's policy: the deployment's ceiling (CLAW_CUSTOM_LLM_ENDPOINTS, CLAW_ALLOWED_LLM_PROVIDERS)

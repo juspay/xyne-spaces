@@ -7,6 +7,7 @@ import { getSpacesTicket, listSpacesTickets } from "xyne-claw-shared/mcp/spaces-
 import { errMsg } from "../lib/errors.js";
 import { prisma } from "../db.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
+import { accessTo } from "../acl/policies/artifact-app.js";
 
 export type ContextType =
   | "channel"
@@ -508,15 +509,14 @@ async function resolveAppSection(item: AttachedContextRef, userId?: string): Pro
     select: { title: true, ownerUserId: true, visibility: true, isArchived: true, workspaceId: true },
   });
 
-  const isOwner = Boolean(app && userId && app.ownerUserId === userId);
-  let visible = Boolean(app && !app.isArchived && isOwner);
-  if (app && !app.isArchived && !isOwner && userId && app.visibility === "WORKSPACE") {
-    visible = (await getWorkspaceIdForUser(userId, "artifact-apps")) === app.workspaceId;
-  }
-  if (!app || !visible) {
+  const access = app && !app.isArchived && userId
+    ? await accessTo(app, [userId], await getWorkspaceIdForUser(userId, "artifact-apps"))
+    : null;
+  if (!app || !access) {
     return { header, inlineText: "This app is unavailable — it may have been deleted, unpublished, or never shared with me." };
   }
 
+  const isOwner = access === "owner";
   const lines = [
     `App: ${app.title} (appId=${item.id}) — ${isOwner ? "my own app" : "published by a teammate; read-only for me"}.`,
     `Fetch: list its files with \`read-app-file\` (appId=${item.id}), then read the ones you need with a \`path\`.`,

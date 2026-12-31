@@ -17,9 +17,7 @@ import {
   DetailSection,
   ReadOnlyBadge,
 } from '../../../shared/primitives/DetailPrimitives';
-import type { SkillDetailActions } from '../useSkillDetailActions';
-
-const LOCK_NOTE = 'Only the person who created this skill, or an admin, can change it.';
+import { skillLockNote, type SkillDetailActions } from '../useSkillDetailActions';
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -170,7 +168,7 @@ export function SkillContextTabV2({
         trailingAlign='end'
       >
         <DetailCard>
-          {!canEdit && <DetailLockedNote>{LOCK_NOTE}</DetailLockedNote>}
+          {!canEdit && <DetailLockedNote>{skillLockNote(skill)}</DetailLockedNote>}
 
           {files.isLoading ? (
             <div className='flex w-full flex-col'>

@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect, useCallback } from "react";
-import { isCurrentUser } from "../../../lib/identity";
+import { canEditSkill } from "../../../lib/identity";
 import {
   SparkleIcon,
   PencilSimpleIcon,
@@ -119,9 +119,7 @@ export function SkillSlideOver({
 
   if (!skill) return null;
 
-  const canEdit =
-    (isCurrentUser(skill.ownerUserId) || (isAgentAdmin && skill.scope === "global")) &&
-    skill.source !== "seeded";
+  const canEdit = canEditSkill(skill, isAgentAdmin) && skill.source !== "seeded";
   const isSeeded = skill.source === "seeded";
 
   const sourceLabel =

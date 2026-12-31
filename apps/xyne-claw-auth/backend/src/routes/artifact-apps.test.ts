@@ -74,6 +74,7 @@ vi.mock("../services/storageService.js", () => ({
 
 vi.mock("../lib/spaces-db.js", () => ({
   getWorkspaceIdForUser: vi.fn(async (userId: string) => state.workspaces.get(userId) ?? null),
+  isWorkspaceMember: vi.fn(async (ids: string[], workspaceId: string) => ids.some((id) => state.workspaces.get(id) === workspaceId)),
   // artifact-apps.ts imports this for workspace-hinted identity resolution;
   // the test has no workspace header semantics to exercise.
   requestWorkspaceHint: vi.fn(() => undefined),

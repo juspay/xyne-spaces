@@ -22,7 +22,7 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
   const [data, setData] = useState<AccessRequests | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [endpoints, setEndpoints] = useState<{ pending: string[]; approved: string[] }>({ pending: [], approved: [] });
+  const [endpoints, setEndpoints] = useState<{ pending: string[]; approved: string[]; providers?: string[] }>({ pending: [], approved: [] });
 
   const load = useCallback(async () => {
     try {
@@ -98,6 +98,16 @@ export function AccessRequestsPage({ userId }: { userId: string }) {
           {error && <p className="rounded-lg border border-xyne-error-border bg-xyne-error-bg px-4 py-3 text-[13px] text-xyne-error-fg">{error}</p>}
           {data && !data.orgAdmin && <p className="py-6 text-[13px] text-xyne-fg-muted">Only your org's admins grant access to others' connections.</p>}
           {data?.orgAdmin && data.requests.length === 0 && data.shared.length === 0 && endpoints.pending.length === 0 && endpoints.approved.length === 0 && <p className="py-6 text-[13px] text-xyne-fg-muted">Nothing is waiting for an admin.</p>}
+          {endpoints.providers && (
+            <section className="rounded-xl border border-xyne-border-subtle bg-xyne-surface p-3">
+              <h2 className="text-[13px] font-semibold text-xyne-fg-primary">AI providers</h2>
+              <p className="mt-0.5 text-[12px] text-xyne-fg-muted">
+                {endpoints.providers.length > 0
+                  ? `This deployment allows only: ${endpoints.providers.join(", ")}.`
+                  : "Every provider is allowed: this deployment has no list of allowed providers. Whoever runs it can set one (CLAW_ALLOWED_LLM_PROVIDERS)."}
+              </p>
+            </section>
+          )}
           {data?.shared.map((s) => (
             <SharedLoginCard key={s.server} login={s} names={data.names} busy={busy} onChange={(change, agent) => void share(s.server, change, agent)} />
           ))}
