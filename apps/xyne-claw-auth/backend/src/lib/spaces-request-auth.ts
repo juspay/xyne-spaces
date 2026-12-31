@@ -17,7 +17,7 @@ import { readNote, signNote } from "./session-note.js";
 
 const log = createLogger("spaces-request-auth");
 
-/** The header Spaces sends a run's Claw user token in (apps/backend auth/core/tokens/clawUserToken.ts). */
+/** The header Spaces sends a run's Claw user token in (apps/backend services/clawUserToken.ts). */
 export const CLAW_USER_TOKEN_HEADER = "x-xyne-claw-user-token";
 /**
  * How long a run's token is kept: a run token's life. Spaces mints it to last longer than this

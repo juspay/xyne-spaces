@@ -15,7 +15,7 @@ jest.mock('@/utils/logger', () => {
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(), child: () => logger };
   return { logger, loggerContext: { getStore: () => ({}), run: (_context: unknown, fn: () => void) => fn() } };
 });
-jest.mock('@/auth/core/tokens/jwtService', () => ({ jwtService: { generateToken: () => 'request-token' } }));
+jest.mock('@/services/jwtService', () => ({ jwtService: { generateToken: () => 'request-token' } }));
 jest.mock('@/auth/core/sessions/accessTokenService', () => ({ workspaceTokenCookieName: (id: string) => `xyne_ws_${id}_token`, LAST_WORKSPACE_COOKIE: 'xyne_last_workspace' }));
 jest.mock('@/services/authSessionService', () => ({ authSessionService: { isSessionRevoked: mockIsSessionRevoked } }));
 jest.mock('@/bypassAcl/requestAuthServices', () => ({ loadTokenUserAndOrgMemberData: mockLoadUser }));

@@ -5,7 +5,7 @@
  * downloading attachments, and listing agents in a channel.
  */
 import { config } from '@/config/env';
-import { clawUserTokenHeader } from '@/auth/core/tokens/clawUserToken';
+import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { logger } from '@/utils/logger';
 import { findAgentBotInstall } from '@/bypassAcl/workspace/claw';
 import { findAgentInstall } from '@/claw/agentApps';

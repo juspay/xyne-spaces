@@ -2,7 +2,7 @@ import { Request, Response, NextFunction, type RequestHandler } from 'express';
 import { OrgRole, WorkspaceRole } from '@xyne/shared';
 import { createHash } from 'crypto';
 import { logger as baseLogger, loggerContext, type LogContext } from '@/utils/logger';
-import { jwtService, type JwtPayload } from '@/auth/core/tokens/jwtService';
+import { jwtService, type JwtPayload } from '@/services/jwtService';
 import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE, setWorkspaceTokenCookie } from '@/auth/core/sessions/accessTokenService';
 import { authSessionService } from '@/services/authSessionService';
 import { bearerToken, isSessionJwt } from '@/auth/core/credentials';

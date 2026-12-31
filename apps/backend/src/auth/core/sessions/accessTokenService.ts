@@ -14,7 +14,7 @@
 import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
-import { jwtService, type JwtPayload } from '@/auth/core/tokens/jwtService';
+import { jwtService, type JwtPayload } from '@/services/jwtService';
 import { resolveDevicePlatform } from '@/services/authSessionService';
 import { CLAW_SESSION_HEADER, mintClawSessionToken } from '@/auth/core/tokens/clawSessionToken';
 

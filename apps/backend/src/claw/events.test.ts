@@ -27,7 +27,7 @@ jest.mock('./workspaceFacts', () => ({ workspaceQuery: async (workspaceId: strin
 jest.mock('@/apps/core/eventSubscriptionUtils', () => ({}));
 jest.mock('@/auth/core/tokens/flowToken', () => ({}));
 jest.mock('@/auth/core/sessions/accessTokenService', () => ({}));
-jest.mock('@/auth/core/tokens/clawUserToken', () => ({}));
+jest.mock('@/services/clawUserToken', () => ({}));
 jest.mock('@/services/encryptionService', () => ({}));
 jest.mock('@/services/redisService', () => ({}));
 jest.mock('@/services/llm/unreadablePrompt', () => ({ holdsUnreadable: () => false, unreadableTextValue: async (parts: string[]) => parts.join('') }));

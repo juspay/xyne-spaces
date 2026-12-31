@@ -15,7 +15,7 @@ jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn()
 
 import jwt from 'jsonwebtoken';
 import { clearAccessCookies, mintAccessToken, setAccessCookies } from './accessTokenService';
-import { jwtService } from '@/auth/core/tokens/jwtService';
+import { jwtService } from '@/services/jwtService';
 import { ed25519KeyFromSeed, signEdJws, verifyEdJws } from '@/services/edJws';
 
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';

@@ -163,7 +163,7 @@ remain only until a later cleanup.
 | `src/middleware/decryptionMiddleware.ts` | Session-key request decryption (run by the auth middlewares) / response encryption |
 | `src/middleware/acl.ts` | ACL middleware (checkAccess, optionalCheckAccess, skipACL) |
 | `src/middleware/authorize.ts` | Legacy resource-based authorization |
-| `src/auth/core/tokens/jwtService.ts` | JWT generation and verification |
+| `src/services/jwtService.ts` | JWT generation and verification |
 | `src/auth/core/sessions/accessTokenService.ts` | Mint the JWT (`sid`, capped lifetime) and write the access cookies |
 | `src/services/loginCompletionService.ts` | Shared login tail: auth session + cookies + activity + contacts grant |
 | `src/services/authSessionService.ts` | Refresh sessions (`xs`, `auth_sessions`) |

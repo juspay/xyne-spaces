@@ -12,7 +12,7 @@ import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
 import { botNoteHeader } from '@/auth/core/tokens/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
-import { clawUserTokenHeader } from '@/auth/core/tokens/clawUserToken';
+import { clawUserTokenHeader } from '@/services/clawUserToken';
 import { getFrontendUrl } from '@/utils/publicUrls';
 import { WORKFLOW_APP_ID } from '@/services/workflowChat/adapters/spaces/cards';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';

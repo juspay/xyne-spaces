@@ -1,5 +1,5 @@
 import { isAccessToken, verifyScopeToken } from '@/services/encryption/scopeToken';
-import { jwtService } from '@/auth/core/tokens/jwtService';
+import { jwtService } from '@/services/jwtService';
 
 /** What a checked `x-scope-token` says: the workspace (or org) the work is in. */
 export type ForwardedClaims = { wid?: string; oid?: string };
