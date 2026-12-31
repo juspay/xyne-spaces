@@ -2,12 +2,16 @@ import type { DeleteID, InsertValue, Transaction, UpdateValue, UpsertValue } fro
 import { Schema } from '@xyne/shared';
 import { BaseACL } from '../core/base-acl';
 import { MutationACLError, type TableSchema } from '../core/types';
+import { hasChannelMutationAccess } from '../core/guest-access';
 import { assertWorkspaceMatch } from '../core/workspace-match';
 import { zql } from '../../queries';
 
 export class LinksACL extends BaseACL<'links'> {
-  async canInsert(args: InsertValue<TableSchema<'links'>>, _tx: Transaction<Schema>): Promise<void> {
+  async canInsert(args: InsertValue<TableSchema<'links'>>, tx: Transaction<Schema>): Promise<void> {
     assertWorkspaceMatch(this.ctx, args.workspaceId as string, 'links');
+    if (!(await hasChannelMutationAccess(this.ctx, tx, args.channelId))) {
+      throw new MutationACLError('Link insert failed: channel not found', 'links');
+    }
   }
 
   async canUpdate(args: UpdateValue<TableSchema<'links'>>, tx: Transaction<Schema>): Promise<void> {

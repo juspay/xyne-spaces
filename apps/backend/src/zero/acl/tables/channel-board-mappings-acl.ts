@@ -18,7 +18,7 @@ export class ChannelBoardMappingsACL extends BaseACL<'channel_board_mappings'> {
     }
 
     const channel = await tx.run(zql.channels.where('id', args.channelId).one());
-    if (!channel) {
+    if (!channel || channel.workspaceId !== this.ctx.workspaceId) {
       throw new MutationACLError(
         'Channel-board mapping insert failed: channel does not exist',
         'channel_board_mappings',
