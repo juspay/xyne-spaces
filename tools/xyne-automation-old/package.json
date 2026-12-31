@@ -57,7 +57,7 @@
   "dependencies": {
     "@types/pixelmatch": "5.2.6",
     "@types/pngjs": "6.0.5",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "ora": "9.4.1",
     "pixelmatch": "7.2.0",
     "pngjs": "7.0.0"
