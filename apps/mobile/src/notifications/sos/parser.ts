@@ -2,7 +2,7 @@ import { normalizeData, parseMetadata, readNonEmptyString } from '../message/mes
 import { SOS_ALERT_METADATA_TYPE } from './constants';
 import type { SosAlert } from './types';
 
-function extractWorkspaceIdFromActionUrl(actionUrl: string | undefined): string | undefined {
+export function extractWorkspaceIdFromActionUrl(actionUrl: string | undefined): string | undefined {
   if (!actionUrl?.startsWith('/')) return undefined;
 
   const first = actionUrl.split('/').filter(Boolean)[0];

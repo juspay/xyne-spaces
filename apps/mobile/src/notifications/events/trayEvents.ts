@@ -19,6 +19,7 @@ import { markAsRead, sendReply } from '../backend/chatActionsApi';
 import { Event as LogEvent, logger } from '@/src/utils/logger';
 import type { ParsedMessage } from '../types';
 import { handleSosTrayEvent } from '../sos';
+import { extractWorkspaceIdFromActionUrl } from '../sos/parser';
 
 // True when a displayed notification belongs to this conversation. On iOS, APNS
 // bubbles use random system ids, so we match by threadId or by re-parsing the
@@ -172,7 +173,9 @@ async function handleReply(message: ParsedMessage, input: string): Promise<void>
   }
 
   try {
-    await sendReply(target, text, message.rawData['workspaceId']);
+    const { workspaceId, actionUrl } = message.rawData;
+    // The server names the workspace only next to an encrypted preview; the address always has it.
+    await sendReply(target, text, workspaceId || extractWorkspaceIdFromActionUrl(actionUrl));
   } catch (error) {
     logger.warn(LogEvent.MESSAGE_SEND_FAILED, {
       message: '[notification] Reply could not be sent',
