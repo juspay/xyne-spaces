@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/pro
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { browserServer, fromDataPlane, fromRuntime } from "./callers.js";
-import { bytesOf, DEFAULT_COMMAND_MS, jobs, MAX_STREAMED_BYTES, openFile, runCommand, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
+import { bytesOf, DEFAULT_COMMAND_MS, FileTooLargeError, jobs, MAX_STREAMED_BYTES, openFile, runCommand, runTool, startJob, WORKSPACE_ROOT } from "./tools.js";
 
 /** This server's, the browser tools' and the Playwright MCP server's behind it; a test gives its own. */
 const [PORT, BROWSER_PORT, PLAYWRIGHT_PORT] = [8888, 8931, 8932].map((port, i) => Number(process.argv[2 + i] ?? port)) as [number, number, number];
@@ -296,6 +296,11 @@ app.use((error: unknown, _request: Request, response: Response, _next: NextFunct
 
   if (error instanceof Error && "code" in error && error.code === "ENOENT") {
     jsonError(response, 404, "Path not found.");
+    return;
+  }
+
+  if (error instanceof FileTooLargeError) {
+    jsonError(response, 413, error.message);
     return;
   }
 

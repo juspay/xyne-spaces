@@ -1039,6 +1039,54 @@ export interface RepoSetupConfig {
   listed?: boolean;
 }
 
+// every value in single quotes, so nothing a profile holds is read by the sandbox's shell as a command
+const quoted = (value: string | number): string => `'${String(value).replace(/'/g, "'\\''")}'`;
+
+/** Whether HEAD at `workDir` is a commit; a clone has one before its files are there. */
+const hasCommit = (workDir: string): string => `git --git-dir=${quoted(`${workDir}/.git`)} rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1`;
+
+/** Whether git wrote the index, which a clone does last. A .git that is a file has it elsewhere, and no clone of ours makes one. */
+const hasIndex = (workDir: string): string => `{ [ -f ${quoted(`${workDir}/.git`)} ] || [ -e ${quoted(`${workDir}/.git/index`)} ]; }`;
+
+/**
+ * Whether `workDir` holds what a clone that was cut off leaves, and not a repository someone began: with
+ * no index, either a commit already, or a .git alone that has no branch, no worktree and no tag in a file
+ * of its own (a clone packs those it fetches).
+ */
+const isCutOffClone = (workDir: string): string => {
+  const git = quoted(`${workDir}/.git`);
+  return (
+    `{ [ -d ${git} ] && [ ! -e ${git}/index ] && [ ! -e ${git}/worktrees ] && { ${hasCommit(workDir)} || ` +
+    `{ [ "$(ls -A ${quoted(workDir)} 2>/dev/null)" = .git ] && ` +
+    `[ -z "$(find ${git}/refs/heads ${git}/refs/tags ${git}/refs/stash -type f 2>/dev/null)" ] && ! grep -qs refs/heads/ ${git}/packed-refs; }; }; }`
+  );
+};
+
+/**
+ * The clone, for a setup that may have been cut off before. A clone that still runs is waited for, and a
+ * whole one is kept. The new one is made in a folder beside `workDir` and gets its name when it is whole, unless something is there by then.
+ * What a cut-off one left is moved to a folder of its own, never deleted, and that folder is printed
+ * ("set aside <folder>"). Where anything else is, git refuses to clone, and it stays as it is.
+ */
+export function cloneUnlessThereCommand(config: RepoSetupConfig, baseBranch: string): string {
+  const { workDir } = config;
+  const [dir, plain] = [quoted(workDir), workDir.replace(/\/+$/, "")];
+  // a clone that didn't take the lock: the image's own, or one an older runtime started
+  const running = `for p in /proc/[0-9]*/cmdline; do case "$(tr '\\0' ' ' 2>/dev/null <"$p")" in git*' clone '*${dir}' '|/*/git' '*'clone '*${dir}' ') exit 0;; esac; done; exit 1`;
+  const setAside = `aside=$(mktemp -d ${quoted(`${plain}.unfinished-XXXXXX`)}) && mv -- ${quoted(plain)} "$aside"/ && echo "set aside $aside" && echo "set aside $aside" >&2`;
+  const fresh = quoted(`${plain}.cloning`);
+  // git inherits the lock, so it is held as long as the clone runs, and .cloning is always this command's own
+  return (
+    `exec 9>/tmp/claw-clone.lock && flock 9 && while (${running}) 2>/dev/null; do sleep 1; done; ` +
+    `if ${hasCommit(workDir)} && ${hasIndex(workDir)}; then exit 0; fi; ` +
+    `if ${isCutOffClone(workDir)}; then ${setAside} || exit; fi; ` +
+    // an empty folder that can't be removed, such as a mount, is cloned into as it is
+    `if [ ! -e ${quoted(plain)} ] || rmdir -- ${quoted(plain)} 2>/dev/null; then ` +
+    `rm -rf -- ${fresh} && ${buildRepoCloneCommand({ ...config, workDir: `${plain}.cloning` }, baseBranch)} && mv -T -- ${fresh} ${quoted(plain)}; ` +
+    `else ${buildRepoCloneCommand(config, baseBranch)}; fi`
+  );
+}
+
 export function buildRepoCloneCommand(
   config: RepoSetupConfig,
   baseBranch: string,
@@ -1047,9 +1095,7 @@ export function buildRepoCloneCommand(
     throw new Error("Repository URL is required for clone");
   }
 
-  // every value in single quotes, so nothing a profile holds is read by the sandbox's shell as a
-  // command, and "--" before the address, so git never reads the address as one of its options
-  const quoted = (value: string | number): string => `'${String(value).replace(/'/g, "'\\''")}'`;
+  // "--" before the address, so git never reads the address as one of its options
   return [
     "git clone",
     config.cloneDepth ? `--depth ${quoted(config.cloneDepth)}` : "",
@@ -1319,8 +1365,9 @@ const DELIVER_TIMEOUT_MS = 120_000;
 /** The longest a sealed call runs (the data plane's MAX_COMMAND_SECONDS). */
 const MAX_SEALED_CALL_MS = 290_000;
 
-const commandTimedOut = (timeoutMs: number, longest = false): string =>
-  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout and was abandoned (the VM is still alive; the command may still be running). Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job${longest ? " (no timeoutMs is longer than this)" : ", or pass a larger timeoutMs if you are sure it finishes sooner"}. DO NOT attempt to destroy the session.`;
+/** `stopped`: the router ended the call. Without its answer the command may still run. */
+const commandTimedOut = (timeoutMs: number, longest: boolean, stopped: boolean): string =>
+  `Error: Command exceeded the ${timeoutMs}ms sandbox-run timeout ${stopped ? "and should have been stopped (the sandbox is still alive; check what the command did)" : "and the sandbox did not answer (the command may still be running, or have finished)"}. Do NOT just retry the same command with sandbox-run — it will time out again. Re-run it with sandbox-run-detached and poll with sandbox-poll-job${longest ? " (no timeoutMs is longer than this)" : ", or pass a larger timeoutMs if you are sure it finishes sooner"}. DO NOT attempt to destroy the session.`;
 
 const sealedText = (value: unknown): boolean => typeof value === "string" && refIdOf(value.trim()) !== undefined;
 
@@ -1346,7 +1393,7 @@ async function callSealed(
     send: (call) => session.commands.runSealed(call, timeoutMs),
     sendFile: (call, ms) => session.commands.streamSealed(call, ms),
   });
-  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs, timeoutMs === MAX_SEALED_CALL_MS) : "Error: the sandbox did not answer in time.", ok: false };
+  if ("timedOut" in done) return { text: tool === "run" ? commandTimedOut(timeoutMs, timeoutMs === MAX_SEALED_CALL_MS, true) : "Error: the sandbox did not answer in time.", ok: false };
   if ("refused" in done) return { text: done.refused, ok: false };
   if (done.image) context.sealedFiles?.images.push(done.image);
   if (done.attachment) context.sealedFiles?.attachments.push(done.attachment);
@@ -1362,7 +1409,7 @@ async function runCommand(session: Session, cmd: string, timeoutMs: number, cont
   const ran = await callSealed(session, context, "run", { command: cmd.trim() }, timeoutMs).catch((err: unknown) => {
     // The router didn't answer in time either: told here, with the limit a sealed call has.
     if (!/aborted due to timeout|operation was aborted/i.test(err instanceof Error ? err.message : String(err))) throw err;
-    return { ok: false, text: commandTimedOut(Math.min(timeoutMs, MAX_SEALED_CALL_MS), timeoutMs >= MAX_SEALED_CALL_MS) };
+    return { ok: false, text: commandTimedOut(Math.min(timeoutMs, MAX_SEALED_CALL_MS), timeoutMs >= MAX_SEALED_CALL_MS, false) };
   });
   return ran.ok ? [ran.text, ...Object.values(notes).map((note) => `Note: ${note}`)].join("\n\n") : ran.text;
 }
@@ -1453,7 +1500,7 @@ export const sandboxRun: ToolDefinition = {
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-            return commandTimedOut(timeoutMs);
+            return commandTimedOut(timeoutMs, false, false);
           }
           return `Error: ${redactSecrets(msg)}`;
         }
@@ -1487,7 +1534,7 @@ export const sandboxRun: ToolDefinition = {
           } else {
             const msg = err instanceof Error ? err.message : String(err);
             if (/aborted due to timeout|operation was aborted/i.test(msg)) {
-              return commandTimedOut(timeoutMs);
+              return commandTimedOut(timeoutMs, false, false);
             }
             return `Error: ${redactSecrets(msg)}`;
           }
@@ -2404,10 +2451,10 @@ function checkoutNotes(stdout: string, workDir: string): { log: string[]; notes:
 /** Prints "none" when nothing in the clones at `dirs` would be lost with the sandbox: no change, stash or commit that origin doesn't have. */
 export function unpushedWorkCommand(dirs: string[]): string {
   const look = dirs.map((dir) =>
-    `if git -C ${dir} rev-parse -q --verify HEAD >/dev/null 2>&1; then cd ${dir} || exit; ` +
-    `changes=$(git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do git -C "$tree" status --porcelain || echo unknown; done) && [ -z "$changes" ] && ! git rev-parse -q --verify refs/stash >/dev/null && ` +
+    `if ${isCutOffClone(dir)}; then :; elif git -C ${dir} rev-parse -q --verify HEAD >/dev/null 2>&1; then cd ${dir} || exit; ` +
+    `changes=$(git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r tree; do git -C "$tree" status --porcelain --untracked-files=all || echo unknown; done) && [ -z "$changes" ] && ! git rev-parse -q --verify refs/stash >/dev/null && ` +
     `pushed=$(git ls-remote --heads origin 2>/dev/null | cut -f1 | git cat-file --batch-check 2>/dev/null | awk '$2 == "commit" { print $1 }'); ` +
-    `[ $? = 0 ] && commits=$(git rev-list --max-count=1 $(git worktree list --porcelain | sed -n 's/^HEAD //p') --branches --glob='refs/claw/dropped/*' --not --remotes --glob='refs/claw/origin/*' $pushed) && [ -z "$commits" ] || exit; fi`);
+    `[ $? = 0 ] && commits=$(git rev-list --max-count=1 $(git worktree list --porcelain | sed -n 's/^HEAD //p') --branches --glob='refs/claw/dropped/*' --not --remotes --glob='refs/claw/origin/*' $pushed) && [ -z "$commits" ] || exit; elif [ -e ${dir}/.git ]; then exit; fi`);
   return `${look.join("; ")}; echo none`;
 }
 
@@ -2540,7 +2587,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
           try {
             log.push(`Aux ${aux.name}: fetching ${branch}...`);
             const jobId = await session.commands.runDetached(
-              `git -C ${aux.workDir} rev-parse -q --verify HEAD >/dev/null 2>&1 || echo empty; ` +
+              `{ ${hasCommit(aux.workDir)} && ${hasIndex(aux.workDir)}; } || echo empty; ` +
               checkoutAgainCommand(aux.workDir, branch, branch, aux.defaultBranch),
             );
             const started = Date.now();
@@ -2763,7 +2810,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       while (Date.now() < cloneWaitDeadline) {
         try {
           const probe = await session.commands.run(
-            `test -d ${config.workDir}/.git && echo present || echo missing`,
+            `${hasCommit(config.workDir)} && ${hasIndex(config.workDir)} && echo present || echo missing`,
             5_000,
           );
           if ((probe.stdout ?? "").trim() === "present") {
@@ -2777,7 +2824,7 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
       }
       if (bakedCloneFound) {
         log.push("Baked clone present.");
-      } else {
+      } else if (!config.skipBakedCloneWait) {
         log.push("Baked clone not found after 10 min — falling back to manual clone.");
       }
 
@@ -2947,15 +2994,20 @@ export function makeRepoSetupTool(config: RepoSetupConfig, profileKey: string): 
         // Should never happen with the agent-workspace image (entrypoint
         // prebakes the clone), but kept as a safety net for older / bare
         // sandbox templates that haven't been migrated.
-        const cloneCmd = buildRepoCloneCommand(config, baseBranch);
+        const cloneCmd = cloneUnlessThereCommand(config, baseBranch);
         log.push(`No baked clone — cloning ${cleanRepoAddress(config.repoUrl ?? "")} (${baseBranch})...`);
         const cloneJobId = await session.commands.runDetached(cloneCmd);
-        await pollUntilDone(cloneJobId, "git clone", config.cloneTimeoutMs ?? 5 * 60_000);
+        const cloned = await pollUntilDone(cloneJobId, "git clone", config.cloneTimeoutMs ?? 5 * 60_000);
+        const aside = /^set aside (.+)$/m.exec(cloned?.stdout ?? "")?.[1];
+        if (aside) lost = { note: [lost.note, `What an earlier clone that was cut off left in ${config.workDir} was moved to ${aside}.`].filter(Boolean).join(" ") };
         log.push("Cutting branch: " + branchName);
         const branchJobId = await session.commands.runDetached(
-          `cd ${config.workDir} && (git checkout ${branchName} 2>/dev/null || git checkout -b ${branchName})`,
+          // the clone may be from an earlier call, made for another base
+          resumed
+            ? checkoutAgainCommand(config.workDir, branchName, baseBranch, config.defaultBranch)
+            : `cd ${config.workDir} && (git checkout ${branchName} 2>/dev/null || git checkout -b ${branchName})`,
         );
-        await pollUntilDone(branchJobId, "git checkout", 30_000);
+        await pollUntilDone(branchJobId, "git checkout", 60_000);
       }
 
       // Auxiliary repos: fetch + checkout user-overridable branches. The

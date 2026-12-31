@@ -83,7 +83,9 @@ it("a command is given as long as a sealed call lasts, and the model is told so"
   expect(out).toContain("290000ms");
   expect(out).not.toContain("larger timeoutMs");
   seal.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
-  expect(await sandboxRun.execute({ sessionId, cmd: marker(1), timeoutMs: 600_000 }, context)).toBe(out);
+  expect(await sandboxRun.execute({ sessionId, cmd: marker(1), timeoutMs: 600_000 }, context)).toBe(
+    out.replace("should have been stopped (the sandbox is still alive; check what the command did)", "the sandbox did not answer (the command may still be running, or have finished)"),
+  );
 });
 
 it("tells the model why a call was refused", async () => {

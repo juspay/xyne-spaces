@@ -201,7 +201,8 @@ export class FilesystemModule {
     const { content } = await this.ask<{ content?: unknown }>(
       "/read", absolutePath, `/read?path=${encodeURIComponent(absolutePath)}`, fileAnswerBytes(limit), timeoutMs,
     ).catch((err: unknown) => {
-      throw err instanceof AnswerTooLargeError ? tooLarge() : err;
+      // 413: the sandbox says so itself
+      throw err instanceof AnswerTooLargeError || (err as { status?: unknown }).status === 413 ? tooLarge() : err;
     });
     if (typeof content !== "string") throw new Error("Sandbox returned an invalid file.");
     const bytes = Buffer.from(content, "base64");

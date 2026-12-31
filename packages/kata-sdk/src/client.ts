@@ -55,12 +55,12 @@ function sleep(delayMs: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
-/** A time a caller asked for, at most MAX_SESSION_MS. */
+/** A time a caller asked for, in whole milliseconds (a timer takes no other), at most MAX_SESSION_MS. */
 export function durationMs(name: "timeoutMs" | "idleTimeoutMs" | "readyTimeoutMs", value: number): number {
   const ms = Number(value);
   // no wait at all is a wait too; no life isn't
   if (!(ms > 0) && !(name === "readyTimeoutMs" && ms === 0)) throw new Error(`${name} must be a positive number of milliseconds.`);
-  return Math.min(ms, MAX_SESSION_MS);
+  return Math.min(Math.ceil(ms), MAX_SESSION_MS);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -349,7 +349,7 @@ export class KataClient {
   }
 
   async exec(cmd: string, options: CreateSessionOptions = {}): Promise<ExecResult> {
-    return this.withSession(options, (session) => session.commands.run(cmd, options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS));
+    return this.withSession(options, (session) => session.commands.run(cmd, durationMs("timeoutMs", options.timeoutMs ?? ONE_SHOT_COMMAND_TIMEOUT_MS)));
   }
 
   /** `use` a sandbox made for it, destroyed after. `timeoutMs` is what `use` needs once the sandbox is ready. */

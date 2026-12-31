@@ -51,6 +51,31 @@ it("keeps the files together under their limit, whatever they were listed as", a
   expect(result.skippedOutputFiles).toEqual([{ path: "/out/b", size: 10 }]);
 });
 
+it("leaves out a file over 100 MiB, whatever limit is asked for", async () => {
+  sandbox({ "/out/a": 10, "/out/huge": 150 * 1024 * 1024 }, { "/out/a": 10 }, () => Response.json({ done: true, exitCode: 0 }));
+  const result = await runOnce(client(), { command: "true", outputDir: "/out", maxOutputFileBytes: 1e9, maxOutputTotalBytes: 1e9 });
+  expect(result.outputFiles.map((file) => file.path)).toEqual(["/out/a"]);
+  expect(result.skippedOutputFiles.map((file) => file.path)).toEqual(["/out/huge"]);
+});
+
+it.each([1, 2])("returns what the command said when its files are too many to list (list %i)", async (which) => {
+  sandbox({ "/out/a": 10 }, { "/out/a": 10 }, () => Response.json({ done: true, exitCode: 0, stdout: "done" }));
+  const plain = fetch;
+  let lists = 0;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
+    url.endsWith("/execute") && ++lists === which ? new Response("x", { headers: { "Content-Length": String(33 * 1024 * 1024) } }) : plain(url, init));
+  expect(await runOnce(client(), { command: "true", outputDir: "/out" })).toMatchObject({ stdout: "done", exitCode: 0, outputFiles: [], skippedOutputFiles: [] });
+  expect(lists).toBe(which);
+});
+
+it("takes a time that isn't in whole milliseconds", async () => {
+  sandbox({}, {}, () => Response.json({ done: true, exitCode: 0 }));
+  expect((await runOnce(client(), { command: "true", timeoutMs: 1500.4, readyTimeoutMs: 1000.4 })).exitCode).toBe(0);
+  vi.spyOn(AbortSignal, "timeout");
+  await client().exec("true", { timeoutMs: 1500.4 });
+  expect(limits()).toContain(1501);
+});
+
 /** The limits given to the calls so far, in ms. */
 const limits = () => vi.mocked(AbortSignal.timeout).mock.calls.map(([ms]) => ms);
 

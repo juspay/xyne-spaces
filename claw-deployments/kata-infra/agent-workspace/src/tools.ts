@@ -40,6 +40,8 @@ const MAX_JOB_CHARS = 20_000_000;
 /** Of those started by plain calls, and of those by sealed ones: jobs running, and ended ones kept to be polled. */
 const MAX_RUNNING_JOBS = 100;
 const MAX_ENDED_JOBS = 50;
+/** Of what those ended jobs printed, together. */
+const MAX_ENDED_CHARS = 100_000_000;
 
 type Args = Record<string, unknown>;
 type Result = Record<string, unknown>;
@@ -70,8 +72,12 @@ export function startJob(command: string, jobs: Map<string, Job>): string {
     // Moved to the end of the map: the ended jobs in it are in the order they ended.
     jobs.delete(jobId);
     jobs.set(jobId, job);
-    const ended = [...jobs].filter(([, { done }]) => done);
-    for (const [id] of ended.slice(0, -MAX_ENDED_JOBS)) jobs.delete(id);
+    let [count, chars] = [0, 0];
+    for (const [id, { stdout, stderr }] of [...jobs].filter(([, { done }]) => done).reverse()) {
+      count += 1;
+      chars += stdout.length + stderr.length;
+      if (count > MAX_ENDED_JOBS || chars > MAX_ENDED_CHARS) jobs.delete(id);
+    }
   };
   for (const name of ["stdout", "stderr"] as const) {
     child[name].setEncoding("utf8").on("data", (chunk: string) => {
@@ -170,11 +176,12 @@ async function readPath(args: Args): Promise<string> {
 
 /**
  * `result` with the secrets in each stream replaced, then each cut to its first MAX_STREAM_CHARS,
- * or its last (`tail`), saying whether any of it is missing.
+ * or its last (`tail`), saying whether any of it is missing. A cut through a character leaves no half of
+ * it: that isn't text the data plane can read.
  */
 function streams<T extends { stdout: string; stderr: string; truncated?: boolean }>(result: T, tail = false): T & { truncated: boolean } {
   const [stdout, stderr] = [redactSecrets(result.stdout), redactSecrets(result.stderr)];
-  const cut = (s: string) => (tail ? s.slice(-MAX_STREAM_CHARS) : s.slice(0, MAX_STREAM_CHARS));
+  const cut = (s: string) => (tail ? s.slice(-MAX_STREAM_CHARS) : s.slice(0, MAX_STREAM_CHARS)).toWellFormed();
   const truncated = result.truncated === true || stdout.length > MAX_STREAM_CHARS || stderr.length > MAX_STREAM_CHARS;
   return { ...result, stdout: cut(stdout), stderr: cut(stderr), truncated };
 }
@@ -193,7 +200,8 @@ async function job(args: Args): Promise<Result> {
   return found ? { ...streams(found, true) } : { error: "Job not found." };
 }
 
-const tooLarge = (file: string, size: number, limit: number) => new Error(`${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`);
+export class FileTooLargeError extends Error {}
+const tooLarge = (file: string, size: number, limit: number) => new FileTooLargeError(`${file} is ${size} bytes, over the ${limit} byte limit. Read or send a part of it.`);
 
 /** `file` opened for reading, and its size: a regular file of at most `limit` bytes. */
 async function openWithin(file: string, limit: number): Promise<{ handle: FileHandle; size: number }> {
@@ -201,7 +209,7 @@ async function openWithin(file: string, limit: number): Promise<{ handle: FileHa
   const handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stats = await handle.stat();
-    if (!stats.isFile()) throw new Error(`${file} is not a file.`);
+    if (!stats.isFile()) throw new Error(`That is not a file: ${file}`);
     if (stats.size > limit) throw tooLarge(file, stats.size, limit);
     return { handle, size: stats.size };
   } catch (err) {

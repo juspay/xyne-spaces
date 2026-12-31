@@ -22,6 +22,7 @@ const signer = fakeSigner();
 let k8s: FakeK8s;
 let router: FakeRouter;
 let conversation = 0;
+let profile = PROFILE;
 
 beforeAll(async () => {
   [k8s, router] = await Promise.all([startFakeK8s(), startFakeRouter()]);
@@ -34,6 +35,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   conversation += 1;
+  profile = PROFILE;
   signer.pushAnswer = () => ({ mayPush: true });
   router.stdoutFor = null;
   router.starting = false;
@@ -53,7 +55,7 @@ async function newProcess() {
       },
     };
   });
-  (await import("./repo-config-source.js")).setRepoConfigLoader(async () => ({ app: PROFILE }));
+  (await import("./repo-config-source.js")).setRepoConfigLoader(async () => ({ app: profile }));
   return import("./tools.js");
 }
 const chat = (meta: Record<string, string> = {}): ToolExecutionContext => ({
@@ -160,6 +162,18 @@ it.each([
   expect(router.jobs.slice(before).some((job) => job.command.includes("reset --hard"))).toBe(ready === "missing" && work === "none");
 }, 30_000);
 
+it("a setup cut off while it cloned is done again in the same sandbox, whatever the clone left", async () => {
+  profile = { ...PROFILE, skipBakedCloneWait: true };
+  const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
+  sandboxSays("missing", "none");
+  const before = router.jobs.length;
+  expect(await setUpAgain(await newProcess())).toMatchObject({ sessionId, stepsStarted: true });
+  const commands = router.jobs.slice(before).map((job) => job.command);
+  expect(commands[0]).toMatch(/flock 9 .*rev-parse .*mv -- .*git clone/);
+  // the branch is taken from origin again, not from what the earlier setup had
+  expect(commands[1]).toContain("git fetch origin feature");
+}, 30_000);
+
 it.each([["none", false], ["", true]])("a sandbox with less time left than a long run is replaced when it holds no work (%o)", async (work, kept) => {
   const { sessionId } = JSON.parse(await (await newProcess()).sandboxCreate.execute({}, chat()));
   sandboxSays("ready", work);
@@ -255,6 +269,27 @@ it("knows whether a sandbox holds work that origin doesn't have", async () => {
   expect(work()).toBe("none");
   sh("touch tree/new");
   expect(work()).toBe("");
+}, 30_000);
+
+it("a repository with no commit yet is work, unless it is all that a cut-off clone left", async () => {
+  const { sh, work } = await clone();
+  sh("rm -rf app && git init -q app");
+  expect(work()).toBe("none");
+  sh("touch app/mine");
+  expect(work()).toBe("");
+  sh("rm app/mine && git -C app fetch -q ../origin.git main && git -C app tag mine FETCH_HEAD");
+  expect(work()).toBe("");
+  sh("git -C app tag -d mine && git -C app fetch -q ../origin.git main && git -C app worktree add -q --detach ../tree FETCH_HEAD");
+  expect(work()).toBe("");
+}, 30_000);
+
+it("a clone cut off while it wrote its files is not taken for work", async () => {
+  const { sh, commit, publish, work } = await clone();
+  sh("cd other && echo one > a && echo two > b && git add a b");
+  commit("other", "files");
+  publish("other", "main");
+  sh("rm -rf app && git clone -q --no-checkout origin.git app && echo one > app/a && touch app/.git/index.lock");
+  expect(work()).toBe("none");
 }, 30_000);
 
 it("a new sandbox in place of a dead one says that the work in it is lost", async () => {

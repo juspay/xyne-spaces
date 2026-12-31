@@ -166,7 +166,11 @@ test("a path may come in the body or the URL", async () => {
   assert.equal((await post("/list", { path: "out" }, "", open)).status, 403);
   writeFileSync(path.join(root, "big"), "");
   truncateSync(path.join(root, "big"), 100 * 1024 * 1024 + 1);
-  assert.match((await post("/read", { path: path.join(root, "big") }, "", open)).body.message, /over the/);
+  const big = await post("/read", { path: path.join(root, "big") }, "", open);
+  assert.equal(big.status, 413);
+  assert.match(big.body.message, /over the/);
+  // what is wrong comes before the name: kata-sdk shows a message up to there
+  assert.match((await post("/read", { path: root }, "", open)).body.message, /^That is not a file: \//);
 });
 
 test("a command is stopped after the time its caller gives", async () => {
