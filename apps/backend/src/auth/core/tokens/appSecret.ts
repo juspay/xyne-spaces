@@ -10,9 +10,9 @@ import { openForEgress, openForEncryptionService, type UnreadableString } from '
 import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
 import { signAppRequest } from '@/auth/core/tokens/webhookRequestSigner';
-import { isEgressGatewayOn } from './egress';
-import { getEncryptionProvider } from './provider';
-import type { AppSecretOperation } from './types';
+import { isEgressGatewayOn } from '@/services/encryption/egress';
+import { getEncryptionProvider } from '@/services/encryption/provider';
+import type { AppSecretOperation } from '@/services/encryption/types';
 import { verifyHs256 } from '@/auth/core/verify';
 
 /** An app row's secret, and the workspace whose key it is under (the app's own). */

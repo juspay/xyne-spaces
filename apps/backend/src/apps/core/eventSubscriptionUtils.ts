@@ -10,7 +10,7 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { externalBody, type ExternalResponse } from '@/services/encryption/egress';
 import { repositories } from '@/database/repositories';
 import { agentInstallsForUsers, dispatchAgentEvent } from '@/claw/events';
-import { signForApp, webhookSecret, type AppSecret } from '@/services/encryption/appSecret';
+import { signForApp, webhookSecret, type AppSecret } from '@/auth/core/tokens/appSecret';
 
 const installedAppsRepository = new InstalledAppsRepository();
 

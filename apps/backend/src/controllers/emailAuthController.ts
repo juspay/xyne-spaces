@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { AuthProvider } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { signPendingAuthToken } from '@/auth/core/tokens/pendingAuthToken';
-import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason } from '../auth/core/sessions/authSessionService';
 import { deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
 import {

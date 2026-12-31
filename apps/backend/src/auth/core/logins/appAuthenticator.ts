@@ -15,7 +15,7 @@ import {
 } from '@/bypassAcl/requestAuthServices';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { db } from '@/database/client';
-import { verifyAppToken } from '@/services/encryption/appSecret';
+import { verifyAppToken } from '@/auth/core/tokens/appSecret';
 
 const TokenPayloadSchema = z.object({
   appId: z.string().min(1, 'appId is required').trim(),

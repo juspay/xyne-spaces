@@ -10,7 +10,7 @@ const mockConfig = {
 jest.mock('@/config/env', () => ({ config: mockConfig }));
 jest.mock('@/utils/logger', () => ({ logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() } }));
 jest.mock('@/database/tenant/context', () => ({ runAsSystem: (fn: () => unknown) => fn() }));
-jest.mock('@/services/authSessionService', () => ({ AuthSessionStatus: { ACTIVE: 'ACTIVE' } }));
+jest.mock('@/auth/core/sessions/authSessionService', () => ({ AuthSessionStatus: { ACTIVE: 'ACTIVE' } }));
 
 const mockSessions: Record<string, { orgMemberId: string; createdAt: Date }> = {};
 const orgOf = (om: string) => (om === 'om-1' ? 'org-1' : 'org-2');

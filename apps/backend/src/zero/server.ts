@@ -10,7 +10,7 @@ import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCa
 import { AuthData, createMutators } from './mutators';
 import { queries } from './queries';
 import { scopeQueryToTenant } from './tenant-scope';
-import { jwtService } from '@/services/jwtService';
+import { jwtService } from '@/auth/core/tokens/jwtService';
 import { logger } from '@/utils/logger';
 import { getConnectAclMode, getConnectQueryMode, getZeroMutationLatency, getZeroMutationOperations, getZeroQueryLatency, getZeroQueryOperations } from '@/services/otel';
 import {

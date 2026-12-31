@@ -107,7 +107,7 @@ export function verifyScopeToken(token: string): ScopeClaims | null {
   };
 }
 
-/** Header `typ` of a user's access token (services/jwtService.ts). */
+/** Header `typ` of a user's access token (auth/core/tokens/jwtService.ts). */
 export const ACCESS_TOKEN_TYP = 'xyne-access';
 
 /** Whether `token` is a user's access token rather than a scope token, read without checking it. */

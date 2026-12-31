@@ -19,7 +19,7 @@ import {
   resolveDevicePlatform,
   type DevicePlatform,
   type IssuedAuthSession,
-} from './authSessionService';
+} from '@/auth/core/sessions/authSessionService';
 import { issueAccessCookies, type AccessCookieOverrides, type AccessTokenSubject, type MintedAccessToken } from '../auth/core/sessions/accessTokenService';
 import { userActivityTrackingService } from './userActivityTrackingService';
 import { logger } from '../utils/logger';

@@ -17,7 +17,7 @@ import { adoptScopeToken } from './adoptScopeToken';
 import { config } from '@/config/env';
 import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/services/encryption/scopeToken';
 import { ed25519KeyFromSeed, signEdJws } from '@/services/edJws';
-import { jwtService } from '@/services/jwtService';
+import { jwtService } from '@/auth/core/tokens/jwtService';
 import { currentJobScopeToken } from '@/services/scopeContext';
 
 afterEach(() => {

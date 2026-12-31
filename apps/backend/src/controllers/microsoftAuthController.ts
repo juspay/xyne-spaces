@@ -1,7 +1,7 @@
 import { AuthorizationCode } from 'simple-oauth2';
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
-import { MissingDeviceKeyError } from '../services/authSessionService';
+import { MissingDeviceKeyError } from '../auth/core/sessions/authSessionService';
 import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../auth/core/sessions/oauthStateServiceV2';
 import { pkceServiceV2 } from '../auth/core/sessions/pkceServiceV2';

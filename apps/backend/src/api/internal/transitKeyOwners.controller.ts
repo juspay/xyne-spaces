@@ -1,7 +1,7 @@
 import { api } from '@xyne/spec';
 import { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from '@/auth/core/s2s/serviceAssertion';
 import { ContractError, controller, type CheckInput } from '@/framework/api';
-import { authSessionService } from '@/services/authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSessionService';
 import { logger } from '@/utils/logger';
 
 // ─── The encryption service's routes back into the backend: only its signed service assertion ──

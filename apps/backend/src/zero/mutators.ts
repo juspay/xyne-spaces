@@ -1,5 +1,5 @@
 import { ReadonlyJSONValue, defineMutators, ApplicationError } from '@rocicorp/zero';
-import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSessionService';
 import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';

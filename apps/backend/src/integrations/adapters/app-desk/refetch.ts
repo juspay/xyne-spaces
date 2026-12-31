@@ -61,7 +61,7 @@ import { AppDeskExportMessage, AppDeskExportPage } from './types';
 import { mapSealedExportPage } from './sealedExport';
 import { AppDeskExportError, AppDeskExportThrottledError } from './errors';
 import { DuplicateScopeFieldValue } from '@/services/ticketDuplicateService';
-import type { AppSecret } from '@/services/encryption/appSecret';
+import type { AppSecret } from '@/auth/core/tokens/appSecret';
 
 const TAG = '[AppDeskRefetch]';
 const MAX_PAGES = 500;

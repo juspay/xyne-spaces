@@ -4,8 +4,8 @@ import { admitMember } from '@/auth/core/admit';
 import { memberUser } from '@/auth/core/principal';
 import { config } from '@/config/env';
 import { openedClawDoor } from '@/middleware/encryptedRoute';
-import { authSessionService } from '@/services/authSessionService';
-import { clawUserTokenClaims } from '@/services/clawUserToken';
+import { authSessionService } from '@/auth/core/sessions/authSessionService';
+import { clawUserTokenClaims } from '@/auth/core/tokens/clawUserToken';
 import { redisService } from '@/services/redisService';
 import { logger } from '@/utils/logger';
 

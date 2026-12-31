@@ -6,7 +6,7 @@ import { App } from './app.js';
 import { mtlsKeysReady } from '@/auth/core/s2s/es256';
 import { config } from '@/config/env';
 import { describeRejection, logger } from '@/utils/logger';
-import { assertJwtSecretConfigured } from '@/services/jwtService';
+import { assertJwtSecretConfigured } from '@/auth/core/tokens/jwtService';
 import { initTextHashKey } from '@/utils/formEntityValueHash';
 import { initBrainNameHashing } from '@/services/brain/brainHash';
 import { registerBrainCardListener } from '@/services/brain/brainCard';

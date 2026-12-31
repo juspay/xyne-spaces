@@ -1,7 +1,7 @@
 import { api } from '@xyne/spec';
 import { config } from '@/config/env';
 import { ContractError, controller } from '@/framework/api';
-import { resolveDevicePlatform } from '@/services/authSessionService';
+import { resolveDevicePlatform } from '@/auth/core/sessions/authSessionService';
 import { getEncryptionProvider, type TransitCaller, type TransitKeyDevice } from '@/services/encryption';
 import { hasRequestUserToken } from '@/middleware/decryptionMiddleware';
 import { deliverSealedEmail } from '@/services/transitKeyEmailDelivery';

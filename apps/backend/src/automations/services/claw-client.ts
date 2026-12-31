@@ -6,7 +6,7 @@ import { logger } from '@/utils/logger';
 import { automationRunConversation } from '@/claw/ownRunConversation';
 import { serviceAuthHeaders } from '@/auth/core/s2s/serviceAssertion';
 import { listS2SClawAgents, ownRunNotes } from '@/services/clawAgentService';
-import { signForApp, type AppSecret } from '@/services/encryption/appSecret';
+import { signForApp, type AppSecret } from '@/auth/core/tokens/appSecret';
 
 export interface ClawAgent {
   id: string;

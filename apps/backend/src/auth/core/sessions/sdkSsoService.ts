@@ -37,7 +37,7 @@ import {
 import crypto from 'crypto';
 import { Platform, UserStatus } from '@xyne/shared';
 import { redisService } from '@/services/redisService';
-import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from '@/services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason, AuthSessionStatus } from '@/auth/core/sessions/authSessionService';
 import { mintAccessToken } from './accessTokenService';
 import { userActivityTrackingService } from '@/services/userActivityTrackingService';
 import { config } from '@/config/env';

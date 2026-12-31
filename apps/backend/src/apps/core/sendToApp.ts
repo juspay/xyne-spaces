@@ -1,6 +1,6 @@
 import { db } from '@/database/client';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
-import { signForApp, webhookSecret } from '@/services/encryption/appSecret';
+import { signForApp, webhookSecret } from '@/auth/core/tokens/appSecret';
 import { externalBody, isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { safeWebhookFetch } from '@/utils/ssrfGuard';
 

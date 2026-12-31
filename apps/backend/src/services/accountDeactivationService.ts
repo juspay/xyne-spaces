@@ -1,4 +1,4 @@
-import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSessionService';
 import { fcmPushService } from '@/services/fcmService';
 import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { revokeClawDevices } from '@/services/clawAgentService';

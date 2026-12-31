@@ -11,7 +11,7 @@ import { CodeChallengeMethod, OAuth2Client } from 'google-auth-library';
 import { signPendingAuthToken, verifyPendingAuthToken } from '@/auth/core/tokens/pendingAuthToken';
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
-import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason, MissingDeviceKeyError } from '../auth/core/sessions/authSessionService';
 import { completeLogin, deviceKeyRequiredAnswer, respondDeviceKeyRequired, trackLogout } from '../services/loginCompletionService';
 import { oauthStateServiceV2 } from '../auth/core/sessions/oauthStateServiceV2';
 import { pkceServiceV2 } from '../auth/core/sessions/pkceServiceV2';

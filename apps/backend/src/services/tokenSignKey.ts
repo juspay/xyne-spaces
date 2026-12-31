@@ -4,8 +4,8 @@ import { ed25519KeyFromSeed, ed25519PublicKeyFromHex, signEdJws, verifyEdJws, ty
 /**
  * The backend's two token keys, each a 64 hex Ed25519 seed, read only here:
  *
- * - `user`: USER_TOKEN_SIGNING_KEY signs users' access tokens (typ `xyne-access`, services/jwtService.ts) and
- *   Claw user tokens (typ `xyne-claw-user`, services/clawUserToken.ts).
+ * - `user`: USER_TOKEN_SIGNING_KEY signs users' access tokens (typ `xyne-access`, auth/core/tokens/jwtService.ts) and
+ *   Claw user tokens (typ `xyne-claw-user`, auth/core/tokens/clawUserToken.ts).
  * - `scope`: SCOPE_TOKEN_SIGNING_KEY signs scope tokens (typ `enc-scope`, services/encryption/scopeToken.ts), the
  *   backend's statement of which workspace an internal call or a queued job works in.
  *

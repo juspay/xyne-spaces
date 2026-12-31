@@ -29,7 +29,7 @@ import {
   transformPushForSocket,
   type SocketScope,
 } from '@/bypassAcl/websocketServices';
-import { authSessionService } from './authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSessionService';
 import { eventForWire } from '@/framework/unreadableEvent';
 import { config } from '@/config/env';
 import { readAgentProgress, type AgentProgressEntry } from './agentProgressService';

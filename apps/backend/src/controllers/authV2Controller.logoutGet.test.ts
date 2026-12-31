@@ -1,6 +1,6 @@
 /** GET sign-out ends the session only for a page someone opens. */
 const mods = [
-  '@/services/authSessionService',
+  '@/auth/core/sessions/authSessionService',
   '../services/loginCompletionService',
   '@/auth/core/sessions/oauthStateServiceV2',
   '@/auth/core/sessions/pkceServiceV2',

@@ -7,7 +7,7 @@ jest.mock('@/config/env', () => ({
   },
 }));
 // Both pull in @xyne/shared's sync client, which jest cannot parse.
-jest.mock('@/services/authSessionService', () => ({
+jest.mock('@/auth/core/sessions/authSessionService', () => ({
   resolveDevicePlatform: (req: { headers: Record<string, string> }) => (req.headers['x-platform'] === 'mobile' ? 'ios' : 'web'),
 }));
 jest.mock('@/auth/core/tokens/clawSessionToken', () => ({ CLAW_SESSION_HEADER: 'x-xyne-claw-session', mintClawSessionToken: () => undefined }));
@@ -15,7 +15,7 @@ jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn()
 
 import jwt from 'jsonwebtoken';
 import { clearAccessCookies, mintAccessToken, setAccessCookies } from './accessTokenService';
-import { jwtService } from '@/services/jwtService';
+import { jwtService } from '@/auth/core/tokens/jwtService';
 import { ed25519KeyFromSeed, signEdJws, verifyEdJws } from '@/services/edJws';
 
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';

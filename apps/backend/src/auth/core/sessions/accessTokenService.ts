@@ -14,8 +14,8 @@
 import type { CookieWriter } from '@/framework/api';
 import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
-import { jwtService, type JwtPayload } from '@/services/jwtService';
-import { resolveDevicePlatform } from '@/services/authSessionService';
+import { jwtService, type JwtPayload } from '@/auth/core/tokens/jwtService';
+import { resolveDevicePlatform } from '@/auth/core/sessions/authSessionService';
 import { CLAW_SESSION_HEADER, mintClawSessionToken } from '@/auth/core/tokens/clawSessionToken';
 
 /** The workspace user the token is for (a `users` row) and its org member. */

@@ -17,7 +17,7 @@ jest.mock('@/utils/logger', () => {
   const log = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
   return { logger: { ...log, child: () => log }, loggerContext: { getStore: () => ({}), run: (_c: unknown, fn: () => void) => fn() } };
 });
-jest.mock('@/services/authSessionService', () => ({
+jest.mock('@/auth/core/sessions/authSessionService', () => ({
   authSessionService: { isSessionRevoked: async () => false },
   resolveDevicePlatform: () => 'web',
 }));
@@ -34,7 +34,7 @@ jest.mock('@/middleware/deviceCertificate', () => ({ deviceCertificateMismatch: 
 import jwt from 'jsonwebtoken';
 import type { NextFunction, Request, Response } from 'express';
 import { authMiddleware } from './auth';
-import { jwtService, LEGACY_HS256_ISSUED_BEFORE } from '@/services/jwtService';
+import { jwtService, LEGACY_HS256_ISSUED_BEFORE } from '@/auth/core/tokens/jwtService';
 
 const claims = { sub: 'u-1', email: 'a@b.c', name: 'A', workspaceId: 'ws-1', memberId: 'm-1', sid: 's-1', wsa: 'wa-1' };
 

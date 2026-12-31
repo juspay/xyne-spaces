@@ -22,10 +22,10 @@ import {
   type RevokedAuthSessions,
 } from '@/bypassAcl/transactions/authSessionStore';
 import { getEncryptionProvider, type TransitKeyLogin } from '@/services/encryption';
-import type { JwtPayload } from '@/services/jwtService';
+import type { JwtPayload } from '@/auth/core/tokens/jwtService';
 import { redisService } from '@/services/redisService';
 import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
-import { logger as baseLogger } from '../utils/logger';
+import { logger as baseLogger } from '@/utils/logger';
 
 const logger = baseLogger.child({ module: 'AuthSessionService' });
 
