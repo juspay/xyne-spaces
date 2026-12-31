@@ -66,7 +66,8 @@ These replace the shared `INTERNAL_SERVICE_SECRET`, which neither side reads any
 both sides, then deploy the backend and xyne-mtls-auth together.
 
 The mTLS enrollment page encrypts the password of an email sign-in, so that only the Spaces backend can
-read it. That pair (`mtls-password`) is used for nothing else:
+read it. This protects against logs and proxies, not against a compromised xyne-mtls-auth backend, because
+that backend supplies the public key. That pair (`mtls-password`) is used for nothing else:
 
 ```bash
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out mtls-password.key
