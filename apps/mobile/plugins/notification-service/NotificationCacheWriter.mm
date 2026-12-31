@@ -131,3 +131,85 @@ BOOL NotificationCacheDeleteKey(
   storage->sync(mmkv::MMKV_SYNC);
   return YES;
 }
+
+/** Opened as react-native-mmkv opens it: multi-process, AES-256 under the given key. */
+static mmkv::MMKV *NotificationSecureCacheStorage(
+  NSString *appGroupId,
+  NSString *mmapId,
+  NSString *cryptKey
+) {
+  if (cryptKey.length == 0 || !NotificationCacheEnsureMMKVInitialized(appGroupId)) {
+    return nullptr;
+  }
+
+  std::string mmapKey([mmapId UTF8String]);
+  // MMKV copies the key while opening the store.
+  std::string key([cryptKey UTF8String]);
+  mmkv::MMKVConfig config;
+  config.mode = mmkv::MMKV_MULTI_PROCESS;
+  config.aes256 = true;
+  config.cryptKey = &key;
+  return mmkv::MMKV::mmkvWithID(mmapKey, config);
+}
+
+NSString * _Nullable NotificationSecureCacheGetString(
+  NSString *appGroupId,
+  NSString *mmapId,
+  NSString *cryptKey,
+  NSString *key
+) {
+  NotificationRememberLastOp(@"get", key);
+
+  mmkv::MMKV *storage = NotificationSecureCacheStorage(appGroupId, mmapId, cryptKey);
+  if (storage == nullptr) {
+    return nil;
+  }
+
+  std::string result;
+  std::string storageKey([key UTF8String]);
+  if (!storage->getString(storageKey, result)) {
+    return nil;
+  }
+
+  return [NSString stringWithUTF8String:result.c_str()];
+}
+
+BOOL NotificationSecureCacheSetString(
+  NSString *appGroupId,
+  NSString *mmapId,
+  NSString *cryptKey,
+  NSString *key,
+  NSString *value
+) {
+  NotificationRememberLastOp(@"set", key);
+
+  mmkv::MMKV *storage = NotificationSecureCacheStorage(appGroupId, mmapId, cryptKey);
+  if (storage == nullptr) {
+    return NO;
+  }
+
+  std::string storageKey([key UTF8String]);
+  std::string storageValue([value UTF8String]);
+  BOOL didSet = storage->set(storageValue, storageKey);
+  storage->sync(mmkv::MMKV_SYNC);
+  return didSet;
+}
+
+BOOL NotificationSecureCacheDeleteKey(
+  NSString *appGroupId,
+  NSString *mmapId,
+  NSString *cryptKey,
+  NSString *key
+) {
+  NotificationRememberLastOp(@"remove", key);
+
+  mmkv::MMKV *storage = NotificationSecureCacheStorage(appGroupId, mmapId, cryptKey);
+  if (storage == nullptr) {
+    return NO;
+  }
+
+  std::string storageKey([key UTF8String]);
+  storage->removeValueForKey(storageKey);
+  storage->sync(mmkv::MMKV_SYNC);
+  return YES;
+}

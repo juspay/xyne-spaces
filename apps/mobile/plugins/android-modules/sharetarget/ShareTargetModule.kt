@@ -357,7 +357,8 @@ class ShareTargetModule(private val ctx: ReactApplicationContext) :
   }
 
   private fun isAppPrivateSource(uri: Uri): Boolean {
-    val authority = uri.authority ?: return true
+    // Android drops a "userId@" prefix when it looks up the provider, so compare without it.
+    val authority = uri.authority?.substringAfterLast('@') ?: return true
     val ownPackage = ctx.packageName
     if (authority == ownPackage || authority.startsWith("$ownPackage.")) return true
     val provider = runCatching {

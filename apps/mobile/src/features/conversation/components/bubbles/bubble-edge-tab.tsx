@@ -1,8 +1,8 @@
 import { memo, useCallback, type ReactElement } from 'react';
 import {
   GestureDetector,
-  type ComposedGesture,
   type GestureType,
+  type LegacyComposedGesture,
 } from 'react-native-gesture-handler';
 import Animated, { type AnimatedStyle } from 'react-native-reanimated';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
@@ -33,7 +33,7 @@ type BubbleEdgeTabProps = {
   side: BubbleSide;
   /** Its place on the edge, driven by the stack. */
   style: AnimatedStyle<ViewStyle>;
-  gesture: ComposedGesture | GestureType;
+  gesture: LegacyComposedGesture | GestureType;
   onActivate: (side: BubbleSide) => void;
 };
 

@@ -1,6 +1,6 @@
 import { Mic } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Platform, Text, View, type TextInput } from 'react-native';
+import { Platform, Text, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ShareRecordingSheet } from '@/src/components/recordings/ShareRecordingSheet';
@@ -203,7 +203,7 @@ export function NameTray({
   const { motion, dismiss } = useTrayClose(onClosed, { hidesKeyboard: true });
   const [value, setValue] = useState(initialValue);
   const [isSaving, setIsSaving] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   // Android drops a focus asked for before the window settles.
   useEffect(() => {

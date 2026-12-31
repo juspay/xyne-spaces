@@ -11,6 +11,10 @@ import { apiGet, apiPost, apiRequest } from '@/src/services/apiClient';
 import { getAuthToken } from '@/src/contexts/AuthContext';
 import { buildAuthenticatedHeaders } from '@/src/services/authToken';
 import { mtlsDownloadToFile } from '@/src/utils/mtlsHttpClient';
+import {
+  RECORDINGS_CACHE_DIR,
+  deleteCachedRecordingMedia,
+} from '@/src/services/recordingMediaCache';
 import { API_BASE_URL } from '@/src/config';
 import type {
   InitiateCallResponse,
@@ -111,6 +115,8 @@ class RecordingService {
         ...(token ? { token } : {}),
       },
     );
+    // Gone on the server: take its audio off the phone too.
+    await deleteCachedRecordingMedia(callId);
   }
 
   /**
@@ -156,7 +162,7 @@ class RecordingService {
     recordingType?: RecordingType | null,
   ): Promise<string> {
     const extension = recordingType && recordingType !== 'AUDIO_ONLY' ? 'mp4' : 'm4a';
-    const cacheDir = `${FileSystem.cacheDirectory}recordings`;
+    const cacheDir = `${FileSystem.cacheDirectory}${RECORDINGS_CACHE_DIR}`;
     const localPath = `${cacheDir}/${encodeURIComponent(callId)}.${extension}`;
 
     const existing = await FileSystem.getInfoAsync(localPath);

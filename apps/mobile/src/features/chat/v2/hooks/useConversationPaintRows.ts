@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { ChannelScopeType, User } from '@xyne/shared';
+import { useSelector } from '@xstate/react';
 
 import type { ConversationItem } from '@/src/features/chat/v2/components/conversation-composer';
 import {
@@ -8,10 +9,12 @@ import {
 } from '@/src/features/chat/v2/paint/buildChatPaintRows';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import type { Conversation } from '@/src/machines/queryCacheMachine';
+import { stateMachineActor } from '@/src/machines/stateMachine';
 import {
   dedupeAndSortChatConversations,
   getDuplicateChatConversationIds,
 } from '@/src/features/chat/v2/components/chat/chat-list-policy';
+import { withUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 const EMPTY_PAINT_ROWS: ChatPaintRow[] = [];
 
@@ -45,13 +48,14 @@ export const useConversationPaintRows = ({
     cycleKey: string;
     state: IncrementalChatPaintRowsState | null;
   }>({ cycleKey, state: null });
+  const users = useSelector(stateMachineActor, state => state.context.users);
 
   const duplicateConversationIds = useMemo(
     () => getDuplicateChatConversationIds(conversations),
     [conversations],
   );
   const normalizedConversations = useMemo(
-    () => dedupeAndSortChatConversations(conversations),
+    () => dedupeAndSortChatConversations(conversations).map(withUndecryptableMessage),
     [conversations],
   );
   const conversationsByIdRef = useRef<Map<string, ConversationItem>>(new Map());
@@ -79,7 +83,9 @@ export const useConversationPaintRows = ({
       currentUser,
       previousState,
     });
-  }, [channelId, channelType, currentUser, cycleKey, normalizedConversations]);
+    // The rows read `users` themselves, for the names of mentioned people.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId, channelType, currentUser, cycleKey, normalizedConversations, users]);
 
   useLayoutEffect(() => {
     paintStateRef.current = { cycleKey, state: nextPaintState };

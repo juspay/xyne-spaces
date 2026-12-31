@@ -1,7 +1,21 @@
 import { useObserveEffect, useValue } from '@legendapp/state/react';
 import type { Observable } from '@legendapp/state';
-import { memo, useCallback, useRef, type ComponentType, type ReactElement } from 'react';
-import { Pressable, ScrollView, Text, View, type LayoutChangeEvent } from 'react-native';
+import {
+  memo,
+  useCallback,
+  useRef,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type ScrollViewInstance,
+} from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
@@ -34,6 +48,11 @@ export type FilterBarProps<Id extends string> = {
   /** How many items each chip would show, keyed by chip. */
   counts$: Observable<Record<Id, number>>;
   onSelect: (id: Id) => void;
+  /**
+   * Pinned at the row's left end, outside the scrolling chips, which then
+   * take the rest of the width.
+   */
+  leading?: ReactNode;
 };
 
 /**
@@ -161,10 +180,11 @@ export function FilterBar<Id extends string>({
   active$,
   counts$,
   onSelect,
+  leading,
 }: FilterBarProps<Id>): ReactElement {
   // `Id` is only a label for the caller; the chips treat ids as plain strings.
   const countNodes = counts$ as unknown as Record<string, Observable<number>>;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const chips = useRef<Record<string, { x: number; width: number }>>({});
   const viewport = useRef(0);
   const content = useRef(0);
@@ -191,7 +211,7 @@ export function FilterBar<Id extends string>({
     [active$, reveal],
   );
 
-  return (
+  const row = (
     <ScrollView
       ref={scrollRef}
       horizontal
@@ -206,7 +226,8 @@ export function FilterBar<Id extends string>({
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps='handled'
       // Padded inside the content, so a row too wide for the screen still ends 16 pt short of its edge.
-      contentContainerClassName='gap-1 px-4 py-3'
+      // Beside a leading control the chips start closer, the control's own gap taking the rest.
+      contentContainerClassName={cn('gap-1 py-3 pr-4', leading === undefined ? 'pl-4' : 'pl-2')}
       className='bg-spaces-background'
     >
       {filters.map(filter => (
@@ -223,5 +244,14 @@ export function FilterBar<Id extends string>({
         />
       ))}
     </ScrollView>
+  );
+
+  if (leading === undefined) return row;
+
+  return (
+    <View className='flex-row items-center bg-spaces-background'>
+      <View className='pl-4 pr-1'>{leading}</View>
+      <View className='flex-1'>{row}</View>
+    </View>
   );
 }

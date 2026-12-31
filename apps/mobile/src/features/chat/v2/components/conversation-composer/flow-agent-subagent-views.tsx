@@ -33,6 +33,7 @@ const FILTER_OPTIONS: Array<{ id: SubagentBrowseFilter; label: string }> = [
 const RISK_PILL: Record<SubagentRiskLevel, { bg: string; fg: string }> = {
   read: { bg: 'rgba(16, 185, 129, 0.16)', fg: '#34D399' },
   write: { bg: 'rgba(245, 158, 11, 0.16)', fg: '#FBBF24' },
+  unknown: { bg: 'rgba(245, 158, 11, 0.16)', fg: '#FBBF24' },
   destructive: { bg: 'rgba(239, 68, 68, 0.16)', fg: '#F87171' },
 };
 

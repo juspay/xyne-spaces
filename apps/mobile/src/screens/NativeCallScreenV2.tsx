@@ -11,7 +11,7 @@ import { Alert } from 'react-native';
 import { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import {
   NativeModules,
-  type HostComponent,
+  type HostInstance,
   Platform,
   Share,
   StatusBar,
@@ -58,7 +58,7 @@ import { callKitService } from '@/src/services/CallKitService';
 import { callRuntimeNativeService } from '@/src/services/CallRuntimeNativeService';
 import { useQuery } from '@/src/hooks/useQuery';
 import { queries } from '@/src/zero/queries';
-import { useRoomMachine } from '@/src/hooks/useRoomMachine';
+import { useRoomMachine, useRoomSelector } from '@/src/hooks/useRoomMachine';
 import { roomActor } from '@/src/machines/roomMachine';
 import { clearAcceptedCallTracking } from '@/src/notifications';
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
@@ -81,6 +81,21 @@ interface NativeCallScreenProps {
   initialCameraEnabled?: boolean;
 }
 
+// Only while there is a room: once the call ends its key is cleared, which isn't "unencrypted".
+const selectUnencrypted = (context: { encryption: unknown; room: unknown }): boolean =>
+  context.room !== null && context.encryption === null;
+
+/**
+ * When the call screen opened without a push transition (a cold start), the lock-screen cover comes
+ * down after this. Longer than a push (~565 ms), so it never comes down mid-transition.
+ */
+const LOCK_SCREEN_COVER_FALLBACK_MS = 1_000;
+
+/** Runs `action` once the phone is unlocked (asking for it when locked); not at all if the user cancels. */
+async function runWhenUnlocked(action: () => unknown): Promise<void> {
+  if (await CallNotificationDataModule.unlockForCallAction()) await action();
+}
+
 const NativeCallScreenContent: React.FC<{
   callId: string;
   onDisconnect: () => void;
@@ -94,6 +109,8 @@ const NativeCallScreenContent: React.FC<{
 
   // The room drives LiveKitRoomProvider, which the stage's LiveKit hooks read from.
   const room = callRuntimeNativeService.getRoom();
+  // No key came with the call: it runs, but not end-to-end encrypted, and the header says so.
+  const unencrypted = useRoomSelector(selectUnencrypted);
   // Real LiveKit state — the machine's copy folds "reconnecting" into "connecting" in native mode.
   const connectionState = useRoomConnectionState(room);
   // When this device joined the room; an older talk-clock entry belongs to a previous stay.
@@ -135,7 +152,7 @@ const NativeCallScreenContent: React.FC<{
 
   // ScreenCapturePickerViewManager.show(reactTag) can find it and
   // programmatically press the RPSystemBroadcastPickerView button.
-  const screenCaptureRef = useRef<React.ElementRef<HostComponent<unknown>>>(null);
+  const screenCaptureRef = useRef<HostInstance>(null);
 
   const audio = useAudioOutput();
   const localParticipantId = participants.find(p => p.isLocal)?.identity;
@@ -372,8 +389,22 @@ const NativeCallScreenContent: React.FC<{
     onDisconnect();
   }, [callId, onDisconnect]);
 
-  const openParticipants = useCallback(() => setIsParticipantsOpen(true), []);
-  const openInvite = useCallback(() => setIsInviteDrawerOpen(true), []);
+  // A call answered from the lock screen shows over it. What reaches past the call itself
+  // (people, the link, chat, letting someone in) waits for the phone to be unlocked first.
+  const openParticipants = useCallback(() => {
+    void runWhenUnlocked(() => setIsParticipantsOpen(true));
+  }, []);
+  const openInvite = useCallback(() => {
+    void runWhenUnlocked(() => setIsInviteDrawerOpen(true));
+  }, []);
+  const shareLink = useCallback(() => {
+    void runWhenUnlocked(handleShareLink);
+  }, [handleShareLink]);
+  const openChat = useMemo(
+    (): (() => void) | undefined =>
+      onOpenChat ? (): void => void runWhenUnlocked(onOpenChat) : undefined,
+    [onOpenChat],
+  );
   const closeMore = useCallback(() => setIsMoreOpen(false), []);
   const openMore = useCallback(() => setIsMoreOpen(true), []);
 
@@ -387,6 +418,7 @@ const NativeCallScreenContent: React.FC<{
         topInset={insets.top}
         bottomInset={getControlBarOffset(insets.bottom) + callLayout.controlBarHeight}
         onBack={onBack}
+        onCancel={onDisconnect}
       />
     );
   }
@@ -416,7 +448,7 @@ const NativeCallScreenContent: React.FC<{
             {showWaitingCard ? (
               <WaitingForOthers
                 bottomOffset={stageInsets.bottom + 12}
-                onShareLink={shareableLink ? handleShareLink : undefined}
+                onShareLink={shareableLink ? shareLink : undefined}
                 onAddPeople={openInvite}
               />
             ) : null}
@@ -426,7 +458,7 @@ const NativeCallScreenContent: React.FC<{
                 requests={lobby.requests}
                 busyId={lobby.busyId}
                 topOffset={stageInsets.top + 8}
-                onAdmit={request => void lobby.admit(request)}
+                onAdmit={request => void runWhenUnlocked(() => lobby.admit(request))}
                 onDecline={request => void lobby.decline(request)}
                 onViewAll={openParticipants}
               />
@@ -443,6 +475,7 @@ const NativeCallScreenContent: React.FC<{
           onOpenParticipants: openParticipants,
           onAddParticipant: openInvite,
           onFlipCamera: isCameraEnabled ? handleFlipCamera : undefined,
+          unencrypted,
         }}
         controls={{
           isMicEnabled: isMicrophoneEnabled,
@@ -464,8 +497,8 @@ const NativeCallScreenContent: React.FC<{
           participantCount={visibleParticipants.length}
           audio={audio}
           onAddPeople={openInvite}
-          onOpenChat={onOpenChat}
-          onShareLink={shareableLink ? handleShareLink : undefined}
+          onOpenChat={openChat}
+          onShareLink={shareableLink ? shareLink : undefined}
           onOpenParticipants={openParticipants}
           onFlipCamera={handleFlipCamera}
           isAIAssistantEnabled={isAIAssistantEnabled}
@@ -487,6 +520,7 @@ const NativeCallScreenContent: React.FC<{
             name: p.name || p.identity,
             isCameraEnabled: p.isCameraEnabled,
             isMicrophoneEnabled: p.isMicrophoneEnabled,
+            ...(p.participant?.metadata ? { metadata: p.participant.metadata } : {}),
           }))}
           localParticipantIdentity={localParticipantId ?? undefined}
           onAddPeople={openInvite}
@@ -547,6 +581,19 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
   const navigation = useNavigation();
   const { user } = useAuth();
   const insets = useRawSafeAreaInsets();
+
+  // A call answered from the lock screen shows over it, behind a cover that hides the screen the
+  // app was on. Take it down once this screen is fully up: after its push transition, or shortly
+  // after mounting when it opened without one (a cold start).
+  useEffect(() => {
+    const release = (): void => CallNotificationDataModule.releaseLockScreenCover();
+    const unsubscribe = navigation.addListener('transitionEnd' as never, release);
+    const timer = setTimeout(release, LOCK_SCREEN_COVER_FALLBACK_MS);
+    return (): void => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
+  }, [navigation]);
   const hasAttemptedConnection = useRef(false);
   const hasEnteredCallSetup = useRef(false);
   const hasSilentlyDismissed = useRef(false);
@@ -906,6 +953,7 @@ export const NativeCallScreen: React.FC<NativeCallScreenProps> = ({
           topInset={insets.top}
           bottomInset={getControlBarOffset(insets.bottom) + callLayout.controlBarHeight}
           onBack={handleBack}
+          onCancel={handleDisconnect}
         />
       )}
     </View>

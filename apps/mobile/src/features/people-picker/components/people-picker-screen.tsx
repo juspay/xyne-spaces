@@ -1,11 +1,12 @@
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { useCallback, useDeferredValue, useState, type ReactElement } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { User } from '@xyne/shared/machines';
 import { useUniwind } from 'uniwind';
 
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { toast } from '@/src/ui/toast';
 
@@ -129,14 +130,14 @@ export function PeoplePickerScreen({
 
 function NoPeople({ searching }: { searching: boolean }): ReactElement {
   return (
-    <View className='flex-1 items-center px-8 pt-16'>
-      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>
-        {searching ? 'No one found' : 'No one to add yet'}
-      </Text>
-      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
-        {searching ? 'Try another name or email.' : 'People in your workspace will show up here.'}
-      </Text>
-    </View>
+    <ListEmpty
+      placement='top'
+      illustration={searching ? 'searchNone' : 'groupChats'}
+      title={searching ? 'No one found' : 'No one to add yet'}
+      body={
+        searching ? 'Try another name or email.' : 'People in your workspace will show up here.'
+      }
+    />
   );
 }
 

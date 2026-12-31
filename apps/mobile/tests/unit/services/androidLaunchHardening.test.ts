@@ -45,7 +45,24 @@ describe('Android call launch guard (bug bounty #44)', () => {
     }
     // A chat notification tap carries these; they alone must never trigger stripping.
     assert.doesNotMatch(triggers, /"channelId"|"actionUrl"|"callId"/);
-    assert.match(guard, /CALL_TRIGGER_EXTRAS\.any \{ extras\.containsKey\(it\) \}/);
+    assert.match(guard, /CALL_TRIGGER_EXTRAS\.any \{ bundle\.containsKey\(it\) \}/);
+  });
+
+  it('finds and strips call extras hidden in the wrappers the launch intent module reads up', () => {
+    const guard = guardSource();
+    assert.match(guard, /val isCallLaunch = hasCallTrigger\(extras, 0\)/);
+    assert.match(guard, /WRAPPER_KEYS = listOf\("data", "payload"\)/);
+    assert.match(guard, /intent\.putExtra\(key, withoutCallExtras\(nested, 1\)\)/);
+    assert.match(guard, /CALL_EXTRAS\.forEach\(copy::remove\)/);
+    // The same wrappers and depth LotusLaunchIntentModule.writeExtras copies to the top level.
+    assert.match(CALL_PLUGIN, /if \(key == "data" \|\| key == "payload"\)/);
+    assert.match(CALL_PLUGIN, /if \(depth > 3\) return/);
+    assert.match(guard, /MAX_WRAPPER_DEPTH = 3/);
+  });
+
+  it('keeps no unused JS path that would read call extras from the launch intent', () => {
+    const handler = read('src/services/CallLaunchHandler.ts');
+    assert.doesNotMatch(handler, /captureLaunchIntent|getInitialIntent|getLaunchIntent/);
   });
 
   it('stamps every MainActivity launch the app builds with call actions', () => {

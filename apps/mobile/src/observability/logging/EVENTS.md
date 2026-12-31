@@ -13,7 +13,7 @@ Each event below has:
 
 - **Purpose** — why it exists and what question it answers
 - **Fields** — payload keys (device/session context is attached automatically,
-  including `email`, `userId`, and `workspaceId` when a session is persisted)
+  including `userId` and `workspaceId` when a session is persisted)
 - **When** — the user-visible or process moment it fires
 - **Typical level** — `info`, `warn`, or `error`
 
@@ -258,7 +258,6 @@ which ends at message highlight.
 | `threadId`                        | Thread id, or `null`                                                                                                                             |
 | `notificationId`                  | Server FCM notification id, same as `notification_payload_received`                                                                              |
 | `notificationType`                | FCM `type`, e.g. `THREAD_REPLY`                                                                                                                  |
-| `metadata`                        | Raw FCM `data.metadata` JSON string (channel/conversation/sender/title)                                                                          |
 
 `outcome` is the journey close reason. `headerStatus` is the title taxonomy.
 They often match (`resolved`/`resolved`, `missing`/`unknown`) but not always:
@@ -363,8 +362,8 @@ context.
 
 **Purpose:** A notification payload reached a delivery process. This is the
 funnel start. Device/session context is attached automatically, including
-`email` from the persisted session cache so headless Android and the iOS
-Notification Service Extension still attribute the event.
+`userId` from the persisted session cache so headless Android still attributes
+the event. The iOS Notification Service Extension sends no user id.
 
 **Fields:**
 
@@ -373,7 +372,6 @@ Notification Service Extension still attribute the event.
 | `notificationId`         | Backend notification id, or `null` when missing                                                    |
 | `notificationType`       | Raw FCM `type` / `category`, or `null`                                                             |
 | `category`               | Closed class: `chat` · `sos` · `reminder` · `control` · `call` · `prefetch` · `ticket` · `unknown` |
-| `metadata`               | Backend metadata string, or `null`                                                                 |
 | `fcmMessageId`           | Firebase message id, or `null`                                                                     |
 | `deliveryContext`        | `foreground` or `background`                                                                       |
 | `hasNotificationPayload` | FCM/APNS included an OS alert block                                                                |
@@ -641,7 +639,7 @@ stay consistent with other app events.
 ### Zero socket connection events
 
 These events use the structured remote logger, so they share the standard
-`serviceName`, `email`, `sessionId`, app, and device fields with Zero mutation
+`serviceName`, `userId`, `sessionId`, app, and device fields with Zero mutation
 events.
 
 #### `zero_socket_connecting`

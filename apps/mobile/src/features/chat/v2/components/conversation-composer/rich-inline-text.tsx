@@ -1,4 +1,12 @@
-import { Fragment, memo, useMemo, type ReactElement, type ReactNode } from 'react';
+import {
+  createContext,
+  Fragment,
+  memo,
+  useContext,
+  useMemo,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { Text, type TextStyle, type ViewStyle } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 import type { LinkPressEvent, MarkdownStyle } from 'react-native-enriched-markdown';
@@ -10,6 +18,18 @@ import {
   MENTION_USER_SCHEME,
 } from './utils/mentionSchemes';
 import { parseInlineRich, type InlineNode, type MentionKind } from './utils/parseInlineRich';
+
+/**
+ * A mark a list draws right after a message's last word, such as "(edited)",
+ * as Slack and Discord do. Unset (the default), bodies draw as they always
+ * have. The inline renderer runs it on at the end of its last line; a body
+ * drawn any other way (blocks, emoji, a Flow plan) puts it under the words,
+ * and a folded body leaves it for when it unfolds.
+ */
+const TrailingMarkContext = createContext<ReactNode>(null);
+
+/** Where a body drawn other than inline puts its trailing mark: under the words, at the right. */
+const TRAILING_MARK_BELOW_STYLE = { alignItems: 'flex-end' } as const;
 
 type RichInlineTextProps = {
   markdown: string;
@@ -101,6 +121,8 @@ type RenderContext = {
   linkUnderline: boolean;
   codeStyle: TextStyle;
   strongColor: string | undefined;
+  /** Bold's own face when the words are in one (`ChatBodyFonts`). */
+  strongFontFamily: string | undefined;
   emColor: string | undefined;
   underlineColor: string | undefined;
   currentUserId: string | undefined;
@@ -132,7 +154,14 @@ const renderNodes = (nodes: InlineNode[], keyPrefix: string, ctx: RenderContext)
 
       case 'strong':
         return (
-          <Text key={key} style={{ fontWeight: 'bold', color: ctx.strongColor }}>
+          <Text
+            key={key}
+            style={{
+              fontWeight: 'bold',
+              ...(ctx.strongFontFamily ? { fontFamily: ctx.strongFontFamily } : {}),
+              color: ctx.strongColor,
+            }}
+          >
             {renderNodes(node.children, key, ctx)}
           </Text>
         );
@@ -252,6 +281,7 @@ const RichInlineTextWithPaletteComponent = ({
   numberOfLines,
 }: RichInlineTextWithPaletteProps): ReactElement => {
   const nodes = useMemo(() => parseInlineRich(markdown), [markdown]);
+  const trailing = useContext(TrailingMarkContext);
 
   const paragraph = markdownStyle.paragraph;
   const rootStyle = useMemo<TextStyle>(
@@ -262,8 +292,15 @@ const RichInlineTextWithPaletteComponent = ({
       ...(paragraph?.fontWeight !== undefined
         ? { fontWeight: paragraph.fontWeight as TextStyle['fontWeight'] }
         : {}),
+      ...(paragraph?.fontFamily !== undefined ? { fontFamily: paragraph.fontFamily } : {}),
     }),
-    [paragraph?.fontSize, paragraph?.color, paragraph?.lineHeight, paragraph?.fontWeight],
+    [
+      paragraph?.fontSize,
+      paragraph?.color,
+      paragraph?.lineHeight,
+      paragraph?.fontWeight,
+      paragraph?.fontFamily,
+    ],
   );
 
   const children = useMemo(
@@ -283,6 +320,7 @@ const RichInlineTextWithPaletteComponent = ({
             : {}),
         },
         strongColor: markdownStyle.strong?.color,
+        strongFontFamily: markdownStyle.strong?.fontFamily,
         emColor: markdownStyle.em?.color,
         underlineColor: markdownStyle.underline?.color,
         currentUserId,
@@ -311,6 +349,7 @@ const RichInlineTextWithPaletteComponent = ({
       {...(numberOfLines ? { numberOfLines } : {})}
     >
       {children}
+      {trailing && !numberOfLines ? <> {trailing}</> : null}
     </Text>
   );
 };
@@ -366,4 +405,9 @@ RichInlineTextWithPalette.displayName = 'RichInlineTextWithPalette';
 const RichInlineText = memo(RichInlineTextComponent);
 RichInlineText.displayName = 'RichInlineText';
 
-export { RichInlineText, RichInlineTextWithPalette };
+export {
+  RichInlineText,
+  RichInlineTextWithPalette,
+  TRAILING_MARK_BELOW_STYLE,
+  TrailingMarkContext,
+};

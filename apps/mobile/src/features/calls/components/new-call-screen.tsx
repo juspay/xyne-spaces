@@ -22,6 +22,7 @@ import {
   PeopleHeader,
   usePeopleHeaderBaseHeight,
 } from '@/src/features/people-picker/components/people-header';
+import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { PERSON_ROW_HEIGHT, PersonRow } from '@/src/features/people-picker/components/person-row';
 import { STEP_BUTTON_CLEARANCE, StepButton } from '@/src/features/people-picker';
 import { usePickablePeople } from '@/src/features/people-picker/hooks/use-pickable-people';
@@ -324,14 +325,12 @@ export function NewCallScreen({ mode = 'call' }: NewCallScreenProps): ReactEleme
 function NoMatches({ tab, searching }: { tab: NewCallTab; searching: boolean }): ReactElement {
   const what = tab === 'people' ? 'No one found' : 'No channels found';
   return (
-    <View className='items-center px-8 pt-12'>
-      <Text className='mb-1 text-h4 font-spaces-medium text-spaces-foreground'>
-        {searching ? what : tab === 'people' ? 'No one to call yet' : 'No channels'}
-      </Text>
-      <Text className='text-center text-body-sm font-spaces-normal text-spaces-muted'>
-        {searching ? 'Try another name.' : 'They show up here once you have some.'}
-      </Text>
-    </View>
+    <ListEmpty
+      placement='top'
+      illustration={searching ? 'searchNone' : tab === 'people' ? 'groupChats' : 'channels'}
+      title={searching ? what : tab === 'people' ? 'No one to call yet' : 'No channels'}
+      body={searching ? 'Try another name.' : 'They show up here once you have some.'}
+    />
   );
 }
 

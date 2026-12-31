@@ -4,7 +4,7 @@ import { useAllUnreadCount } from './useChannels';
 import { useSelector } from '@xstate/react';
 import { stateMachineActor } from '@xyne/shared/machines';
 import { useDmsPaginatedMessages } from './useDmsPaginatedMessagesV2';
-import { useStarredDms } from './useStarredDms';
+import { useStarredDmConversations, useStarredDms } from './useStarredDms';
 import { useCallback, useMemo, useRef } from 'react';
 import { DmListItemData } from '@/src/types/dm-list-item';
 import type { DmListParticipantIdentity } from '@/src/types/dm-list-item';
@@ -35,11 +35,8 @@ export type { DmFilterTab } from '@/src/utils/dm-list-filters';
  *
  * Over the conversations currently loaded, not over the workspace: the list
  * is paginated, so these grow as more pages arrive. That was already true of
- * `unreadDmCount`, which is now one of them.
- *
- * `starred` is the one to watch. Starred conversations outside the loaded
- * pages are only merged in while the Starred tab is the active one (see
- * `mergeStarredDmChannels`), so from another tab this can undercount.
+ * `unreadDmCount`, which is now one of them. Starred conversations are the
+ * exception: all of them are always in the list.
  */
 export type DmFilterCounts = Readonly<Record<DmFilterTab, number>>;
 
@@ -57,12 +54,9 @@ const sortDmListItems = (items: DmListItemData[]): DmListItemData[] => {
   return [...starred, ...rest];
 };
 
-// A starred DM with no loaded conversation still needs a subtitle. Module-level
-// so the identity is stable and row reconciliation sees no change.
-const DM_STARRED_PLACEHOLDER_PREVIEW = {
-  variant: 'text' as const,
-  text: 'Direct message',
-};
+// A starred DM shows no subtitle until its last message is read. Module-level so
+// the identity is stable and row reconciliation sees no change.
+const DM_STARRED_LOADING_PREVIEW = { variant: 'text' as const, text: '' };
 
 const getStringValue = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -205,7 +199,7 @@ export const useDmList = ({
     [cachedUsers, workspaceId],
   );
   const unreadCounts = useAllUnreadCount();
-  const starredDms = useStarredDms(filterTab === 'starred');
+  const starredDms = useStarredDms();
   const userChannelStatuses = useSelector(
     stateMachineActor,
     state => state.context.userChannelStatuses,
@@ -232,12 +226,14 @@ export const useDmList = ({
     unreadCounts,
   });
 
-  const channelsForDisplay = useMemo(() => {
-    if (filterTab !== 'starred') {
-      return channels;
-    }
-    return mergeStarredDmChannels(channels, starredDms);
-  }, [channels, filterTab, starredDms]);
+  // Starred DMs sort first, so one that arrived with a later page would push the
+  // whole list down. Before the first page they wait, or they would show alone.
+  const showStarredDms = filterTab === 'starred' || channels.length > 0;
+  const channelsForDisplay = useMemo(
+    () => (showStarredDms ? mergeStarredDmChannels(channels, starredDms) : channels),
+    [channels, showStarredDms, starredDms],
+  );
+  const starredConversations = useStarredDmConversations(starredDms, messagesMap, showStarredDms);
 
   const starredDmChannelIds = useMemo(
     () => new Set(starredDms.map(entry => entry.channelId)),
@@ -298,7 +294,7 @@ export const useDmList = ({
 
       const participantUserIds = getDmAvatarUserIds(channel, userID);
       const participantIdentities = buildParticipantIdentities(participantUserIds, usersById);
-      const conversation = messagesMap.get(channel.id);
+      const conversation = messagesMap.get(channel.id) ?? starredConversations.get(channel.id);
 
       const {
         summary,
@@ -312,8 +308,10 @@ export const useDmList = ({
       });
 
       const lastMessage =
-        conversation === undefined && starredDmChannelIds.has(channel.id)
-          ? DM_STARRED_PLACEHOLDER_PREVIEW
+        conversation === undefined &&
+        starredDmChannelIds.has(channel.id) &&
+        !starredConversations.has(channel.id)
+          ? DM_STARRED_LOADING_PREVIEW
           : messagePreview;
 
       const unreadCount = unreadCounts[channel.id] ?? 0;
@@ -354,6 +352,7 @@ export const useDmList = ({
     channelsForDisplay,
     messagesMap,
     rowCache,
+    starredConversations,
     starredDmChannelIds,
     statusByChannelId,
     unreadCounts,

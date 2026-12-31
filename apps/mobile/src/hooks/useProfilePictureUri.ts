@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Directory, File, Paths } from 'expo-file-system';
-import { InteractionManager } from 'react-native';
 import { createMMKV } from 'react-native-mmkv';
 
 import {
@@ -9,7 +8,8 @@ import {
   sanitizeCacheKey,
 } from '@/src/components/ui/avatar/avatar.utils';
 import CallNotificationDataModule from '@/src/modules/CallNotificationDataModule';
-import { cacheMtlsRemoteFileByType } from '@/src/utils/mtlsDiskCache';
+import { cacheMtlsRemoteFileByType, deleteCacheDirectory } from '@/src/utils/mtlsDiskCache';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 type CacheEntry = {
   uri: string;
@@ -24,6 +24,7 @@ type FetchedAvatarState = {
 const memoryCache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<string | null>>();
 
+const AVATAR_CACHE_DIRECTORY = 'lotus-avatars';
 const AVATAR_CACHE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif'] as const;
 
 /**
@@ -44,10 +45,19 @@ let avatarCacheDir: Directory | null = null;
 
 function getAvatarCacheDir(): Directory {
   if (!avatarCacheDir) {
-    avatarCacheDir = new Directory(Paths.cache, 'lotus-avatars');
+    avatarCacheDir = new Directory(Paths.cache, AVATAR_CACHE_DIRECTORY);
     avatarCacheDir.create({ intermediates: true, idempotent: true });
   }
   return avatarCacheDir;
+}
+
+/** For sign-out: the pictures, their index and what is in memory. */
+export function clearProfilePictureCache(): void {
+  memoryCache.clear();
+  inflight.clear();
+  avatarIndex.clearAll();
+  avatarCacheDir = null;
+  deleteCacheDirectory(AVATAR_CACHE_DIRECTORY);
 }
 
 function guessExtension(picturePath: string, contentType?: string): string {
@@ -244,7 +254,7 @@ export function useProfilePictureUri(
 
     let cancelled = false;
 
-    const hydrationTask = InteractionManager.runAfterInteractions(() => {
+    const hydrationTask = deferToNextTask(() => {
       if (cancelled) return;
 
       void fetchProtectedProfilePictureUri(userId, trimmedPath)

@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 
 import { apiGet } from '@/src/services/apiClient';
 
+import { deskContactsCache } from './desk-contacts-cache';
 import type { DeskContact } from './mailbox-reply.suggestions';
 
 const CONTACTS_CACHE_TTL_MS = 5 * 60 * 60 * 1000;
 
-const contactsCache = new Map<string, { at: number; contacts: DeskContact[] }>();
+const contactsCache = deskContactsCache;
 
 type DeskContactsResponse = {
   contacts?: DeskContact[] | undefined;

@@ -1,3 +1,5 @@
+import { MAX_TAG_DEPTH } from '@/src/utils/htmlText';
+
 type HtmlTextNode = {
   kind: 'text';
   value: string;
@@ -32,7 +34,7 @@ const VOID_TAGS = new Set([
 
 const LIST_TAGS = new Set(['ol', 'ul']);
 const MIN_NESTED_LIST_INDENT = 3;
-const MARKDOWN_CODE_PATTERN = /```[\s\S]*?```|`[^`\n]*`/g;
+const MARKDOWN_CODE_PATTERN = /```[^`]*(?:`(?!``)[^`]*)*```|`[^`\n]*`/g;
 const CODE_TOKEN_OPEN = '\uE000xyne-list-code:';
 const CODE_TOKEN_CLOSE = '\uE001';
 const CODE_TOKEN_PATTERN = /\uE000xyne-list-code:(\d+)\uE001/g;
@@ -143,7 +145,8 @@ const parseHtmlFragment = (html: string): HtmlNode[] => {
     };
     stack[stack.length - 1]!.children.push(element);
 
-    if (!isVoid) stack.push(element);
+    // Deeper content stays in the last element, or reading the tree would overflow the stack.
+    if (!isVoid && stack.length <= MAX_TAG_DEPTH) stack.push(element);
     cursor = tagEnd + 1;
   }
 

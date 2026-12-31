@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { memo, useCallback, type ReactElement } from 'react';
+import { memo, useCallback, useState, type ReactElement } from 'react';
 import { Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -23,9 +23,10 @@ import { formatFileSize } from '@/src/components/chat/message/message-attachment
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import {
   claimRemoteUserDraftDelete,
-  clearDraft,
-  setDraft,
+  forgetDraft,
+  adoptSyncedDraft,
 } from '@/src/components/input-composer/utils/drafts';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useUserSnapshot } from '@/src/components/ui/avatar/avatar.utils';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import {
@@ -63,6 +64,7 @@ import { stateMachineActor } from '@/src/machines/appStateMachine';
 import { copyToClipboard } from '@/src/utils/clipboard';
 import { haptics } from '@/src/utils/haptics';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
@@ -92,7 +94,14 @@ import {
 } from '../twin-draft-api';
 import { dismissTwinDraftLocally, undismissTwinDraftLocally } from '../twin-draft-dismissed';
 import { setTwinDraftOpenSelection } from '../twin-draft-open';
-import { twinDraftPreview, type TwinReplyDraftView } from '../twin-draft-utils';
+import { ClampedText } from './clamped-text';
+import { confirmFullReply } from './confirm-full-reply';
+import {
+  formatTwinDestinationLabel,
+  twinDestinationName,
+  twinDraftPreview,
+  type TwinReplyDraftView,
+} from '../twin-draft-utils';
 
 /** A suggested reply shows a line more than a draft: it is what the user is asked to approve. */
 const TWIN_BODY_LINES = CARD_BODY_LINES + 1;
@@ -141,16 +150,28 @@ const copyText = (html: string): void =>
 
 /**
  * Runs a change at once, with no Undo, and says how it went: "Sent to # eng"
- * after Send now. A failure says so, and Zero puts the card back.
+ * after Send now. It waits for the server, which may refuse what the phone has already applied. A
+ * failure says so, and Zero puts the card back.
  */
 const runAndSay = async (
   name: string,
   start: Parameters<typeof runQueuedMutation>[1],
   done: string,
   failed: string,
-): Promise<void> => {
-  if (await runQueuedMutation(name, start)) toast.success(done);
+): Promise<boolean> => {
+  let accepted: Promise<boolean> = Promise.resolve(false);
+  const applied = await runQueuedMutation(name, () => {
+    const mutation = start();
+    accepted = awaitMutation(mutation).then(
+      () => true,
+      () => false,
+    );
+    return mutation;
+  });
+  const ok = applied && (await accepted);
+  if (ok) toast.success(done);
   else toast.error(failed, { description: 'Please try again.' });
+  return ok;
 };
 
 /** A message's first file, as its card's pill shows it. */
@@ -224,7 +245,7 @@ export const DraftCard = memo(function DraftCard({
 
   const open = (): void => {
     if (draft.content) {
-      setDraft(composerDraftLookupId(draft.channelId, draft.conversationId), {
+      adoptSyncedDraft(composerDraftLookupId(draft.channelId, draft.conversationId), {
         text: composerHtmlToPlainText(draft.content),
         html: draft.content,
       });
@@ -246,14 +267,20 @@ export const DraftCard = memo(function DraftCard({
       () => zero.mutate(mutators.draftMessages.send({ id: draft.id, timestamp: Date.now() })),
       `Sent to ${where}`,
       'Send failed',
-    );
+    ).then(sent => {
+      if (sent)
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
+    });
   };
   const remove = (): void =>
     handlers.remove(
       draft.id,
       { done: 'Draft deleted', failed: 'Could not delete this draft.' },
       async () => {
-        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+        forgetDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
         const remoteId = claimRemoteUserDraftDelete(draft);
         if (!remoteId) return true;
         return runQueuedMutation('draftMessages.delete', () =>
@@ -316,9 +343,22 @@ export const TwinCard = memo(function TwinCard({
   const openInChat = useOpenInChat();
   const { isOffline } = useZeroOfflineState();
   const channel = useChannelPlace(twin.channelId, currentUserId);
-  const place = placeOf(channel, false, true);
-  const where = `reply ${isDmScope(channel.scopeType) ? 'to' : 'in'} ${place}`;
+  const source = isDmScope(channel.scopeType)
+    ? `DM with ${channel.name}`
+    : placeOf(channel, false, true);
+  // A reaction goes on the source message, whatever the draft's destination.
+  const isReaction = twin.action === 'react';
+  const destination = useSelector(stateMachineActor, state =>
+    twinDestinationName(twin, state.context),
+  );
+  const where = isReaction
+    ? `React in ${source}`
+    : formatTwinDestinationLabel(twin, { source, destination });
   const reply = twinDraftPreview(twin);
+  // What "Send as is" sends, as text. The preview is cut by length and by lines.
+  const fullReply = stripDraftHtml(twin.message ?? '');
+  const [measured, setMeasured] = useState<{ id: string; isCut: boolean } | null>(null);
+  const isReplyCut = reply !== fullReply || measured?.id !== twin.id || measured.isCut;
 
   const review = (): void => {
     setTwinDraftOpenSelection({ conversationId: twin.conversationId, draftId: twin.id });
@@ -336,6 +376,16 @@ export const TwinCard = memo(function TwinCard({
    * once, so a row Zero has not dropped yet does not come back.
    */
   const sendAsIs = (): void => {
+    // Never send what was not all on the card: show it whole first.
+    if (!isReaction && isReplyCut) {
+      void confirmFullReply(fullReply).then(ok => {
+        if (ok) sendNowAsIs();
+      });
+      return;
+    }
+    sendNowAsIs();
+  };
+  const sendNowAsIs = (): void => {
     if (isOffline) {
       void haptics.warning();
       toast.warning("You're offline. Reconnect to send.");
@@ -343,7 +393,12 @@ export const TwinCard = memo(function TwinCard({
     }
     dismissTwinDraftLocally(twin.id);
     approveTwinReplyDraft(twin.id).then(
-      () => toast.success(`Sent to ${place}`),
+      () =>
+        toast.success(
+          isReaction
+            ? `Reacted in ${source}`
+            : formatTwinDestinationLabel(twin, { source, destination, isSent: true }),
+        ),
       (error: unknown) => {
         if (isTwinDraftGoneError(error)) {
           toast.warning('This draft is no longer available.');
@@ -406,12 +461,13 @@ export const TwinCard = memo(function TwinCard({
     >
       <View className='p-3'>
         <TwinQuote twin={twin} />
-        <Text
-          numberOfLines={TWIN_BODY_LINES}
+        <ClampedText
+          lines={TWIN_BODY_LINES}
           className='text-body font-spaces-normal text-spaces-foreground'
+          onCutChange={(isCut): void => setMeasured({ id: twin.id, isCut })}
         >
           {reply}
-        </Text>
+        </ClampedText>
         <View className='mt-3 flex-row gap-2'>
           <CardButton label='Review' icon={Sparkle} iconRole='accent' onPress={review} />
           <CardButton label='Dismiss' icon={X} onPress={dismiss} />
@@ -421,7 +477,7 @@ export const TwinCard = memo(function TwinCard({
   );
 });
 
-/** Twin's sparkle, "Twin · reply in # eng", and how long ago it suggested it. */
+/** Twin's sparkle, "Twin · Reply in # eng", and how long ago it suggested it. */
 function TwinStrip({ where, ago }: { where: string; ago: string }): ReactElement {
   const accent = colorOf(useCSSVariable(cssVar('accent')));
   return (

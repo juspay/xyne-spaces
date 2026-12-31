@@ -9,7 +9,9 @@ import {
   isPersistentAttachmentDownloadAvailable,
   startPersistentAttachmentDownload,
 } from '@/src/modules/downloads/NativeAttachmentDownload';
+import { isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
 import { cacheMtlsAttachmentFile } from '@/src/hooks/useMtlsAttachmentFile';
+import { getActiveKeyring } from '@/src/services/encryption/activeKeyring';
 import { shareOrSaveAttachment } from '@/src/components/attachments-viewer/utils/saveAttachment';
 
 export function usePersistentAttachmentDownload() {
@@ -17,10 +19,11 @@ export function usePersistentAttachmentDownload() {
 
   const download = useCallback(
     async (attachmentId: string, filename?: string | null, mimeType?: string) => {
-      if (isStarting) return;
+      if (isStarting || !isValidAttachmentId(attachmentId)) return;
       setIsStarting(true);
       try {
-        if (isPersistentAttachmentDownloadAvailable()) {
+        // The background job cannot decrypt, so encrypted files go through the shared download.
+        if (isPersistentAttachmentDownloadAvailable() && !getActiveKeyring()) {
           if (Number(Platform.Version) >= 33) {
             await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
           }
@@ -41,7 +44,7 @@ export function usePersistentAttachmentDownload() {
           await FileSystem.makeDirectoryAsync(stagingDirectory, { intermediates: true }).catch(
             () => undefined,
           );
-          const destinationPath = `${stagingDirectory}/${attachmentId}-${sanitizeCacheFileName(displayName)}`;
+          const destinationPath = `${stagingDirectory}/${attachmentId}`;
           const headers = await buildAuthenticatedHeaders();
 
           await startPersistentAttachmentDownload({

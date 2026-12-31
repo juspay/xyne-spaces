@@ -30,6 +30,8 @@ const inflightRequests = new Map<string, Promise<string>>();
 const queuedEmojiFetches: Array<() => void> = [];
 let activeEmojiFetches = 0;
 const DEFAULT_EMOJI_PREFETCH_CONCURRENCY = 3;
+// Ids come from message, email and reaction content, and end up in a URL and a file path.
+const SAFE_EMOJI_ID = /^[A-Za-z0-9_-]+$/;
 
 // Synchronous memory cache of already-resolved emojiId → file:// URI. Populated by
 // getMtlsEmojiUri (on both cache-hit and fetch-success). Lets hooks seed their initial
@@ -162,7 +164,7 @@ function clearOtherEmojiCacheFiles(emojiId: string, keepExtension: string): void
  * e.g. resolving placeholders embedded in a message body).
  */
 export async function getMtlsEmojiUri(emojiId: string): Promise<string> {
-  if (!emojiId) throw new Error('emojiId required');
+  if (!SAFE_EMOJI_ID.test(emojiId)) throw new Error('Invalid emoji id');
 
   const memo = resolvedEmojiUriCache.get(emojiId);
   if (memo) return memo;

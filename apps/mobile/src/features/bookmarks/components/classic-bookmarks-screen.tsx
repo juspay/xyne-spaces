@@ -40,17 +40,17 @@ const BOOKMARK_EMPTY_STATE: Record<
   all: {
     title: 'No bookmarks yet',
     description: 'Saved messages and reminders will appear here.',
-    illustration: 'bookmarks',
+    illustration: 'bookmarksSaved',
   },
   reminder: {
     title: 'No reminders yet',
     description: 'Message reminders will appear here.',
-    illustration: 'bookmarkReminders',
+    illustration: 'bookmarksReminders',
   },
   complete: {
     title: 'No completed bookmarks',
     description: 'Bookmarks you mark complete will appear here.',
-    illustration: 'bookmarkComplete',
+    illustration: 'bookmarksDone',
   },
 };
 

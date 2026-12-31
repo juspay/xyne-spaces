@@ -27,6 +27,8 @@ interface ParticipantTileViewProps {
   name: string;
   isLocal: boolean;
   isAgent: boolean;
+  /** A guest let in from the lobby under a typed name: marked so they don't pass as a teammate. */
+  isGuest?: boolean;
   pictureUri?: string | null | undefined;
   isMicMuted: boolean;
   isSpeaking: boolean;
@@ -124,6 +126,7 @@ export const ParticipantTileView = memo(function ParticipantTileView({
   name,
   isLocal,
   isAgent,
+  isGuest = false,
   pictureUri,
   isMicMuted,
   isSpeaking,
@@ -142,7 +145,8 @@ export const ParticipantTileView = memo(function ParticipantTileView({
   const hasVideo = !!video;
   const speaking = isSpeaking && !isMicMuted;
   const avatarSize = avatarSizeFor(variant, width, height);
-  const label = isLocal ? 'You' : name;
+  // "External", as the participants list calls them.
+  const label = isLocal ? 'You' : isGuest ? `${name} · External` : name;
 
   // "You're sharing your screen" replaces the video so the phone doesn't mirror itself.
   if (isScreenShare && isLocal) {
@@ -253,8 +257,15 @@ export const ParticipantTileView = memo(function ParticipantTileView({
       ) : null}
 
       {/* Hero status pills sit just above the control bar */}
-      {isHero && !isLocal && (isMicMuted || connection !== 'good') ? (
+      {isHero && !isLocal && (isMicMuted || connection !== 'good' || isGuest) ? (
         <View style={[styles.heroPills, { bottom: insets.bottom + 10 }]} pointerEvents='none'>
+          {isGuest ? (
+            <StatusPill>
+              <Text style={styles.chipText} maxFontSizeMultiplier={1.2}>
+                {name} · External
+              </Text>
+            </StatusPill>
+          ) : null}
           {isMicMuted ? (
             <StatusPill>
               <MicOff size={13} color={callColors.onColor} />

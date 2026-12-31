@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react';
-import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  Platform,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { CircleX, Search } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -28,7 +35,7 @@ type SearchPillProps = {
   onChangeText: (value: string) => void;
   placeholder: string;
   maxLength?: number | undefined;
-  inputRef?: RefObject<TextInput | null> | undefined;
+  inputRef?: RefObject<TextInputInstance | null> | undefined;
   onSubmitEditing?: (() => void) | undefined;
   /** For the pill's place in its parent. */
   className?: string | undefined;
@@ -98,7 +105,7 @@ export function FindField({ placeholder, onQueryCommit }: FindFieldProps): React
     '--color-spaces-subtle',
     '--color-spaces-accent',
   ]);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [text, setText] = useState('');
   const [committer] = useState(() =>
     createDebouncedCommitter(onQueryCommit, {

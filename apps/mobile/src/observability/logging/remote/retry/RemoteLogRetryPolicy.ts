@@ -52,6 +52,53 @@ export function isRetryableRemoteLogError(error: unknown): boolean {
   return false;
 }
 
+export function isSignInRefusal(error: unknown): boolean {
+  return error instanceof RemoteLogDeliveryError && error.statusCode === 401;
+}
+
+/** The server will never take this batch. A 401 is left out: signing in again can fix it. */
+export function isPermanentRefusal(error: unknown): boolean {
+  return (
+    error instanceof RemoteLogDeliveryError &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    !isSignInRefusal(error) &&
+    !isRetryableRemoteLogError(error)
+  );
+}
+
+const MAXIMUM_SKIPPED_SENDS = 30;
+
+/**
+ * Spaces out the automatic sends while the server answers 401: it takes nothing until the member
+ * signs in again. Each refusal skips more turns of the flush timer, up to about five minutes.
+ */
+export class SignInRefusalPause {
+  private refusalCount = 0;
+  private turnsToSkip = 0;
+
+  get isActive(): boolean {
+    return this.turnsToSkip > 0;
+  }
+
+  /** One turn of the flush timer passed. */
+  passTurn(): void {
+    if (this.turnsToSkip > 0) this.turnsToSkip -= 1;
+  }
+
+  noteFailure(error: unknown): void {
+    if (!isSignInRefusal(error)) return;
+    this.refusalCount += 1;
+    this.turnsToSkip = Math.min(2 ** this.refusalCount - 1, MAXIMUM_SKIPPED_SENDS);
+  }
+
+  /** A batch was taken, or someone signed in. */
+  end(): void {
+    this.refusalCount = 0;
+    this.turnsToSkip = 0;
+  }
+}
+
 export function calculateRetryDelayMs(
   failedAttemptNumber: number,
   policy: RemoteLogRetryPolicy,

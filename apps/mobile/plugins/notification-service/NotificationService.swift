@@ -164,6 +164,9 @@ private enum Constants {
     static let maxStoredNotificationMessages = 25
     static let appGroupId = "group.net.juspay.xynespaces.share"
     static let mmkvId = "lotus-startup"
+    /// Message texts and SOS alerts, encrypted (react-native-mmkv's `lotus-notifications`, see
+    /// src/storage/mmkv/instances.ts). Its key: NotificationStoreKeychain.
+    static let notificationMmkvId = "lotus-notifications-encrypted"
     static let notificationSoundKey = "xyne-global:notificationSoundId"
     static let settingsStorageKey = "settings:v1"
 
@@ -227,6 +230,8 @@ private enum Constants {
 final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDelegate {
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttemptContent: UNMutableNotificationContent?
+    /// The message text, when the push carried it encrypted and it could be opened.
+    private var openedPreview: String?
     private var downloadTask: URLSessionDataTask?
     private var sosAudioPlayer: AVAudioPlayer?
     private var sosAudioFinish: (() -> Void)?
@@ -256,12 +261,26 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return
         }
 
+        // The server keeps sending when it never heard of the sign-out. iOS cannot drop the
+        // banner, so show one that says nothing about the message.
+        if isSignedOut() {
+            let neutral = UNMutableNotificationContent()
+            neutral.body = "Sign in to see your notifications"
+            self.bestAttemptContent = neutral
+            deliverBestAttemptContent(reason: "signed-out")
+            return
+        }
+
         // Debug Marker: temporary visible prefix to confirm NSE execution on-device.
         // bestAttemptContent.title = "[NSE] " + bestAttemptContent.title
 
         let sosAlert = isSosAlert(userInfo: request.content.userInfo)
         log("isSosAlert=\(sosAlert) keys=\(sortedUserInfoKeys(request.content.userInfo))")
 
+        openedPreview = openEncryptedPreview(userInfo: request.content.userInfo)
+        if let openedPreview {
+            bestAttemptContent.body = openedPreview
+        }
         applySenderPrefix(to: bestAttemptContent, userInfo: request.content.userInfo)
         if sosAlert {
             logIncomingNotificationSoundDiagnostics(
@@ -361,10 +380,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             log("Call relay: App Group unavailable")
             return
         }
-        guard let payload = propertyListSafe(userInfo) as? [String: Any] else {
-            log("Call relay: payload is not property-list safe")
-            return
-        }
+        let payload = callControlFields(userInfo, metadata: metadata)
         var entries = (defaults.array(forKey: Self.pendingCallDismissalsKey) as? [[String: Any]]) ?? []
         entries.append(["payload": payload, "receivedAt": Date().timeIntervalSince1970])
         if entries.count > Self.maxPendingCallDismissals {
@@ -381,24 +397,49 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         log("Call relay: \(type ?? "") handed to the app")
     }
 
-    /// UserDefaults stores property-list types only. APNs payloads are nearly that,
-    /// but keys arrive as AnyHashable and values can include NSNull.
-    private func propertyListSafe(_ value: Any) -> Any? {
-        switch value {
-        case let dict as [AnyHashable: Any]:
+    /// Only what the app's dismiss handling reads (LotusCallPushRouter.parse in
+    /// withVoipPushIOS.cjs): the call's ids, the push type, the reason and when it was sent.
+    /// Every extension can read the App Group, and it is not encrypted, so never the caller's
+    /// name, the message or anything else the push carries.
+    private static let callControlKeys = [
+        "type", "callId", "relatedEntityId", "uuid", "actionUrl", "reason",
+        "sentAt", "sent_at", "pushSentAt",
+    ]
+
+    private func callControlFields(
+        _ userInfo: [AnyHashable: Any],
+        metadata: [String: Any]
+    ) -> [String: Any] {
+        func pick(_ source: [AnyHashable: Any], _ keys: [String]) -> [String: Any] {
             var out: [String: Any] = [:]
-            for (key, raw) in dict {
-                guard let key = key as? String, let safe = propertyListSafe(raw) else { continue }
-                out[key] = safe
+            for key in keys {
+                if let text = source[key] as? String {
+                    out[key] = text
+                } else if let number = source[key] as? NSNumber {
+                    out[key] = number
+                }
             }
             return out
-        case let array as [Any]:
-            return array.compactMap { propertyListSafe($0) }
-        case is String, is NSNumber, is Date, is Data:
-            return value
-        default:
-            return nil
         }
+        func dictionary(_ value: Any?) -> [String: Any] {
+            if let dict = value as? [String: Any] { return dict }
+            if let raw = value as? String,
+               let data = raw.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return parsed
+            }
+            return [:]
+        }
+
+        var fields = pick(userInfo, Self.callControlKeys)
+        let meta = pick(metadata, Self.callControlKeys)
+        if !meta.isEmpty { fields["metadata"] = meta }
+        let nested = dictionary(userInfo["data"])
+        var data = pick(nested, ["callId"])
+        let nestedMeta = pick(dictionary(nested["metadata"]), ["callId"])
+        if !nestedMeta.isEmpty { data["metadata"] = nestedMeta }
+        if !data.isEmpty { fields["data"] = data }
+        return fields
     }
 
     override func serviceExtensionTimeWillExpire() {
@@ -563,6 +604,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         let metadata = extractMetadata(from: userInfo)
 
         let candidates: [String?] = [
+            openedPreview,
             stringValue(metadata["message"]),
             stringValue(metadata["messageText"]),
             stringValue(metadata["body"]),
@@ -697,6 +739,26 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             stringValue(userInfo["senderId"]),
             stringValue(userInfo["userId"])
         ])
+    }
+
+    /// The message text from `msg_body_enc`; nil keeps the alert's own body. With client encryption
+    /// off the server sends the text itself.
+    private func openEncryptedPreview(userInfo: [AnyHashable: Any]) -> String? {
+        guard let preview = stringValue(userInfo["msg_body_enc"]), !preview.isEmpty else { return nil }
+        guard preview.hasPrefix("ENC:v1|") else { return preview }
+        guard currentSharedUserId() != nil,
+            let workspaceId = stringValue(userInfo["workspaceId"]),
+            let text = TransitPreview.open(
+                preview,
+                workspaceId: workspaceId,
+                appGroupId: Constants.appGroupId,
+                mmkvId: Constants.mmkvId
+            ), !text.isEmpty
+        else {
+            log("Encrypted preview could not be opened; keeping the alert's body")
+            return nil
+        }
+        return text
     }
 
     /// Prepend sender for non-DM channel notifications (matches backend desktop + JS display).
@@ -1049,7 +1111,8 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
                 stringValue(request.content.body)
             ]) ?? "",
             "receivedAt": Int64(Date().timeIntervalSince1970 * 1000),
-            "rawData": stringMap(from: payload)
+            // buildSosTrayData needs only the type; everything else it uses is a field above.
+            "rawData": stringMap(from: payload.filter { $0.key == "type" })
         ]
 
         if let actionUrl {
@@ -1072,8 +1135,13 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
         alert["ownerUserId"] = ownerUserId
         let key = "\(Constants.sosAlertsStorageKeyPrefix):\(ownerUserId)"
+        guard let cryptKey = NotificationStoreKeychain.readKey() else {
+            // Never kept unencrypted. The alert itself still shows.
+            log("SOS persist skipped: no notification store key")
+            return
+        }
 
-        var alerts = readPersistedSosAlerts(forKey: key)
+        var alerts = readPersistedSosAlerts(forKey: key, cryptKey: cryptKey)
         if alerts.contains(where: { stringValue($0["id"]) == notificationId }) {
             log("SOS persist skipped: already stored id=\(notificationId)")
             return
@@ -1096,20 +1164,20 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             log("SOS persist skipped: owner changed before write id=\(notificationId)")
             return
         }
-        let ok = NotificationCacheSetString(Constants.appGroupId, Constants.mmkvId, key, json)
+        let ok = writeNotificationStoreString(json, forKey: key, cryptKey: cryptKey)
         log("SOS persisted id=\(notificationId) key=\(key) ok=\(ok)")
     }
 
+    private func isSignedOut() -> Bool {
+        NotificationCacheGetString(
+            Constants.appGroupId,
+            Constants.mmkvId,
+            Constants.authTokenSignedOutHandoffKey
+        ) == Constants.authTokenSignedOutState
+    }
+
     private func currentSharedUserId() -> String? {
-        guard
-            NotificationCacheGetString(
-                Constants.appGroupId,
-                Constants.mmkvId,
-                Constants.authTokenSignedOutHandoffKey
-            ) != Constants.authTokenSignedOutState
-        else {
-            return nil
-        }
+        guard !isSignedOut() else { return nil }
 
         return firstNonEmpty([
             NotificationCacheGetString(
@@ -1132,9 +1200,9 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         content.userInfo = userInfo
     }
 
-    private func readPersistedSosAlerts(forKey key: String) -> [[String: Any]] {
+    private func readPersistedSosAlerts(forKey key: String, cryptKey: String) -> [[String: Any]] {
         guard
-            let raw = NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key),
+            let raw = readNotificationStoreString(forKey: key, cryptKey: cryptKey),
             let data = raw.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data),
             let alerts = parsed as? [[String: Any]]
@@ -1436,10 +1504,13 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
     }
 
     private func shouldUseMtlsDownload(for url: URL) -> Bool {
-        guard let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased(), !apiHost.isEmpty else {
+        guard let apiURL = URL(string: Constants.apiBaseURL),
+              let apiHost = apiURL.host?.lowercased(), !apiHost.isEmpty else {
             return false
         }
-        return url.host?.lowercased() == apiHost
+        return url.scheme?.lowercased() == "https" &&
+            url.host?.lowercased() == apiHost &&
+            (url.port ?? 443) == (apiURL.port ?? 443)
     }
 
     private func resolveSenderPictureURL(from request: UNNotificationRequest) -> URL? {
@@ -2001,6 +2072,37 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         return context
     }
 
+    // MARK: - Notification store (message texts and SOS alerts)
+
+    /// From the encrypted store; else a copy an older version left in the plain one, which the
+    /// next write moves over.
+    private func readNotificationStoreString(forKey key: String, cryptKey: String) -> String? {
+        if let value = NotificationSecureCacheGetString(
+            Constants.appGroupId,
+            Constants.notificationMmkvId,
+            cryptKey,
+            key
+        ) {
+            return value
+        }
+        return NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key)
+    }
+
+    /// Into the encrypted store only, and drops any plain copy once that worked.
+    private func writeNotificationStoreString(_ value: String, forKey key: String, cryptKey: String) -> Bool {
+        guard NotificationSecureCacheSetString(
+            Constants.appGroupId,
+            Constants.notificationMmkvId,
+            cryptKey,
+            key,
+            value
+        ) else {
+            return false
+        }
+        _ = NotificationCacheDeleteKey(Constants.appGroupId, Constants.mmkvId, key)
+        return true
+    }
+
     // MARK: - Notification v3 tray group (matches notificationMessageStore.ts)
 
     private struct NotificationV3GroupState {
@@ -2029,6 +2131,11 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
 
         let storageKey = "\(Constants.notifGroupKeyPrefix):\(userId):\(storeKeySuffix)"
+        guard let cryptKey = NotificationStoreKeychain.readKey() else {
+            // Never kept unencrypted. The notification itself still shows.
+            log("Notification v3 group: no notification store key; not kept messageId=\(messageId)")
+            return
+        }
         let metadata = extractMetadata(from: request.content.userInfo)
         let content = request.content
 
@@ -2041,7 +2148,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return
         }
 
-        var group = loadNotificationV3Group(forKey: storageKey)
+        var group = loadNotificationV3Group(forKey: storageKey, cryptKey: cryptKey)
         if group.messages.contains(where: { stringValue($0["messageId"]) == messageId }) {
             log("Notification v3 group: messageId \(messageId) already stored")
             return
@@ -2079,8 +2186,8 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
 
         var didPersist = false
         for attempt in 1...3 {
-            let didWrite = writeNotificationV3Group(group, forKey: storageKey)
-            let reloaded = loadNotificationV3Group(forKey: storageKey)
+            let didWrite = writeNotificationV3Group(group, forKey: storageKey, cryptKey: cryptKey)
+            let reloaded = loadNotificationV3Group(forKey: storageKey, cryptKey: cryptKey)
             let containsMessage = reloaded.messages.contains(where: {
                 stringValue($0["messageId"]) == messageId
             })
@@ -2118,9 +2225,9 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         }
     }
 
-    private func loadNotificationV3Group(forKey key: String) -> NotificationV3GroupState {
+    private func loadNotificationV3Group(forKey key: String, cryptKey: String) -> NotificationV3GroupState {
         guard
-            let raw = NotificationCacheGetString(Constants.appGroupId, Constants.mmkvId, key),
+            let raw = readNotificationStoreString(forKey: key, cryptKey: cryptKey),
             let data = raw.data(using: .utf8),
             let parsed = try? JSONSerialization.jsonObject(with: data)
         else {
@@ -2142,7 +2249,11 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
         )
     }
 
-    private func writeNotificationV3Group(_ group: NotificationV3GroupState, forKey key: String) -> Bool {
+    private func writeNotificationV3Group(
+        _ group: NotificationV3GroupState,
+        forKey key: String,
+        cryptKey: String
+    ) -> Bool {
         var payload: [String: Any] = [
             "title": group.title,
             "messages": group.messages
@@ -2163,7 +2274,7 @@ final class NotificationService: UNNotificationServiceExtension, AVAudioPlayerDe
             return false
         }
 
-        let success = NotificationCacheSetString(Constants.appGroupId, Constants.mmkvId, key, json)
+        let success = writeNotificationStoreString(json, forKey: key, cryptKey: cryptKey)
         if !success {
             lotusReportFailure("MMKV write failed for key=\(key)", context: "writeNotificationV3Group")
         }
@@ -2220,21 +2331,17 @@ private final class MtlsNotificationSessionDelegate: NSObject, URLSessionDelegat
         _ challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
+        // A redirect can lead to another host, which must not see the device's certificate.
+        let apiHost = URL(string: Constants.apiBaseURL)?.host?.lowercased()
         switch challenge.protectionSpace.authenticationMethod {
-        case NSURLAuthenticationMethodClientCertificate:
+        case NSURLAuthenticationMethodClientCertificate
+            where challenge.protectionSpace.host.lowercased() == apiHost:
             let credential = URLCredential(
                 identity: identity,
                 certificates: [certificate],
                 persistence: .forSession
             )
             completionHandler(.useCredential, credential)
-
-        case NSURLAuthenticationMethodServerTrust:
-            guard let trust = challenge.protectionSpace.serverTrust else {
-                completionHandler(.performDefaultHandling, nil)
-                return
-            }
-            completionHandler(.useCredential, URLCredential(trust: trust))
 
         default:
             completionHandler(.performDefaultHandling, nil)

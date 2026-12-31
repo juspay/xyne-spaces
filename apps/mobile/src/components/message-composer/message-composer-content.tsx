@@ -12,6 +12,7 @@ import {
   formatCallSuggestedTicketsMarkdown,
   isCallSuggestedTicketsMessage,
 } from '@/src/utils/callSuggestedTicketsMarkdown';
+import { isUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 import { DebugBoundary } from './utils/debug-boundary';
 
 const Content = memo((): ReactElement | null => {
@@ -56,7 +57,9 @@ const Content = memo((): ReactElement | null => {
     }
     const metadata = item.metadata as { contentFormat?: string } | null;
     const shouldParse =
-      metadata?.contentFormat !== 'markdown' || /<\/?[a-z][^>]*>/i.test(rawContent);
+      isUndecryptableMessage(rawContent) ||
+      metadata?.contentFormat !== 'markdown' ||
+      /<\/?[a-z][^>]*>/i.test(rawContent);
 
     let body = shouldParse ? htmlToMD(rawContent) : rawContent;
     if (isCallSuggestedTicketsMessage(item.metadata)) {

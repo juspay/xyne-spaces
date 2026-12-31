@@ -48,6 +48,13 @@ function isDashboardWebviewSegment(seg: string): seg is keyof typeof DASHBOARD_W
   return seg in DASHBOARD_WEBVIEW_ROUTES;
 }
 
+/**
+ * Route params can come from a link, so an id must be a single plain path segment:
+ * `../` or an encoded slash would otherwise open any other dashboard page.
+ */
+const isPlainId = (value: SearchParamValue): value is string =>
+  typeof value === 'string' && /^[\w-]+$/.test(value);
+
 function appendQueryParams(
   path: string,
   searchParams?: DashboardSearchParamsInput,
@@ -110,7 +117,7 @@ export function resolveDashboardWebViewTarget(
     // Handle special case for channel-canvas: /chat/dir/${channelId}?tab=canvas
     if (seg === 'channel-canvas') {
       const channelId = searchParams?.['channelId'];
-      if (typeof channelId === 'string' && channelId.length > 0) {
+      if (isPlainId(channelId)) {
         path = `${path}/${channelId}`;
       }
       // Add tab=canvas to query params
@@ -143,7 +150,7 @@ export function resolveDashboardWebViewTarget(
 
     if (seg === 'canvas') {
       const canvasId = searchParams?.['canvasId'];
-      if (typeof canvasId === 'string' && canvasId.length > 0) {
+      if (isPlainId(canvasId)) {
         path = `${path}/${canvasId}`;
       }
     }
@@ -156,7 +163,7 @@ export function resolveDashboardWebViewTarget(
           const paramName = nextSeg.slice(1, -1);
           routeParamKey = paramName;
           const paramValue = searchParams?.[paramName];
-          if (typeof paramValue === 'string' && paramValue.length > 0) {
+          if (isPlainId(paramValue)) {
             path = `${path}/${paramValue}`;
           }
         } else if (nextSeg.length > 0) {

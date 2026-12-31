@@ -31,20 +31,18 @@ describe('sanitizeShareText', (): void => {
 });
 
 describe('normalizeIncomingSharePayload', (): void => {
-  it('recovers a lone file uri into files when the native payload has no files', (): void => {
-    const uri =
-      'file:///private/var/mobile/tmp/documents/C0366E9F-A6C8-45B4-8B6E-1396D36ED014/Abhinav_s_Resume_7_5_Web___AI___Sol___SysDes.pdf';
-    const normalized = normalizeIncomingSharePayload(
-      payload({
-        text: uri,
-        files: [],
-      }),
-    );
-    assert.equal(normalized.text, '');
-    assert.equal(normalized.files.length, 1);
-    assert.equal(normalized.files[0]?.uri, uri);
-    assert.equal(normalized.files[0]?.type, 'application/pdf');
-    assert.equal(normalized.files[0]?.name, 'Abhinav_s_Resume_7_5_Web___AI___Sol___SysDes.pdf');
+  it('never turns a file path in shared text into a file', (): void => {
+    for (const source of ['ios', 'android'] as const) {
+      const normalized = normalizeIncomingSharePayload(
+        payload({
+          source,
+          text: 'hi\nfile:///var/mobile/Containers/Data/Application/APP/Library/secret.db',
+          files: [],
+        }),
+      );
+      assert.equal(normalized.text, 'hi');
+      assert.deepEqual(normalized.files, []);
+    }
   });
 
   it('sanitizes text but keeps existing files', (): void => {
@@ -63,19 +61,7 @@ describe('normalizeIncomingSharePayload', (): void => {
     );
     assert.equal(normalized.text, 'caption');
     assert.equal(normalized.files.length, 1);
-  });
-
-  it('recovers file uri lines when text also has a caption', (): void => {
-    const uri = 'file:///tmp/report.pdf';
-    const normalized = normalizeIncomingSharePayload(
-      payload({
-        text: `notes before send\n${uri}`,
-        files: [],
-      }),
-    );
-    assert.equal(normalized.text, 'notes before send');
-    assert.equal(normalized.files.length, 1);
-    assert.equal(normalized.files[0]?.uri, uri);
+    assert.equal(normalized.files[0]?.uri, 'file:///group/share/resume.pdf');
   });
 });
 

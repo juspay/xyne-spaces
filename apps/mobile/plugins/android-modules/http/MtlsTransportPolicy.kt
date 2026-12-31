@@ -18,7 +18,7 @@ object MtlsTransportPolicy {
 
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host ?: return false
-        if (isLoopbackHost(host)) {
+        if (isLocalDevelopmentHost(host)) {
             return scheme == "http" || scheme == "https"
         }
 
@@ -31,7 +31,7 @@ object MtlsTransportPolicy {
 
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host ?: return false
-        if (isLoopbackHost(host)) {
+        if (isLocalDevelopmentHost(host)) {
             return scheme == "ws" || scheme == "wss"
         }
 
@@ -91,6 +91,10 @@ object MtlsTransportPolicy {
     } catch (_: Exception) {
         null
     }
+
+    /** Loopback is a destination only while the API itself is on it, in local development. */
+    private fun isLocalDevelopmentHost(host: String): Boolean =
+        isLoopbackHost(host) && configuredApiOrigin?.let { isLoopbackHost(it.host) } == true
 
     private fun isLoopbackHost(host: String): Boolean {
         val normalized = host.lowercase().removePrefix("[").removeSuffix("]")

@@ -20,7 +20,9 @@ import { GoogleLogo } from '@/src/assets/icons/GoogleLogo';
 import { MicrosoftLogo } from '@/src/assets/icons/MicrosoftLogo';
 import { XyneLogo } from '@/src/assets/icons/XyneLogo';
 import { useReportStartupReady } from '@/src/observability/logging/hooks/startup/useReportStartupReady';
-import { IS_COMMUNITY_APP } from '@/src/config';
+import { IS_COMMUNITY_APP, skipsDeviceEnrollmentGate } from '@/src/config';
+import { useEnrollment } from '@/src/contexts/EnrollmentContext';
+import { isConnectionDroppedError } from '@/src/utils/networkConnectivityErrors';
 import { CommunityLoginScreen } from '@/src/screens/CommunityLoginScreen';
 
 type AuthMode = 'providers' | 'email' | 'forgot-password';
@@ -137,6 +139,7 @@ const LoginScreen = (): ReactElement => {
     selectWorkspace,
     clearPendingAuth,
   } = useAuth();
+  const { startReEnrollment } = useEnrollment();
   const { width: screenWidth } = useWindowDimensions();
   const isTablet = screenWidth >= 768;
   const isNoOrgAccess = pendingAuth?.kind === 'org_creation_required';
@@ -182,12 +185,27 @@ const LoginScreen = (): ReactElement => {
     setIsResetLoading(false);
   };
 
+  const showLoginFailed = (error: unknown, fallback: string): void => {
+    void haptics.error();
+    if (!skipsDeviceEnrollmentGate() && isConnectionDroppedError(error)) {
+      Alert.alert(
+        "Couldn't connect",
+        'Check your internet and try again. If it still fails, set up this device again. You will need your VPN-connected laptop.',
+        [
+          { text: 'OK', style: 'cancel' },
+          { text: 'Set up again', onPress: startReEnrollment },
+        ],
+      );
+      return;
+    }
+    Alert.alert('Login Failed', getErrorMessage(error, fallback));
+  };
+
   const handleGoogleAuth = async (): Promise<void> => {
     try {
       await signIn();
     } catch (error: unknown) {
-      void haptics.error();
-      Alert.alert('Login Failed', getErrorMessage(error, 'An error occurred. Please try again.'));
+      showLoginFailed(error, 'An error occurred. Please try again.');
     }
   };
 
@@ -195,8 +213,7 @@ const LoginScreen = (): ReactElement => {
     try {
       await signInWithMicrosoft();
     } catch (error: unknown) {
-      void haptics.error();
-      Alert.alert('Login Failed', getErrorMessage(error, 'Microsoft login failed.'));
+      showLoginFailed(error, 'Microsoft login failed.');
     }
   };
 
@@ -216,8 +233,7 @@ const LoginScreen = (): ReactElement => {
     try {
       await signInWithEmail(normalizedEmail, password);
     } catch (error: unknown) {
-      void haptics.error();
-      Alert.alert('Login Failed', getErrorMessage(error, 'Email login failed.'));
+      showLoginFailed(error, 'Email login failed.');
     }
   };
 
@@ -738,5 +754,5 @@ const LoginScreen = (): ReactElement => {
   );
 };
 
-// The community app has its own login (sign-up, community join); the main app keeps this one.
+// The community app has its own login (community join); the main app keeps this one.
 export default IS_COMMUNITY_APP ? CommunityLoginScreen : LoginScreen;

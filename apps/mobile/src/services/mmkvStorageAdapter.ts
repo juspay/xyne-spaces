@@ -8,6 +8,9 @@ import {
 } from '@xyne/shared/machines';
 
 import { lotusStorage } from './localStorage';
+import { isSharedCacheImportKey } from '@/src/storage/mmkv/keyPolicy';
+import { isSharedStoreReachable } from '@/src/storage/mmkv/lastHandoffOp';
+import { noteSignOutSharedCleanup } from '@/src/storage/mmkv/sharedCleanup';
 import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 import { registerPersistedChatWindowReader } from '@/src/features/chat/navigation/restorePersistedChatWindow';
 import { containsChatWindowTarget } from '@/src/features/chat/navigation/chatWindowContainment';
@@ -30,6 +33,7 @@ const CHANNEL_CONVERSATIONS_KEY = 'channelConversations';
 const THREAD_CONVERSATIONS_KEY = 'threadConversations';
 const CHAT_CACHE_INDEX_KEY = 'chatCacheIndex';
 const CHAT_CACHE_MIGRATION_KEY = 'chatCacheEntityVersion';
+const MIXED_CHATS_CLEARED_KEY = 'lotus-cache:mixed-chats-cleared';
 const MAX_DISK_CHANNELS = 100;
 const MAX_DISK_THREADS = 50;
 const MAX_DISK_CHANNEL_ROWS = 200;
@@ -634,7 +638,10 @@ class MmkvStorageService implements StorageAdapter {
   }
 
   async dropAllUserDatabases(): Promise<void> {
-    const keys = lotusStorage.getAllKeys().filter((key: string) => key.startsWith(DB_PREFIX));
+    // In the background the shared store is left out of the keys below; it is emptied when the
+    // app is next open (sharedCleanup.ts).
+    noteSignOutSharedCleanup(isSharedStoreReachable());
+    const keys = lotusStorage.getAllKeys().filter(isSharedCacheImportKey);
     for (const key of keys) {
       lotusStorage.remove(key);
     }
@@ -940,6 +947,18 @@ class MmkvStorageService implements StorageAdapter {
     lotusStorage.remove(GLOBAL_WORKSPACE_ID_KEY);
     lotusStorage.remove(LEGACY_GLOBAL_AUTH_TOKEN_KEY);
   }
+}
+
+// Sign-out used to leave a member's messages in memory, and they were saved under the next member.
+// Everything saved with messages goes once, before the first read, and loads again from the server.
+// The member and channel lists stay: the app cannot open offline without them.
+if (!lotusStorage.getBoolean(MIXED_CHATS_CLEARED_KEY)) {
+  lotusStorage
+    .getAllKeys()
+    .filter(isSharedCacheImportKey)
+    .filter(key => lotusStorage.getString(key)?.includes('"conversationId"'))
+    .forEach(key => lotusStorage.remove(key));
+  lotusStorage.set(MIXED_CHATS_CLEARED_KEY, true);
 }
 
 export const mmkvStorageAdapter = new MmkvStorageService();

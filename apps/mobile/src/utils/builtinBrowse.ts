@@ -28,7 +28,8 @@ export const BUILTIN_FILTER_OPTIONS: Array<{ id: BuiltinBrowseFilter; label: str
 const RISK_RANK: Record<SubagentRiskLevel, number> = {
   read: 0,
   write: 1,
-  destructive: 2,
+  unknown: 2,
+  destructive: 3,
 };
 
 const humanize = (value: string): string =>
@@ -81,7 +82,7 @@ const toBrowseItem = (
       id: tool.slug,
       name: humanize(tool.name || tool.slug),
       description: info?.description ?? '',
-      risk: info?.riskLevel ?? 'read',
+      risk: info?.riskLevel ?? 'unknown',
     } satisfies BuiltinBrowseTool;
   });
   return {

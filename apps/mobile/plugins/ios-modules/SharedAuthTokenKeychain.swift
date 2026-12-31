@@ -84,3 +84,35 @@ enum SharedAuthTokenKeychain {
         }
     }
 }
+
+/// The key of the notification store (`lotus-notifications-encrypted`), which holds the message
+/// texts and SOS alerts kept for notifications. The app creates it with expo-secure-store in this
+/// access group (src/storage/mmkv/instances.ts); this reads that item as the library saves it: the
+/// service with ":no-auth" appended, the account the key's name as UTF-8 data. Never created here,
+/// so the extension keeps nothing until the app has run once.
+enum NotificationStoreKeychain {
+    private static let service = "net.juspay.xynespaces.notification-store:no-auth"
+    private static let account = Data("lotus_notification_store_key_v1".utf8)
+    private static let accessGroup = "__KEYCHAIN_ACCESS_GROUP__"
+
+    /// Nil before the phone's first unlock, or before the app has made the key.
+    static func readKey() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let key = String(data: data, encoding: .utf8),
+              !key.isEmpty
+        else {
+            return nil
+        }
+        return key
+    }
+}

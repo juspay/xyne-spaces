@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { memo, useCallback, useMemo, type ReactElement } from 'react';
+import { memo, useCallback, useContext, useMemo, type ReactElement } from 'react';
 import {
   Pressable,
   Text,
@@ -8,7 +8,7 @@ import {
   type StyleProp,
   type TextStyle,
 } from 'react-native';
-import { CircleDot } from 'lucide-react-native';
+import { CircleDot, Pin } from 'lucide-react-native';
 import { ChannelScopeType } from '@xyne/shared';
 import { useCSSVariable } from 'uniwind';
 
@@ -34,7 +34,11 @@ import { LinkPreviewCard } from '@/src/features/chat/v2/components/chat/link-pre
 import { PaintSenderNameLabel } from '@/src/features/chat/v2/components/chat/paint-sender-name-label';
 import { PaintTimeLabel } from '@/src/features/chat/v2/components/chat/paint-time-label';
 import { MessageBookmarkReminderIndicator } from '@/src/features/chat/v2/components/chat/message-bookmark-reminder-indicator';
-import { RichInlineTextWithPalette } from '@/src/features/chat/v2/components/conversation-composer/rich-inline-text';
+import {
+  RichInlineTextWithPalette,
+  TRAILING_MARK_BELOW_STYLE,
+  TrailingMarkContext,
+} from '@/src/features/chat/v2/components/conversation-composer/rich-inline-text';
 import { CHAT_PAINT_REACTION_SLOT_HEIGHT_PX } from '@/src/features/chat/v2/paint/chatPaintSizing';
 import { ConversationComposerMarkdownBody } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-markdown-body';
 import { DeletedMessagePlaceholderText } from '@/src/features/chat/v2/components/conversation-composer/conversation-composer-deleted';
@@ -71,6 +75,7 @@ type ChatPaintRowLiteProps = {
   /** Press handlers scoped to the embedded ticket card only, not the whole row. */
   onTicketPress?: (() => void) | undefined;
   onTicketLongPress?: (() => void) | undefined;
+  isPinned?: boolean;
 };
 
 const READ_MORE_VERTICAL_GAP = 4;
@@ -171,6 +176,7 @@ const PlainPaintPreviewText = ({
   readMore,
 }: PaintPreviewRendererProps): ReactElement => {
   const text = segments.map(segment => segment.text).join('') || 'Message';
+  const trailing = useContext(TrailingMarkContext);
 
   return (
     <View {...(className ? { className } : {})}>
@@ -179,6 +185,7 @@ const PlainPaintPreviewText = ({
         {...(isCollapsed ? { numberOfLines: collapsedLines } : {})}
       >
         {text}
+        {trailing && !isCollapsed ? <> {trailing}</> : null}
       </Text>
       {readMore}
     </View>
@@ -198,6 +205,7 @@ const InteractivePaintPreviewText = ({
   mentionPalette,
 }: InteractivePaintPreviewRendererProps): ReactElement => {
   const handleLinkPress = useMentionPress();
+  const trailing = useContext(TrailingMarkContext);
   const children = segments.map((segment, index) =>
     segment.kind === 'emoji'
       ? null
@@ -218,6 +226,7 @@ const InteractivePaintPreviewText = ({
         {...(isCollapsed ? { numberOfLines: collapsedLines } : {})}
       >
         {children}
+        {trailing && !isCollapsed ? <> {trailing}</> : null}
       </Text>
       {readMore}
     </View>
@@ -261,6 +270,8 @@ const EmojiPaintPreviewText = ({
   const emojiUris = useMtlsEmojiUris(hydrateInlineEmoji ? emojiIds : []);
   const handleLinkPress = useMentionPress();
   const emojiLines = useMemo(() => groupPaintPreviewSegmentsByLine(segments), [segments]);
+  // Emoji lines are rows of their own, so a list's trailing mark sits under them.
+  const trailing = useContext(TrailingMarkContext);
   const collapsedBodyStyle = isCollapsed
     ? {
         maxHeight: lineHeight * collapsedLines,
@@ -331,6 +342,7 @@ const EmojiPaintPreviewText = ({
           </View>
         ))}
       </View>
+      {trailing && !isCollapsed ? <View style={TRAILING_MARK_BELOW_STYLE}>{trailing}</View> : null}
       {readMore}
     </View>
   );
@@ -372,6 +384,7 @@ const InlineRichPaintPreviewText = ({
   lineHeight: number | undefined;
 }): ReactElement => {
   const handleLinkPress = useMentionPress();
+  const { bodyFonts } = useChatRenderTokens();
   const inlineMarkdownStyle = useMemo(
     () =>
       buildComposerMarkdownStyle({
@@ -382,8 +395,18 @@ const InlineRichPaintPreviewText = ({
         linkColor: messageLinkColor,
         ...(compact ? { variant: 'compactActivity' as const } : {}),
         ...(lineHeight !== undefined ? { lineHeight } : {}),
+        fonts: bodyFonts,
       }),
-    [bodyTextColor, foregroundMuted, cardBg, brand, compact, messageLinkColor, lineHeight],
+    [
+      bodyTextColor,
+      foregroundMuted,
+      cardBg,
+      brand,
+      compact,
+      messageLinkColor,
+      lineHeight,
+      bodyFonts,
+    ],
   );
 
   return (
@@ -450,13 +473,19 @@ export const PaintPreviewText = ({
     mutedForeground,
     tableHeaderBg,
     tableBorderColor,
+    bodyFonts,
   } = useChatRenderTokens();
   const isOwnMessage = row.rowKind === 'CURRENT_USER' || row.senderPaintModel.isCurrentUser;
   const bodyTextColor = textColor ?? (isOwnMessage ? rootTextUser : rootTextOther);
+  // The same face as the rich body, so the words never change font when it takes over.
   const bodyTextStyle = useMemo(() => {
     const base = compact ? COMPACT_ACTIVITY_BODY_TEXT_STYLE : PRIMARY_BODY_TEXT_STYLE;
-    return lineHeight !== undefined ? { ...base, lineHeight } : base;
-  }, [compact, lineHeight]);
+    return {
+      ...base,
+      ...(lineHeight !== undefined ? { lineHeight } : {}),
+      ...(bodyFonts ? { fontFamily: bodyFonts.regular } : {}),
+    };
+  }, [bodyFonts, compact, lineHeight]);
   const effectiveLineHeight = lineHeight ?? PARAGRAPH_LINE_HEIGHT;
   const messageLinkColor = isOwnMessage ? linkColorUser : linkColor;
   const readMoreColor = isOwnMessage ? actionPrimaryColor : linkColor;
@@ -563,6 +592,7 @@ export const PaintPreviewText = ({
       tableBorderColor,
       ...(compact ? { variant: 'compactActivity' as const } : {}),
       ...(lineHeight !== undefined ? { lineHeight } : {}),
+      fonts: bodyFonts,
     });
 
     return (
@@ -738,6 +768,7 @@ const ChatPaintRowLiteComponent = ({
   onExpand,
   onTicketPress,
   onTicketLongPress,
+  isPinned = false,
 }: ChatPaintRowLiteProps): ReactElement | null => {
   const renderTokens = useChatRenderTokens();
   const {
@@ -921,6 +952,13 @@ const ChatPaintRowLiteComponent = ({
               iconColor={isCurrentUser ? rootMetaUser : '#999'}
               {...(isCurrentUser ? { textStyle: { color: rootMetaUser } } : {})}
             />
+            {isPinned ? (
+              <Pin
+                size={12}
+                color={isCurrentUser ? rootMetaUser : '#999'}
+                fill={isCurrentUser ? rootMetaUser : '#999'}
+              />
+            ) : null}
             <View className='self-end'>
               <PaintTimeLabel
                 messageId={row.messageId}

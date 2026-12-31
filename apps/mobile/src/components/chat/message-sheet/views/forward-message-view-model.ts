@@ -8,7 +8,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import { Alert, Keyboard, TextInput } from 'react-native';
+import { Alert, Keyboard, type TextInputInstance } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useRouter } from 'expo-router';
 import type { Zero } from '@rocicorp/zero';
@@ -41,6 +41,7 @@ import {
   type ForwardTarget,
   type SelectionMode,
 } from './forward-targets';
+import { previewableMessage } from '@/src/utils/undecryptableMessage';
 
 export type { ForwardSearchListItem, ForwardTarget, SelectionMode } from './forward-targets';
 
@@ -67,7 +68,7 @@ const TARGET_POPOVER_SELECT_BLUR_DELAY_MS = 150;
 const TARGET_POPOVER_INTERACTION_WINDOW_MS = 250;
 
 export type ForwardMessageViewModel = {
-  inputRef: RefObject<TextInput | null>;
+  inputRef: RefObject<TextInputInstance | null>;
   searchQuery: string;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   optionalMessage: string;
@@ -104,12 +105,15 @@ export function useForwardMessageViewModel({
 }: UseForwardMessageViewModelArgs): ForwardMessageViewModel {
   const { user: currentUser } = useAuth();
   const router = useRouter();
-  const inputRef = useRef<TextInput | null>(null);
+  const inputRef = useRef<TextInputInstance | null>(null);
 
   const [selectedTargets, setSelectedTargets] = useState<ForwardTarget[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [optionalMessage, setOptionalMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // A second tap can land before `isSubmitting` renders. Released only on failure: after a
+  // success the sheet is closing, and it mounts afresh for the next forward.
+  const submittingRef = useRef(false);
   const [isInputFocused, setIsInputFocused] = useState(false);
   const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deferBlurCloseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -237,7 +241,7 @@ export function useForwardMessageViewModel({
   }, [target.initialMessage?.content, target.initialMessage?.msgType]);
 
   const previewText = useMemo(() => {
-    return stripForwardedPreviewHtml(previewContent);
+    return stripForwardedPreviewHtml(previewableMessage(previewContent));
   }, [previewContent]);
 
   const previewAttachments = useMemo<readonly ForwardMessagePreviewAttachment[]>(() => {
@@ -271,11 +275,12 @@ export function useForwardMessageViewModel({
   );
 
   const handleForward = useCallback(async () => {
-    if (selectedTargets.length === 0 || isSubmitting || !zero) return;
+    if (selectedTargets.length === 0 || submittingRef.current || !zero) return;
 
     const firstTarget = selectedTargets[0];
     if (!firstTarget) return;
 
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -298,21 +303,8 @@ export function useForwardMessageViewModel({
         );
         const clientResult = await mutation.client;
         if (clientResult.type === 'error') {
-          const isTransient =
-            !!clientResult.error &&
-            typeof clientResult.error === 'object' &&
-            'type' in clientResult.error &&
-            clientResult.error.type === 'zero';
-          if (!isTransient) {
-            const message =
-              clientResult.error &&
-              typeof clientResult.error === 'object' &&
-              'message' in clientResult.error &&
-              typeof clientResult.error.message === 'string'
-                ? clientResult.error.message
-                : 'Please try again.';
-            throw new Error(message);
-          }
+          const { error } = clientResult;
+          throw new Error(error.type === 'zero' ? "You're offline." : error.message);
         }
         subscribeMutationRestore(mutation, () => {
           Alert.alert('Failed to forward message', 'Please try again.');
@@ -345,10 +337,10 @@ export function useForwardMessageViewModel({
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Please try again.';
       Alert.alert('Failed to forward message', errorMessage);
-    } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
-  }, [target, selectedTargets, optionalMessage, isSubmitting, zero, closeThenNavigate]);
+  }, [target, selectedTargets, optionalMessage, zero, closeThenNavigate]);
 
   const canSubmit = selectedTargets.length > 0 && !isSubmitting;
   const relativeTime = target.initialMessage?.createdAt

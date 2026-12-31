@@ -1,6 +1,4 @@
-import { resolveAttachmentMimeType } from '@/src/components/attachments-viewer/utils/file-viewer';
-
-import type { IncomingSharePayload, IncomingSharedFile } from './nativeShareTarget';
+import type { IncomingSharePayload } from './nativeShareTarget';
 
 export const isLocalFileUri = (value: string): boolean => value.trim().startsWith('file://');
 
@@ -15,16 +13,6 @@ export const fileNameFromUri = (uri: string): string => {
   }
 };
 
-const fileFromUri = (uri: string): IncomingSharedFile => {
-  const name = fileNameFromUri(uri);
-  return {
-    uri,
-    name,
-    type: resolveAttachmentMimeType(null, name),
-    size: 0,
-  };
-};
-
 /** Drop local file paths the share sheet sometimes copies into the text field. */
 export const sanitizeShareText = (text: string | null | undefined): string => {
   if (!text) return '';
@@ -35,24 +23,12 @@ export const sanitizeShareText = (text: string | null | undefined): string => {
     .trim();
 };
 
-const recoverFilesFromText = (text: string | null | undefined): IncomingSharedFile[] => {
-  if (!text) return [];
-  return text
-    .split('\n')
-    .map(line => line.trim())
-    .filter(isLocalFileUri)
-    .map(fileFromUri);
-};
-
 /**
- * iOS Files share can surface a PDF as `text: file://...` with an empty `files`
- * array. Recover those URIs into attachments before upload/send.
+ * Shared text never becomes files: a path in it can point anywhere, our own private files
+ * included. Files come only from the share extension, which copies them after checking where they
+ * are from (iOS ShareViewController storeSharedFile, Android's share module); a path in the text
+ * is dropped.
  */
 export const normalizeIncomingSharePayload = (
   payload: IncomingSharePayload,
-): IncomingSharePayload => {
-  const sanitizedText = sanitizeShareText(payload.text);
-  const files = payload.files.length > 0 ? payload.files : recoverFilesFromText(payload.text);
-
-  return { ...payload, text: sanitizedText, files };
-};
+): IncomingSharePayload => ({ ...payload, text: sanitizeShareText(payload.text) });

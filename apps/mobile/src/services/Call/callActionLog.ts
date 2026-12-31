@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { Platform } from 'react-native';
 
 import { logger, type EventType } from '@/src/utils/logger';
@@ -18,18 +20,35 @@ export type CallActionSource =
 type CallActionLevel = 'info' | 'warn' | 'error';
 
 /**
- * Logs one in-call action (mute, camera, screen share, audio route, end…) or its outcome.
- * Goes to the device console as `[XCALL][ACTION] <action>` (logcat / Xcode) and to the remote
- * logger as `lotus_call_action`, so a user's call can be reconstructed from Grafana afterwards.
+ * A call's id is its join link: anyone who reads it can join. Logs carry this one-way reference
+ * instead, the same for every line of one call, so a call can still be followed through them.
+ */
+export function callLogRef(callId: string): string {
+  return bytesToHex(sha256(utf8ToBytes(`lotus-call-log:${callId}`))).slice(0, 16);
+}
+
+/**
+ * Logs one in-call action (mute, camera, screen share, audio route, end…) or its outcome to
+ * the remote logger as `lotus_call_action`, so a user's call can be reconstructed from Grafana
+ * afterwards; development builds also print it as `[XCALL][ACTION] <action>`. The call id
+ * goes only as `callRef` (`callLogRef`), never as itself.
  */
 export function logCallAction(
   action: string,
   fields: Record<string, unknown> = {},
   level: CallActionLevel = 'info',
 ): void {
-  const entry = { action, platform: Platform.OS, ...fields };
-  // eslint-disable-next-line no-console
-  console.log(`[XCALL][ACTION] ${action}`, entry);
+  const { callId, ...rest } = fields;
+  const entry = {
+    action,
+    platform: Platform.OS,
+    ...rest,
+    ...(typeof callId === 'string' && callId ? { callRef: callLogRef(callId) } : {}),
+  };
+  if (__DEV__) {
+    // eslint-disable-next-line no-console
+    console.log(`[XCALL][ACTION] ${action}`, entry);
+  }
   logger[level](CALL_ACTION_EVENT, entry);
 }
 

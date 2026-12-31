@@ -45,6 +45,7 @@ import {
   normalizeData,
   shouldPrefetchActivities,
 } from './message/messageContext';
+import { openEncryptedPreview } from './message/encryptedPreview';
 import { appendMessageToGroup, clearMessageGroup } from './message/messageStore';
 import { addSosAlert, extractSosAlert, getOwnedSosAlert, presentSosNotification } from './sos';
 import {
@@ -54,6 +55,7 @@ import {
 } from './warmZeroFromNotification';
 import { getString, withMmkvCaller } from '@/src/services/localStorage';
 import { mmkvStorageAdapter } from '@/src/services/mmkvStorageAdapter';
+import { isStoredAuthTokenSignedOut } from '@/src/services/protectedAuthTokenStore';
 import {
   configureIosForegroundDelivery,
   subscribeToForegroundMessages,
@@ -78,6 +80,7 @@ import {
   getRouteSnapshotPathname,
   getRouteSnapshotTarget,
 } from '@/src/features/chat/navigation/routeSnapshot';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 const isReminderNotification = (data: Record<string, string>): boolean => {
   const type = data['type']?.trim().toUpperCase();
@@ -380,7 +383,7 @@ class NotificationService {
    */
   private attachForegroundRecovery(): void {
     if (this.foregroundRecoverySub) return;
-    let previous: string = AppState.currentState;
+    let previous: string = currentAppState();
     this.foregroundRecoverySub = AppState.addEventListener('change', next => {
       const wasForegrounded = isForegroundTransition(previous, next);
       previous = next;
@@ -566,6 +569,15 @@ class NotificationService {
       }
     }
 
+    // The server keeps sending when it never heard of the sign-out.
+    if (isStoredAuthTokenSignedOut()) {
+      if (!iosApnsOwnsBanner) {
+        emitNotificationDisplaySkipped({ ...fields, reason: 'signed_out' });
+      }
+      await flushNotificationDeliveryObservability();
+      return;
+    }
+
     try {
       const sosAlert = extractSosAlert(data);
       if (sosAlert) {
@@ -608,6 +620,8 @@ class NotificationService {
       if (shouldPrefetchActivities(data)) {
         void prefetchActivitiesDelta().catch(() => {});
       }
+
+      await openEncryptedPreview(data);
 
       // Only chat messages get a banner; calls / unknowns are ignored.
       const parsed = extractMessageContext(data);
@@ -805,7 +819,8 @@ class NotificationService {
     }
 
     try {
-      await warmZeroFromNotification(ctx, target);
+      // Only this chat: a reply waits for this download, and the full lists are megabytes.
+      await warmZeroFromNotification(ctx, target, { scope: 'chat' });
     } catch {
       // Best-effort warm; swallow errors.
     }

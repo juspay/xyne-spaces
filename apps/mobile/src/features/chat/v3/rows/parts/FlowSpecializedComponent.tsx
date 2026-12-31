@@ -12,6 +12,7 @@ import { createPrCardViewModel } from '@/src/utils/flowPrUtils';
 import { createUserQuestionViewModel } from '@/src/utils/flowUserQuestionUtils';
 import { showMessageToast } from '@/src/utils/toast';
 import {
+  labelFlowMentions,
   type FlowComponentLike,
   type FlowDefinitionLike,
   type FlowTextNormalizationOptions,
@@ -49,11 +50,7 @@ type SpecializedComponentContext = FlowActionContext & {
   updateFieldValue: (name: string, value: unknown) => void;
 };
 
-const CARD_WRAPPER_STYLE: ViewStyle = {
-  alignSelf: 'stretch',
-  minWidth: 0,
-  width: '100%',
-};
+const CARD_WRAPPER_STYLE: ViewStyle = { alignSelf: 'stretch', minWidth: 0, width: '100%' };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -120,7 +117,9 @@ export const renderFlowSpecializedComponent = (
           component={component}
           containerStyle={inheritedContainerStyle}
           recyclingKey={`${model.conversationId}:${componentKey}`}
-          renderMarkdown={(markdown, childKey) => renderMarkdown(markdown, childKey)}
+          renderMarkdown={(markdown, childKey) =>
+            renderMarkdown(labelFlowMentions(markdown, normalizationOptions), childKey)
+          }
         />
       </View>
     ) : null;
@@ -158,6 +157,7 @@ export const renderFlowSpecializedComponent = (
   if (componentType === 'agent') {
     const viewModel = createAgentCardViewModel(component, activeFlow, context.normalizeText, {
       currentUserId: model.viewerId,
+      canPressButtons: context.canPressButtons,
     });
     if (!viewModel) return null;
     const buttons = viewModel.showActions
@@ -183,7 +183,11 @@ export const renderFlowSpecializedComponent = (
   if (componentType === 'mcp_suggest') {
     return createMcpSuggestViewModel(component) ? (
       <View key={componentKey} style={[CARD_WRAPPER_STYLE, renderStyle]}>
-        <FlowMcpSuggestCard component={component} containerStyle={inheritedContainerStyle} />
+        <FlowMcpSuggestCard
+          component={component}
+          canPressButtons={context.canPressButtons}
+          containerStyle={inheritedContainerStyle}
+        />
       </View>
     ) : null;
   }

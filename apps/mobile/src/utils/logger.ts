@@ -8,7 +8,7 @@ import {
   type NativeEventSubscription,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { APP_VARIANT, LOGGER_CONFIG, PUBLIC_DEEP_LINK_ORIGIN } from '@/src/config';
+import { LOGGER_CONFIG } from '@/src/config';
 import DeviceInfo from 'react-native-device-info';
 import {
   documentDirectory,
@@ -20,9 +20,20 @@ import {
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
 import axios from 'axios';
-import { redactLogFields, redactLogString } from '@/src/observability/logging/redactLogFields';
-import { canIncludeEmailInRemoteLogs } from '@/src/observability/logging/remote/canIncludeEmailInRemoteLogs';
+import {
+  readErrorCodes,
+  redactLogFields,
+  redactLogString,
+  toLoggableError,
+} from '@/src/observability/logging/redactLogFields';
+import { RemoteLogDeliveryError } from '@/src/observability/logging/remote/RemoteLogDeliveryError';
+import {
+  isPermanentRefusal,
+  isSignInRefusal,
+  SignInRefusalPause,
+} from '@/src/observability/logging/remote/retry/RemoteLogRetryPolicy';
 import type { NormalizedLogFields } from '@/src/observability/logging/types';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 // Re-export for convenience
 export { Event, LogLevel } from '@xyne/shared/logger';
@@ -78,7 +89,7 @@ export interface LogEntry {
   clientSessionId: string;
   platformName: string;
   osName: string;
-  email?: string;
+  userId?: string;
   timestamp: string;
   level: LogLevel;
   event: EventType;
@@ -105,7 +116,7 @@ class LoggerService {
   private osName: string;
   zeroClientId: string | null = null;
   zeroClientGroupId: string | null = null;
-  private emailId: string | null = null;
+  private userId: string | null = null;
   private isAuthenticatedSession = false;
   private pageViewId: string | null = null;
   private pageUrl: string | null = null;
@@ -119,24 +130,17 @@ class LoggerService {
   private readonly MAX_QUEUE_SIZE = 2000;
   private flushInProgress: boolean = false;
   private activeFlushPromise: Promise<boolean> | null = null;
+  private readonly signInPause = new SignInRefusalPause();
   private flushInterval: number = LOGGER_CONFIG.flushIntervalInMs;
   private maxBatchSize: number = LOGGER_CONFIG.maxBatchSize;
   private maxRetries: number = LOGGER_CONFIG.maxRetries;
   private flushTimer: ReturnType<typeof setInterval> | null = null;
   private loggerUrl: string;
   private readonly remoteLoggingEnabled = LOGGER_CONFIG.remoteLoggingEnabled;
-  private readonly includeEmailInRemoteRecords =
-    this.remoteLoggingEnabled &&
-    canIncludeEmailInRemoteLogs(
-      LOGGER_CONFIG.eventsEndpoint,
-      APP_VARIANT,
-      __DEV__,
-      PUBLIC_DEEP_LINK_ORIGIN,
-    );
   private isEnabled: boolean = true;
   private minLevel: LogLevel = __DEV__ ? LogLevel.DEBUG : LogLevel.INFO;
   private isInitialized: boolean = false;
-  private appState: AppStateStatus = AppState.currentState;
+  private appState: AppStateStatus = currentAppState();
 
   private cachedBrand: string = 'unknown';
   private cachedModel: string = 'unknown';
@@ -296,10 +300,12 @@ class LoggerService {
    */
   private normalizeValue(value: unknown, seen = new WeakSet<object>()): unknown {
     if (value instanceof Error) {
+      const { name, message, stack } = toLoggableError(value);
       const normalized: Record<string, unknown> = {
-        name: value.name,
-        message: value.message,
-        stack: value.stack,
+        name,
+        message,
+        stack,
+        ...readErrorCodes(value),
       };
       const cause = (value as Error & { cause?: unknown })['cause'];
       if (cause !== undefined) {
@@ -426,13 +432,6 @@ class LoggerService {
     return this.clientSessionId;
   }
 
-  /**
-   * Get current email ID
-   */
-  getEmailId(): string | null {
-    return this.emailId;
-  }
-
   getPageViewId(): string | null {
     return this.pageViewId;
   }
@@ -462,20 +461,20 @@ class LoggerService {
   }
 
   /**
-   * Record the authenticated session identity. Email may be unavailable and is
-   * not used as the authentication or log-delivery gate.
+   * Record the authenticated session identity.
    */
-  async setEmailId(email: string): Promise<void> {
-    this.emailId = email.trim() || null;
+  setUserId(userId: string): void {
+    this.userId = userId;
     this.isAuthenticatedSession = true;
+    this.signInPause.end();
     this.enrichPreAuthLogs();
   }
 
   /**
-   * Clear email ID on sign-out
+   * Clear the identity on sign-out
    */
-  async clearEmailId(): Promise<void> {
-    this.emailId = null;
+  async clearUserId(): Promise<void> {
+    this.userId = null;
     this.isAuthenticatedSession = false;
     this.zeroClientId = null;
     this.zeroClientGroupId = null;
@@ -516,15 +515,13 @@ class LoggerService {
 
   /**
    * Move buffered pre-auth logs to the main queue after authentication and add
-   * the email only when the remote destination is an approved Godel endpoint.
+   * the user they belong to.
    */
   private enrichPreAuthLogs(): void {
     if (this.preAuthBuffer.length === 0) return;
 
     for (const entry of this.preAuthBuffer) {
-      if (this.includeEmailInRemoteRecords && this.emailId) {
-        entry.email = this.emailId;
-      }
+      if (this.userId) entry.userId = this.userId;
       this.logs.push(entry);
     }
 
@@ -565,7 +562,7 @@ class LoggerService {
       this.preAuthFlushTimer = null;
     }
 
-    if (!this.flushInProgress) {
+    if (!this.flushInProgress && !this.signInPause.isActive) {
       void this.flushLogs();
     }
   }
@@ -642,10 +639,11 @@ class LoggerService {
    * Log an error with exception details
    */
   logError(event: EventType, error: unknown, extraFields?: Record<string, unknown>): void {
+    const loggable = error instanceof Error ? toLoggableError(error) : undefined;
     const errorDetails = {
       ...(extraFields || {}),
-      error_message: error instanceof Error ? error.message : String(error),
-      error_stack: error instanceof Error ? error.stack : undefined,
+      error_message: loggable ? loggable.message : String(error),
+      error_stack: loggable?.stack,
     };
     this.error(event, errorDetails);
   }
@@ -709,13 +707,9 @@ class LoggerService {
       network_type: this.networkType,
       event,
       ...(redactedExtraFields || {}),
-      ...(this.includeEmailInRemoteRecords && this.isAuthenticatedSession && this.emailId
-        ? { email: this.emailId }
-        : {}),
+      ...(this.userId ? { userId: this.userId } : {}),
     };
 
-    // Authentication is independent of email availability. An authenticated
-    // account with no email should not keep its logs in the pre-auth buffer.
     if (!this.isAuthenticatedSession) {
       this.preAuthBuffer.push(logEntry);
       this.schedulePreAuthFlush();
@@ -728,7 +722,11 @@ class LoggerService {
     this.logs.push(logEntry);
 
     // Flush quickly once we have a full batch so logs show up in Grafana sooner.
-    if (this.logs.length >= this.maxBatchSize && !this.flushInProgress) {
+    if (
+      this.logs.length >= this.maxBatchSize &&
+      !this.flushInProgress &&
+      !this.signInPause.isActive
+    ) {
       void this.flushLogs();
     }
   }
@@ -738,6 +736,10 @@ class LoggerService {
    */
   private startBackgroundFlush(): void {
     this.flushTimer = setInterval(() => {
+      if (this.signInPause.isActive) {
+        this.signInPause.passTurn();
+        return;
+      }
       if (!this.flushInProgress && this.logs.length > 0) {
         this.flushLogs();
       }
@@ -767,9 +769,14 @@ class LoggerService {
     this.logs = [];
 
     const flushPromise = this.sendLogsWithRetry(logsToPush)
-      .then(() => true)
+      .then(() => {
+        this.signInPause.end();
+        return true;
+      })
       .catch(error => {
-        console.error('[LotusLogger] Failed to push logs after all retries:', error);
+        console.error('[LotusLogger] Failed to push logs:', error);
+        this.signInPause.noteFailure(error);
+        if (isPermanentRefusal(error)) return false;
         this.logs.unshift(...logsToPush);
         if (this.logs.length > this.MAX_QUEUE_SIZE) {
           this.logs = this.logs.slice(-this.MAX_QUEUE_SIZE);
@@ -797,6 +804,7 @@ class LoggerService {
         return;
       } catch (error) {
         lastError = error;
+        if (isPermanentRefusal(error) || isSignInRefusal(error)) break;
         console.error(`[LotusLogger] Attempt ${attempt + 1} failed:`, error);
 
         if (attempt < this.maxRetries) {
@@ -829,10 +837,8 @@ class LoggerService {
       });
     } catch (error) {
       if (axios.isAxiosError(error)) {
-        const status = error.response?.status ?? 'unknown';
-        const body = error.response?.data;
-        const bodyText = typeof body === 'string' ? body : JSON.stringify(body ?? {});
-        throw new Error(`HTTP ${status}: ${bodyText}`);
+        if (error.response) throw new RemoteLogDeliveryError(error.response.status);
+        throw new Error(error.message);
       }
       throw error;
     }

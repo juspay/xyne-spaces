@@ -114,10 +114,10 @@ export const getMarkdownTableLineIndexes = (markdown: string): ReadonlySet<numbe
 
     indexes.add(index);
     indexes.add(index + 1);
-    for (let rowIndex = index + 2; rowIndex < eligible.length; rowIndex += 1) {
-      const row = eligible[rowIndex];
-      if (!row || row.quoteDepth !== header.quoteDepth) break;
-      indexes.add(rowIndex);
+    index += 1;
+    while (eligible[index + 1]?.quoteDepth === header.quoteDepth) {
+      index += 1;
+      indexes.add(index);
     }
   }
   return indexes;

@@ -9,6 +9,7 @@ import type {
   VespaSearchResultsPage,
 } from '@/src/types/search';
 import { apiGet } from './apiClient';
+import { ServerWordedError } from './http/request-errors';
 
 export class GlobalSearchService {
   private vespaBasePath = '/vespaSearch';
@@ -30,7 +31,7 @@ export class GlobalSearchService {
       const response = await apiGet<VespaSearchResponse>(path);
 
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Global search request failed');
+        throw new ServerWordedError(response.error || 'Global search request failed');
       }
 
       return normalizeVespaSearchResponseData(response.data);

@@ -1,7 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { v4 as uuidv4 } from 'uuid';
 
-import { getString, setString } from './localStorage';
+import { diagMmkv } from '@/src/storage/mmkv/instances';
+import { getString } from './localStorage';
 
 /**
  * The `x-device-id` sent with every request. The backend keeps one auth session per
@@ -17,7 +18,8 @@ const DEVICE_ID_OPTIONS: SecureStore.SecureStoreOptions = {
 /**
  * A copy of the device id in ordinary storage, which backup and device transfer do carry.
  * Finding it without the device-only id means this app's data was restored onto a new
- * install or another phone, cookie jar included.
+ * install or another phone, cookie jar included. Not in the cache store, which a restored
+ * install cannot read; older versions kept it there.
  */
 const BACKED_UP_DEVICE_ID_KEY = '@lotus/auth_device_id_backed_up';
 
@@ -54,7 +56,7 @@ async function readStoredDeviceId(): Promise<string | null> {
 // must cost at most the restore detection, never the request itself.
 function readBackedUpDeviceId(): string | null {
   try {
-    return getString(BACKED_UP_DEVICE_ID_KEY);
+    return diagMmkv.getString(BACKED_UP_DEVICE_ID_KEY) ?? getString(BACKED_UP_DEVICE_ID_KEY);
   } catch {
     return null;
   }
@@ -62,7 +64,7 @@ function readBackedUpDeviceId(): string | null {
 
 function writeBackedUpDeviceId(deviceId: string): void {
   try {
-    setString(BACKED_UP_DEVICE_ID_KEY, deviceId);
+    diagMmkv.set(BACKED_UP_DEVICE_ID_KEY, deviceId);
   } catch {
     // Only the restore detection on a later launch depends on it.
   }
@@ -85,9 +87,7 @@ async function loadDeviceIdentity(): Promise<DeviceIdentity> {
   }
 
   if (storedId) {
-    if (backedUpId !== storedId) {
-      writeBackedUpDeviceId(storedId);
-    }
+    writeBackedUpDeviceId(storedId);
     return { deviceId: storedId, restoredFromAnotherInstall: false };
   }
 

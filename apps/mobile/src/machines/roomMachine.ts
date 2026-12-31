@@ -4,17 +4,12 @@ import {
   RoomEvent as LiveKitRoomEvent,
   RemoteParticipant,
   RemoteTrack,
-  RemoteTrackPublication,
-  LocalTrackPublication,
   VideoPresets,
   ConnectionState,
   RoomConnectOptions,
   Participant,
-  TrackPublication,
   setLogLevel,
   DisconnectReason,
-  SubscriptionError,
-  MediaDeviceFailure,
 } from 'livekit-client';
 import type { Zero } from '@rocicorp/zero';
 import type { Call, CallEncryptionCredentials } from '@xyne/shared';
@@ -24,16 +19,15 @@ import {
   createRoomEncryptionOptions,
 } from '../utils/callEncryption';
 import {
-  parseAIDataMessage,
   decodeDataPayload,
   AI_DATA_TOPIC,
   AI_MESSAGE_TYPES,
   type AIInviteUser,
-  type AIEvent,
 } from '@xyne/shared';
 import { callService } from '../services/Call/callService';
 import { callRuntimeNativeService } from '../services/CallRuntimeNativeService';
 import { logCallAction } from '../services/Call/callActionLog';
+import { aiControlEventFromData, canDenyControlRequest } from './aiControlMessages';
 import { CallType } from '@xyne/shared';
 // import { playAudio, AUDIO_PATHS } from '../utils/audioPlayer'; // Sounds handled natively by CallKeep
 import { Alert } from 'react-native';
@@ -164,6 +158,11 @@ export interface RoomContext {
     dismissed: boolean;
   };
   pushToTalkState: 'idle' | 'active';
+  /**
+   * End was pressed while the new call was still being created. The server has not
+   * said which call it is yet, so the join is dropped as soon as it does.
+   */
+  cancelRequested: boolean;
 }
 
 // Events for Room operations
@@ -254,7 +253,7 @@ export type RoomMachineEvent =
   | { type: 'AI_CONTROL_REQUEST'; requesterId: string; requesterName: string }
   | { type: 'AI_CONTROL_REQUEST_PENDING'; requesterId: string; requesterName: string }
   | { type: 'AI_CONTROL_REQUEST_SENT' } // Local user sent a control request
-  | { type: 'AI_CONTROL_REQUEST_DENIED' } // Local user's request was denied
+  | { type: 'AI_CONTROL_REQUEST_DENIED'; senderId: string; fromAgent: boolean } // Local user's request was denied
   | { type: 'APPROVE_CONTROL_REQUEST' }
   | { type: 'DENY_CONTROL_REQUEST' }
   | { type: 'SET_CONVERSATION_ID'; conversationId: string }
@@ -286,6 +285,11 @@ export type RoomMachineEvent =
       initiatedBy: 'user' | 'callkit' | 'error';
     }
   | { type: 'NATIVE_DISCONNECTED' };
+
+/** How long joining may wait on the microphone prompt before the engine starts connecting. */
+const NATIVE_PERMISSION_WAIT_MS = 60_000;
+/** How long the engine may take to connect once it has started. */
+const NATIVE_CONNECT_TIMEOUT_MS = 15_000;
 
 export const roomMachine = setup({
   types: {
@@ -352,371 +356,12 @@ export const roomMachine = setup({
     }),
 
     // Room event listener - continuously listens to Room events and sends them to the machine
-    roomEventListener: fromCallback(
-      ({
-        sendBack,
-        input,
-      }: {
-        sendBack: (event: RoomMachineEvent) => void;
-        input: { room: Room; callId: string };
-      }) => {
-        const { room, callId } = input;
-
-        // Helper to update participants
-        const updateParticipants = (): void => {
-          sendBack({ type: 'PARTICIPANTS_CHANGED' });
-        };
-
-        // Connection events
-        room.on(LiveKitRoomEvent.Connected, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Connected });
-          updateParticipants();
-        });
-
-        room.on(LiveKitRoomEvent.Reconnecting, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Reconnecting });
-        });
-
-        room.on(LiveKitRoomEvent.Reconnected, () => {
-          sendBack({ type: 'CONNECTION_STATE_CHANGED', state: ConnectionState.Connected });
-        });
-
-        room.on(LiveKitRoomEvent.Disconnected, (reason?: DisconnectReason) => {
-          logger.info(Event.LIVEKIT_ROOM_DISCONNECTED, {
-            callId,
-          });
-          sendBack({
-            type: 'CONNECTION_STATE_CHANGED',
-            state: ConnectionState.Disconnected,
-            ...(reason !== undefined && { disconnectReason: reason }),
-          });
-        });
-
-        // Participant events
-        room.on(LiveKitRoomEvent.ParticipantDisconnected, (participant: RemoteParticipant) => {
-          logger.info(Event.LIVEKIT_PARTICIPANT_DISCONNECTED, {
-            callId,
-            participantIdentity: participant.identity,
-          });
-          updateParticipants();
-          // playAudio(AUDIO_PATHS.CALL_EXIT); // Sounds handled natively by CallKeep
-        });
-
-        // Track events
-        room.on(
-          LiveKitRoomEvent.TrackSubscribed,
-          (
-            track: RemoteTrack,
-            publication: RemoteTrackPublication,
-            participant: RemoteParticipant,
-          ) => {
-            logger.info(Event.LIVEKIT_TRACK_SUBSCRIBED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: track.kind,
-              trackSid: publication.trackSid,
-              isMuted: publication.isMuted,
-              isSubscribed: publication.isSubscribed,
-            });
-            updateParticipants();
-            sendBack({ type: 'TRACK_SUBSCRIBED', participant, track });
-          },
-        );
-
-        room.on(
-          LiveKitRoomEvent.TrackUnsubscribed,
-          (
-            track: RemoteTrack,
-            publication: RemoteTrackPublication,
-            participant: RemoteParticipant,
-          ) => {
-            logger.info(Event.LIVEKIT_TRACK_UNSUBSCRIBED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: track.kind,
-              trackSid: publication.trackSid,
-            });
-            updateParticipants();
-            sendBack({ type: 'TRACK_UNSUBSCRIBED', participant, track });
-          },
-        );
-
-        // Remote track published (before subscription)
-        room.on(
-          LiveKitRoomEvent.TrackPublished,
-          (publication: RemoteTrackPublication, participant: RemoteParticipant) => {
-            logger.info(Event.LIVEKIT_TRACK_PUBLISHED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackKind: publication.kind,
-              trackSid: publication.trackSid,
-              isSubscribed: publication.isSubscribed,
-              isMuted: publication.isMuted,
-            });
-          },
-        );
-
-        // Remote track unpublished (e.g. camera turned off): keeps the roster's camera state in
-        // sync right away. Logged by the catch-all room-event logger below.
-        room.on(LiveKitRoomEvent.TrackUnpublished, () => {
-          updateParticipants();
-        });
-
-        // Track subscription failed
-        room.on(
-          LiveKitRoomEvent.TrackSubscriptionFailed,
-          (trackSid: string, participant: RemoteParticipant, reason?: SubscriptionError) => {
-            logger.error(Event.LIVEKIT_TRACK_SUBSCRIPTION_FAILED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSid,
-              reason: reason?.toString() ?? 'unknown',
-            });
-          },
-        );
-
-        room.on(LiveKitRoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
-          logger.info(Event.LIVEKIT_TRACK_PUBLISHED, {
-            callId,
-            participantIdentity: room.localParticipant.identity,
-            trackSource: publication.source?.toString() ?? 'unknown',
-            trackKind: publication.kind,
-            trackSid: publication.trackSid,
-            isLocal: true,
-          });
-          updateParticipants();
-          sendBack({ type: 'LOCAL_TRACK_PUBLISHED' });
-        });
-
-        room.on(LiveKitRoomEvent.LocalTrackUnpublished, (publication: LocalTrackPublication) => {
-          logger.info(Event.LIVEKIT_TRACK_UNSUBSCRIBED, {
-            callId,
-            participantIdentity: room.localParticipant.identity,
-            trackSource: publication.source?.toString() ?? 'unknown',
-            trackKind: publication.kind,
-            trackSid: publication.trackSid,
-            isLocal: true,
-          });
-          updateParticipants();
-          sendBack({ type: 'LOCAL_TRACK_UNPUBLISHED' });
-        });
-
-        // Track muted/unmuted events
-        room.on(
-          LiveKitRoomEvent.TrackMuted,
-          (publication: TrackPublication, participant: Participant) => {
-            logger.info(Event.LIVEKIT_TRACK_MUTE_CHANGED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackSid: publication.trackSid,
-              isMuted: true,
-            });
-            updateParticipants();
-          },
-        );
-        room.on(
-          LiveKitRoomEvent.TrackUnmuted,
-          (publication: TrackPublication, participant: Participant) => {
-            logger.info(Event.LIVEKIT_TRACK_MUTE_CHANGED, {
-              callId,
-              participantIdentity: participant.identity,
-              trackSource: publication.source?.toString() ?? 'unknown',
-              trackSid: publication.trackSid,
-              isMuted: false,
-            });
-            updateParticipants();
-          },
-        );
-
-        // Participant connected
-        room.on(LiveKitRoomEvent.ParticipantConnected, (_participant: RemoteParticipant) => {
-          updateParticipants();
-          // playAudio(AUDIO_PATHS.PARTICIPANT_JOIN); // Sounds handled natively by CallKeep
-        });
-
-        // Error handling - use MediaDeviceFailure.getFailure() for reliable error classification
-        room.on(LiveKitRoomEvent.MediaDevicesError, (error: Error, kind?: MediaDeviceKind) => {
-          const failure = MediaDeviceFailure.getFailure(error);
-          let permissionType: PermissionErrorType = null;
-
-          // Use kind parameter (added in livekit-client v2.13.1) to determine which device failed
-          if (kind === 'audioinput') {
-            permissionType = 'microphone';
-          } else if (kind === 'videoinput') {
-            permissionType = 'camera';
-          } else if (!kind && failure === MediaDeviceFailure.PermissionDenied) {
-            // Screen share errors often have undefined kind since getDisplayMedia doesn't use MediaDeviceKind
-            permissionType = 'screen';
-          }
-
-          // Send permission error event if we detected a permission issue
-          if (permissionType) {
-            sendBack({ type: 'PERMISSION_ERROR', errorType: permissionType });
-          }
-
-          // Also send generic error for logging/debugging with failure type
-          sendBack({ type: 'ERROR', error: `[${failure ?? 'Unknown'}] ${error.message}` });
-        });
-
-        // Unified handler for AI data channel messages
-        room.on(
-          LiveKitRoomEvent.DataReceived,
-          (
-            payload: Uint8Array,
-            _participant?: RemoteParticipant,
-            _kind?: unknown,
-            _topic?: string,
-          ) => {
-            // Decode the payload
-            const data = decodeDataPayload(payload);
-            if (!data) return;
-
-            // Handle message types not covered by the shared parser directly
-            switch (data.type) {
-              // Control transfer: current controller approved a request — update controller for all
-              case 'ai_control_transfer':
-                if (data.new_controller_id) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.new_controller_id,
-                    controllerName: data.new_controller_name ?? null,
-                  } as const);
-                }
-                return;
-
-              // Denial broadcast: requester's pending state should be cleared for all
-              case 'ai_control_request_denied':
-                sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-                return;
-
-              // Voice toggle from another participant: sync AI enabled state + controller
-              case 'ai_voice_toggle':
-                if (data.enabled && data.participantId) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: data.participantId,
-                    controllerName: data.participantName ?? null,
-                  } as const);
-                } else if (!data.enabled) {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: null,
-                    controllerName: null,
-                  } as const);
-                }
-                return;
-            }
-
-            // Parse into AI event using shared parser for remaining types
-            const event: AIEvent | null = parseAIDataMessage(data);
-            if (!event) return;
-
-            // Handle different AI event types
-            switch (event.type) {
-              case 'AI_INVITE':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_INVITE') {
-                  sendBack({
-                    type: 'AI_INVITE_ACTION',
-                    users: event.users,
-                    suggestedMessage: event.suggestedMessage,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CREATE_TICKET':
-                // Only process on 'ai-actions' topic
-                if (_topic === AI_DATA_TOPIC && event.type === 'AI_CREATE_TICKET') {
-                  sendBack({
-                    type: 'AI_CREATE_TICKET_ACTION',
-                    title: event.title,
-                    description: event.description,
-                    ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                    ...(event.boardId && { boardId: event.boardId }),
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROLLER_CHANGED':
-                if (event.type === 'AI_CONTROLLER_CHANGED') {
-                  sendBack({
-                    type: 'AI_CONTROLLER_CHANGED',
-                    controller: event.controller,
-                    controllerName: event.controllerName,
-                  } as const);
-                }
-                break;
-
-              case 'AI_CONTROL_REQUEST':
-                if (event.type === 'AI_CONTROL_REQUEST') {
-                  sendBack({
-                    type: 'AI_CONTROL_REQUEST',
-                    requesterId: event.requesterId,
-                    requesterName: event.requesterName,
-                  } as const);
-                }
-                break;
-            }
-          },
-        );
-
-        // Debug: Log ALL LiveKit events
-        // This ensures we catch any unhandled events for debugging purposes
-        Object.values(LiveKitRoomEvent).forEach(eventName => {
-          room.on(eventName, (...args: unknown[]) => {
-            // Filter out DataReceived as it can be very noisy and we have specific handling
-            if (eventName === LiveKitRoomEvent.DataReceived) return;
-
-            // Filter out ActiveSpeakersChanged as it is very frequent
-            if (eventName === LiveKitRoomEvent.ActiveSpeakersChanged) return;
-
-            // Simplify arguments for logging (avoid circular references in Room/Participant objects if possible)
-            // We just log the event name and validity of args for now, or simple primitives
-            // Safe logging of args
-            const safeArgs = args.map(arg => {
-              if (typeof arg === 'object' && arg !== null && !Array.isArray(arg)) {
-                // Return generic type/id if available, otherwise just "object"
-                const record = arg as Record<string, unknown>;
-                const constructor = record['constructor'] as { name?: string } | undefined;
-                const constructorName = constructor?.name ?? 'Object';
-
-                if ('sid' in record && typeof record['sid'] === 'string') {
-                  return { sid: record['sid'], type: constructorName };
-                }
-                if ('identity' in record && typeof record['identity'] === 'string') {
-                  return { identity: record['identity'], type: constructorName };
-                }
-                if ('id' in record && typeof record['id'] === 'string') {
-                  return { id: record['id'], type: constructorName };
-                }
-                return { type: constructorName };
-              }
-              return arg;
-            });
-
-            logger.info(Event.LIVEKIT_ROOM_EVENT, {
-              callId,
-              eventName,
-              args: safeArgs,
-            });
-          });
-        });
-
-        // Cleanup
-        return (): void => {
-          room.removeAllListeners();
-        };
-      },
-    ),
-
     connectToRoom: fromPromise(
       async ({
         input,
+        signal,
       }: {
+        signal: AbortSignal;
         input: {
           room: Room;
           token: string;
@@ -782,39 +427,54 @@ export const roomMachine = setup({
           // Wait for native connection state to become 'connected'
           return new Promise<void>((resolve, reject) => {
             let hasStartedConnecting = false;
-
-            const timeout = setTimeout(() => {
+            let unsubscribe = (): void => {};
+            let unsubError = (): void => {};
+            // Every way out removes both listeners and the timer.
+            const settle = (): void => {
+              clearTimeout(timeout);
               unsubscribe();
-              reject(new Error('Native LiveKit connection timed out'));
-            }, 15000); // 15 second timeout (reduced from 30s for better UX)
+              unsubError();
+              signal.removeEventListener('abort', settle);
+            };
 
-            const unsubscribe = reactNativeBridge.on('LIVEKIT_CONNECTION_STATE', message => {
+            // The 15 s budget is for connecting, so it starts when the engine does: before
+            // that it may be waiting on the microphone prompt, which gets a minute.
+            const timedOut = (): void => {
+              settle();
+              reject(new Error('Native LiveKit connection timed out'));
+            };
+            let timeout = setTimeout(timedOut, NATIVE_PERMISSION_WAIT_MS);
+
+            // The machine left `connecting` (End was pressed): nobody is waiting any more.
+            signal.addEventListener('abort', settle);
+
+            unsubscribe = reactNativeBridge.on('LIVEKIT_CONNECTION_STATE', message => {
               const payload = message.payload as BridgeConnectionStatePayload | undefined;
               const state = payload?.state;
               // eslint-disable-next-line no-console
               console.log('[LiveKit Native] Connection state changed:', state);
 
               if (state === 'connecting' || state === 'reconnecting') {
+                if (!hasStartedConnecting) {
+                  clearTimeout(timeout);
+                  timeout = setTimeout(timedOut, NATIVE_CONNECT_TIMEOUT_MS);
+                }
                 hasStartedConnecting = true;
               } else if (state === 'connected') {
-                clearTimeout(timeout);
-                unsubscribe();
+                settle();
                 resolve();
               } else if (state === 'disconnected' && hasStartedConnecting) {
                 // Only reject on disconnected if we had started connecting
                 // (ignore initial disconnected state before connection attempt)
-                clearTimeout(timeout);
-                unsubscribe();
+                settle();
                 reject(new Error('Native LiveKit connection failed'));
               }
             });
 
             // Also listen for errors
-            const unsubError = reactNativeBridge.on('LIVEKIT_ERROR', message => {
+            unsubError = reactNativeBridge.on('LIVEKIT_ERROR', message => {
               const payload = message.payload as BridgeErrorPayload | undefined;
-              clearTimeout(timeout);
-              unsubscribe();
-              unsubError();
+              settle();
               reject(new Error(payload?.error ?? 'Native LiveKit error'));
             });
           });
@@ -831,7 +491,7 @@ export const roomMachine = setup({
 
         // The key must be in the provider before the first frame goes out or comes in.
         if (encryption) {
-          await applyRoomEncryption(room, encryption);
+          await applyRoomEncryption(room, encryption, externalId);
         }
 
         let lastError: Error | null = null;
@@ -997,7 +657,7 @@ export const roomMachine = setup({
 
     // Listens to LiveKit DataReceived events in native mode so AI control messages
     // (ai_voice_toggle, ai_control_request, ai_control_transfer, etc.) are forwarded
-    // to the machine. This is needed because roomEventListener only runs in webMode.
+    // to the machine. Calls always run in native mode.
     nativeRoomDataListener: fromCallback(({ sendBack }) => {
       const room = callRuntimeNativeService.getRoom();
       if (!room) {
@@ -1020,80 +680,8 @@ export const roomMachine = setup({
         const data = decodeDataPayload(payload);
         if (!data) return;
 
-        switch (data.type) {
-          case 'ai_control_transfer':
-            if (data.new_controller_id) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.new_controller_id,
-                controllerName: data.new_controller_name ?? null,
-              } as const);
-            }
-            return;
-
-          case 'ai_control_request_denied':
-            sendBack({ type: 'AI_CONTROL_REQUEST_DENIED' } as const);
-            return;
-
-          case 'ai_voice_toggle':
-            if (data.enabled && data.participantId) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: data.participantId,
-                controllerName: data.participantName ?? null,
-              } as const);
-            } else if (!data.enabled) {
-              sendBack({
-                type: 'AI_CONTROLLER_CHANGED',
-                controller: null,
-                controllerName: null,
-              } as const);
-            }
-            return;
-        }
-
-        const event: AIEvent | null = parseAIDataMessage(data);
-        if (!event) return;
-
-        switch (event.type) {
-          case 'AI_INVITE':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_INVITE_ACTION',
-                users: event.users,
-                suggestedMessage: event.suggestedMessage,
-              } as const);
-            }
-            break;
-
-          case 'AI_CREATE_TICKET':
-            if (_topic === AI_DATA_TOPIC) {
-              sendBack({
-                type: 'AI_CREATE_TICKET_ACTION',
-                title: event.title,
-                description: event.description,
-                ...(event.assignedToName && { assignedToName: event.assignedToName }),
-                ...(event.boardId && { boardId: event.boardId }),
-              } as const);
-            }
-            break;
-
-          case 'AI_CONTROLLER_CHANGED':
-            sendBack({
-              type: 'AI_CONTROLLER_CHANGED',
-              controller: event.controller,
-              controllerName: event.controllerName,
-            } as const);
-            break;
-
-          case 'AI_CONTROL_REQUEST':
-            sendBack({
-              type: 'AI_CONTROL_REQUEST',
-              requesterId: event.requesterId,
-              requesterName: event.requesterName,
-            } as const);
-            break;
-        }
+        const event = aiControlEventFromData(data, _participant, _topic);
+        if (event) sendBack(event);
       };
 
       room.on(LiveKitRoomEvent.DataReceived, handleDataReceived);
@@ -1213,12 +801,8 @@ export const roomMachine = setup({
     storeConnectionParams: assign({
       token: ({ event }) => (event.type === 'CONNECT' ? event.token : null),
       serverUrl: ({ event }) => (event.type === 'CONNECT' ? event.serverUrl : null),
-      encryption: ({ event, context }) =>
-        event.type === 'CONNECT'
-          ? event.encryption === undefined
-            ? context.encryption
-            : event.encryption
-          : null,
+      // Never the previous call's key: a connection without its own key has none.
+      encryption: ({ event }) => (event.type === 'CONNECT' ? (event.encryption ?? null) : null),
       callType: ({ event }) => (event.type === 'CONNECT' ? event.callType : CallType.VIDEO),
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: ({ event }) =>
@@ -1238,6 +822,8 @@ export const roomMachine = setup({
       room: () => null,
       token: () => null,
       serverUrl: () => null,
+      // The call's media key: nothing may read it once the call is over.
+      encryption: () => null,
       initialMicrophoneEnabled: () => true,
       initialCameraEnabled: () => false,
       participants: () => [],
@@ -1269,6 +855,7 @@ export const roomMachine = setup({
       ticketAssignedToName: () => null,
       ticketBoardId: () => null,
       permissionError: () => ({ type: null as PermissionErrorType, dismissed: false }),
+      cancelRequested: () => false,
     }),
 
     enableLocalTracks: ({ context }) => {
@@ -1346,6 +933,7 @@ export const roomMachine = setup({
       dismissed: false,
     },
     pushToTalkState: 'idle',
+    cancelRequested: false,
   },
   id: 'roomMachine',
   on: {
@@ -1492,6 +1080,11 @@ export const roomMachine = setup({
         },
       ],
       on: {
+        // End before the server has created the call: remember it, and leave the moment
+        // the call comes back instead of joining it.
+        DISCONNECT: {
+          actions: assign({ cancelRequested: () => true }),
+        },
         // Handle early disconnects from native during API call phase
         NATIVE_DISCONNECTED: {
           target: 'failed',
@@ -1522,33 +1115,43 @@ export const roomMachine = setup({
           }
           return input;
         },
-        onDone: {
-          target: 'connecting',
-          actions: [
-            assign({
+        onDone: [
+          {
+            // Ended while being created: leave instead of joining.
+            guard: ({ context }) => context.cancelRequested,
+            target: 'disconnecting',
+            actions: assign({
               externalId: ({ event }) => event.output.externalId,
-              token: ({ event }) => event.output.token,
-              serverUrl: ({ event }) => event.output.livekitUrl,
-              encryption: ({ event }) => event.output.encryption,
-              callType: ({ event }) => event.output.callType,
-              roomLink: ({ event }) => event.output.roomLink,
-              channelId: ({ event }) => event.output.channelId,
-              targetUserIds: ({ event }) => event.output.targetUserIds || [],
-              scopeType: ({ event }) => event.output.scopeType ?? null, // Store scopeType from API response
             }),
-            // eslint-disable-next-line no-console
-            ({ event }): void => {
-              console.log('[roomMachine] createCallEntry onDone:', {
-                externalId: event.output.externalId,
-                hasToken: !!event.output.token,
-                livekitUrl: event.output.livekitUrl,
-                channelId: event.output.channelId,
-              });
-            },
-            'createRoom',
-            'clearError',
-          ],
-        },
+          },
+          {
+            target: 'connecting',
+            actions: [
+              assign({
+                externalId: ({ event }) => event.output.externalId,
+                token: ({ event }) => event.output.token,
+                serverUrl: ({ event }) => event.output.livekitUrl,
+                encryption: ({ event }) => event.output.encryption,
+                callType: ({ event }) => event.output.callType,
+                roomLink: ({ event }) => event.output.roomLink,
+                channelId: ({ event }) => event.output.channelId,
+                targetUserIds: ({ event }) => event.output.targetUserIds || [],
+                scopeType: ({ event }) => event.output.scopeType ?? null, // Store scopeType from API response
+              }),
+              // eslint-disable-next-line no-console
+              ({ event }): void => {
+                console.log('[roomMachine] createCallEntry onDone:', {
+                  externalId: event.output.externalId,
+                  hasToken: !!event.output.token,
+                  livekitUrl: event.output.livekitUrl,
+                  channelId: event.output.channelId,
+                });
+              },
+              'createRoom',
+              'clearError',
+            ],
+          },
+        ],
         onError: {
           target: 'failed',
           actions: assign({
@@ -1559,6 +1162,10 @@ export const roomMachine = setup({
       },
     },
     joining: {
+      // End while the server is answering: drop the answer and leave.
+      on: {
+        DISCONNECT: { target: 'disconnecting' },
+      },
       entry: [
         // Send CALL_INITIATING to native app for incoming call overlay (only if native calls are enabled)
         ({ context }): void => {
@@ -1616,6 +1223,11 @@ export const roomMachine = setup({
       },
     },
     connecting: {
+      // End while the room is connecting. Leaving this state drops the join's result, and
+      // `disconnecting` tells the call engine to stop, so it never reaches the microphone.
+      on: {
+        DISCONNECT: { target: 'disconnecting' },
+      },
       entry: [
         assign({
           callStartTime: () => Date.now(), // Start tracking join time
@@ -1665,6 +1277,11 @@ export const roomMachine = setup({
         onError: {
           target: 'idle',
           actions: [
+            // Giving up here (a timeout, say) does not stop the call engine by itself: it
+            // would carry on and join with the microphone on. Tell it to stop.
+            (): void => {
+              if (isNativeCallSupported()) reactNativeBridge.livekitDisconnect();
+            },
             'cleanupRoom',
             'clearContext',
             assign({
@@ -1676,19 +1293,9 @@ export const roomMachine = setup({
       },
     },
     connected: {
-      initial: 'determineMode',
+      // Calls always run through the native LiveKit bridge.
+      initial: 'nativeMode',
       states: {
-        determineMode: {
-          always: [
-            {
-              guard: ({ context }): boolean => context.isNativeMode,
-              target: 'nativeMode',
-            },
-            {
-              target: 'webMode',
-            },
-          ],
-        },
         nativeMode: {
           entry: (): void => {
             // eslint-disable-next-line no-console
@@ -1703,15 +1310,6 @@ export const roomMachine = setup({
               src: 'nativeRoomDataListener',
             },
           ],
-        },
-        webMode: {
-          invoke: {
-            src: 'roomEventListener',
-            input: ({ context }) => ({
-              room: context.room!,
-              callId: context.externalId || 'unknown',
-            }),
-          },
         },
       },
       entry: [
@@ -2002,6 +1600,9 @@ export const roomMachine = setup({
           ],
         },
         AI_CONTROL_REQUEST_DENIED: {
+          // Anyone in the call can publish data: only the controller or the agent can deny.
+          guard: ({ context, event }): boolean =>
+            canDenyControlRequest(event, context.aiController),
           actions: assign({
             isAiControlRequested: () => false,
             pendingControlRequest: null,

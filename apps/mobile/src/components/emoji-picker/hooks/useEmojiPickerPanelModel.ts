@@ -1,6 +1,6 @@
 import type { BottomSheetFlatListMethods } from '@gorhom/bottom-sheet';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { ViewToken } from 'react-native';
+import type { ListViewToken } from 'react-native';
 
 import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import { prefetchMtlsEmojiUris } from '@/src/hooks/useMtlsEmoji';
@@ -40,7 +40,7 @@ type UseEmojiPickerPanelModelResult = {
   activeCategoryId: string;
   handleSelect: (selection: EmojiPickerSelection) => void;
   handleCategoryPress: (categoryId: string) => void;
-  onViewableItemsChanged: (info: { viewableItems: ViewToken[] }) => void;
+  onViewableItemsChanged: (info: { viewableItems: ListViewToken[] }) => void;
 };
 
 /**
@@ -193,7 +193,7 @@ export function useEmojiPickerPanelModel({
   );
 
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       if (isSearching) return;
 
       const visibleHeader = viewableItems

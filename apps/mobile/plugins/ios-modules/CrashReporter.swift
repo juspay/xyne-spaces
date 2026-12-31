@@ -18,31 +18,21 @@ private var gCrashFilePath: String = ""
 
 private func lotusUncaughtExceptionHandler(exception: NSException) {
   let timestamp = ISO8601DateFormatter().string(from: Date())
-  let name = exception.name.rawValue
-  let reason = exception.reason ?? "(no reason)"
+  // The report is uploaded, so it must not carry the exception's reason or userInfo, which can
+  // hold user content. React Native also puts the error text in the name, after a colon.
+  let name = exception.name.rawValue.components(separatedBy: ":")[0]
   var stack = exception.callStackSymbols.joined(separator: "\n")
   if stack.utf8.count > kMaxStackSize {
     stack = String(stack.prefix(kMaxStackSize)) + "\n... [truncated]"
-  }
-
-  // Encode userInfo as a simple key-value JSON object (string values only)
-  var userInfoJSON = "{}"
-  if let ui = exception.userInfo, !ui.isEmpty {
-    let pairs = ui.compactMap { k, v -> String? in
-      guard let key = k as? String else { return nil }
-      return "  \(jsonStringEscape(key)): \(jsonStringEscape("\(v)"))"
-    }.joined(separator: ",\n")
-    userInfoJSON = "{\n\(pairs)\n}"
   }
 
   let json = """
   {
     "type": "native_ios",
     "name": \(jsonStringEscape(name)),
-    "message": \(jsonStringEscape(reason)),
+    "message": \(jsonStringEscape(name)),
     "stack": \(jsonStringEscape(stack)),
-    "timestamp": \(jsonStringEscape(timestamp)),
-    "userInfo": \(userInfoJSON)
+    "timestamp": \(jsonStringEscape(timestamp))
   }
   """
 

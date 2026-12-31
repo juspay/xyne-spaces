@@ -1,6 +1,6 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert, BackHandler, InteractionManager } from 'react-native';
+import { Alert, BackHandler } from 'react-native';
 import { useKeyboardScrollToEnd } from '@legendapp/list/keyboard';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,12 +27,15 @@ import {
   canMarkChannelAsViewed,
   findZeroDraftForComposer,
 } from '@/src/components/input-composer/utils/drafts';
-import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import {
+  getLeaveDraftContent,
+  settleSavedDraft,
+} from '@/src/components/input-composer/utils/flushComposerDraft';
 import { sendMessage } from '@xyne/shared/messages';
 import { useChannelDisplayName } from '@/src/hooks/useChannels';
 import { useJoinableChannel } from '@/src/hooks/useJoinableChannel';
 import { useSelf } from '@/src/hooks/useUsers';
-import { useAuth } from '@/src/contexts/AuthContext';
+import { useChatCurrentUser } from '@/src/features/chat/v2/hooks/use-chat-current-user';
 import { useQuery } from '@/src/hooks/useQuery';
 import { useZero } from '@/src/hooks/useZero';
 import { queries } from '@/src/zero/queries';
@@ -58,6 +61,7 @@ import type {
   ChatChannelMessageActionsControllerHandle,
   ScrollToBottomButtonControllerHandle,
 } from './chat-channel-controllers';
+import { deferToNextTask, type DeferredTask } from '@/src/utils/deferToNextTask';
 
 const RICH_HYDRATION_AFTER_TRANSITION_DELAY_MS = 420;
 const runAfterFirstPaint = (callback: () => void): { cancel: () => void } => {
@@ -207,7 +211,6 @@ export function useChatChannelController(
   }, []);
   const messageNavigationPendingRef = useRef(false);
   const skipMarkAsReadRef = useRef(false);
-  const existingZeroDraftContentRef = useRef('');
   const canMarkChannelAsViewedRef = useRef(false);
   const [zeroDrafts] = useQuery(queries.userDrafts());
   const channelUserStatusQuery = useMemo(
@@ -217,8 +220,8 @@ export function useChatChannelController(
   const [zeroChannelUserStatus] = useQuery(channelUserStatusQuery, {
     enabled: Boolean(channelId),
   });
-  existingZeroDraftContentRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId ?? '', undefined)?.content ?? '';
+  const zeroDraftsRef = useRef(zeroDrafts);
+  zeroDraftsRef.current = zeroDrafts;
   canMarkChannelAsViewedRef.current = canMarkChannelAsViewed(zeroChannelUserStatus);
   const postPaintTaskRef = useRef<{ cancel: () => void } | null>(null);
   const openChannelIdRef = useRef<string | null>(channelId ?? null);
@@ -226,9 +229,7 @@ export function useChatChannelController(
     key: '',
     value: Date.now(),
   });
-  const richHydrationInteractionRef = useRef<ReturnType<
-    typeof InteractionManager.runAfterInteractions
-  > | null>(null);
+  const richHydrationInteractionRef = useRef<DeferredTask | null>(null);
   const richHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const routeOpenFallbackKey = useMemo(
     () =>
@@ -271,15 +272,7 @@ export function useChatChannelController(
     return fallbackOpenStartedAtMsRef.current.value;
   }, [openStartedAtMsParam, routeOpenFallbackKey]);
   const currentUser = useSelf();
-  const { user } = useAuth();
-  const chatListCurrentUser = useMemo<User | undefined>(() => {
-    if (currentUser || !user?.user_id) return currentUser;
-    return {
-      id: user.user_id,
-      name: user.name || 'You',
-      picture: user.photo_url ?? null,
-    } as User;
-  }, [currentUser, user?.name, user?.photo_url, user?.user_id]);
+  const chatListCurrentUser = useChatCurrentUser();
   const {
     channel: activeChannel,
     channelUserStatus,
@@ -365,6 +358,8 @@ export function useChatChannelController(
     if (!channelId || isLinkResolving) return;
     releaseChatOpen(chatOpenAttemptId);
   }, [channelId, chatOpenAttemptId, isLinkResolving, screenOpenIdentityKey]);
+  const channelIdRef = useRef(channelId);
+  channelIdRef.current = channelId;
   const editingTargetRef = useRef<ChatInputEditingMessage | null>(null);
   const setEditingTargetState = useCallback((target: ChatInputEditingMessage | null): void => {
     editingTargetRef.current = target;
@@ -503,14 +498,18 @@ export function useChatChannelController(
         channelId,
         updates: { lastViewedAt: leaveTimestamp, unreadCount: 0 },
       });
-      zeroRef.current.mutate(
+      // Looked up for the channel being left: the screen may already show another one.
+      const saved =
+        findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, undefined)?.content ?? '';
+      const draftMessage = getLeaveDraftContent(channelId, saved);
+      const mutation = zeroRef.current.mutate(
         mutators.channel.markChannelAsViewed({
           channelId,
           timestamp: leaveTimestamp,
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(channelId, existingZeroDraftContentRef.current),
+          ...(draftMessage === undefined ? {} : { draftMessageId: uuidv4(), draftMessage }),
         }),
       );
+      if (draftMessage !== undefined) settleSavedDraft(channelId, draftMessage, mutation);
     };
   }, [channelId]);
   const handleBackNavigation = useCallback((): void => {
@@ -607,7 +606,7 @@ export function useChatChannelController(
       richHydrationTimerRef.current = null;
     }
 
-    richHydrationInteractionRef.current = InteractionManager.runAfterInteractions(() => {
+    richHydrationInteractionRef.current = deferToNextTask(() => {
       richHydrationTimerRef.current = setTimeout(() => {
         if (cancelled) return;
         setRichHydrationReady(true);
@@ -682,6 +681,13 @@ export function useChatChannelController(
       const editingTarget = editingTargetRef.current;
       if (editingTarget) {
         if (!transformedHtml) return;
+        // While Zero is still reconnecting it takes the edit into memory only, where
+        // closing the app loses it, so the edit stays open as when Zero refuses it.
+        if (zero.connection.state.current.name !== 'connected') {
+          Alert.alert('Failed to update message', "You're offline.");
+          restore();
+          return;
+        }
         const editingMessageId = editingTarget.messageId;
         setEditingTargetState(null);
         const mutation = zero.mutate(
@@ -690,9 +696,14 @@ export function useChatChannelController(
             content: transformedHtml,
           }),
         );
-        subscribeMutationRestore(mutation, () => {
-          Alert.alert('Failed to update message', 'Please try again.');
-          restore();
+        subscribeMutationRestore(mutation, hint => {
+          Alert.alert('Failed to update message', hint);
+          // Reopening the edit remounts the composer, so the text goes back as
+          // the edit's own content. Another edit begun meanwhile stays as it is, and
+          // an edit never reopens in a channel it was not made in.
+          if (!editingTargetRef.current && channelIdRef.current === channelId) {
+            setEditingTargetState({ ...editingTarget, content: transformedHtml });
+          }
         });
         // Editing re-emits the message list and collapses the composer (the
         // editing banner and populated draft are gone). When the user is at the

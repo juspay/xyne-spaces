@@ -3,6 +3,11 @@ import type { MtlsHealthResult } from '@/src/services/MtlsApiService';
 const OFFLINE_OR_TRANSIENT = new RegExp(
   [
     'network request failed',
+    // Axios, and every failed request on Android (MtlsNetworkClient)
+    'network error',
+    // iOS (URLSession)
+    'network connection was lost',
+    'hostname could not be found',
     'the internet connection appears to be offline',
     'network is unreachable',
     'connection refused',
@@ -77,6 +82,15 @@ export function shouldKeepSessionDespiteMtlsHealthFailure(
     return true;
   }
   return isLikelyOfflineOrTransientNetworkError(health.errorMessage);
+}
+
+/**
+ * The server was reached but closed the connection. It does this to a client certificate it does
+ * not accept, though an unstable network can look the same.
+ */
+export function isConnectionDroppedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /network connection was lost|connection reset|econnreset/i.test(message);
 }
 
 export function isLikelyNetworkErrorFromUnknown(error: unknown): boolean {

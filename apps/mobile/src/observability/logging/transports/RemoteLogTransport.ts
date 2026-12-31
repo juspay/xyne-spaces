@@ -13,7 +13,9 @@ import type { StartableLogTransport } from './LogTransport';
 import {
   calculateRetryDelayMs,
   DEFAULT_REMOTE_LOG_RETRY_POLICY,
+  isPermanentRefusal,
   isRetryableRemoteLogError,
+  SignInRefusalPause,
   validateRemoteLogRetryPolicy,
   type RemoteLogRetryPolicy,
 } from '../remote/retry/RemoteLogRetryPolicy';
@@ -68,6 +70,8 @@ export class RemoteLogTransport implements StartableLogTransport {
   private scheduledFlush: ScheduledInterval | null = null;
 
   private activeFlushPromise: Promise<void> | null = null;
+
+  private readonly signInPause = new SignInRefusalPause();
 
   constructor(options: RemoteLogTransportOptions) {
     const endpoint = options.endpoint.trim();
@@ -140,6 +144,10 @@ export class RemoteLogTransport implements StartableLogTransport {
     }
 
     this.scheduledFlush = this.intervalScheduler.scheduleRepeating(() => {
+      if (this.signInPause.isActive) {
+        this.signInPause.passTurn();
+        return;
+      }
       this.requestBackgroundFlush();
     }, this.flushIntervalMs);
 
@@ -163,8 +171,13 @@ export class RemoteLogTransport implements StartableLogTransport {
     }
   }
 
+  /** Someone signed in, so the server may take the batches it refused. */
+  resumeAfterSignIn(): void {
+    this.signInPause.end();
+  }
+
   private requestBackgroundFlush(): void {
-    if (this.activeFlushPromise !== null || this.queue.size === 0) {
+    if (this.activeFlushPromise !== null || this.queue.size === 0 || this.signInPause.isActive) {
       return;
     }
 
@@ -204,8 +217,12 @@ export class RemoteLogTransport implements StartableLogTransport {
 
       try {
         await this.sendBatchWithRetry(entries);
+        this.signInPause.end();
       } catch (error: unknown) {
-        this.queue.restoreBatch(entries);
+        this.signInPause.noteFailure(error);
+        if (!isPermanentRefusal(error)) {
+          this.queue.restoreBatch(entries);
+        }
         throw error;
       }
 

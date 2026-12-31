@@ -9,6 +9,7 @@ import {
   countSpecialMentionTypeAttrs,
 } from '@/src/utils/composerMentionHtml';
 import type { ChatInputEditingMessage } from '../input-composer.types';
+import { isDraftEmpty } from '../utils/drafts';
 
 const composerTextKey = (value: string): string => value.replace(/\u00a0/g, ' ');
 
@@ -88,7 +89,12 @@ export function useComposerEditBaseline({
         }
       }
 
+      if (next === htmlRef.current) return;
+      const wasEmpty = isDraftEmpty({ text: textRef.current, html: htmlRef.current });
       htmlRef.current = next;
+      // An empty field reports its empty HTML as it mounts. That is not the user clearing it, and
+      // saving it would delete a draft synced from another device.
+      if (wasEmpty && isDraftEmpty({ text: '', html: next })) return;
       scheduleDraftPersist();
     },
     [htmlRef, scheduleDraftPersist, textRef],

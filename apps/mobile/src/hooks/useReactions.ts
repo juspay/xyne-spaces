@@ -21,7 +21,6 @@ export const useReactions = (): UseReactionsReturn => {
       emoji: string;
       hasReacted: boolean;
     }) => {
-      console.log('toggleReaction', { messageId, emoji, hasReacted });
       void (hasReacted ? haptics.toggleOff() : haptics.toggleOn());
       const timestamp = Date.now();
       zero.mutate(

@@ -1,13 +1,15 @@
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { ChevronDown } from 'lucide-react-native';
 
+import { PhoneOffIcon } from '../CallControls/icons';
 import { GlassIconButton } from '../GlassIconButton';
 import { CallBackdrop } from '../CallBackdrop';
 import { ParticipantAvatar } from '../ParticipantAvatar';
 import { useParticipantPicture } from '../hooks/useParticipantPicture';
 import { callColors, callLayout, callMotion } from '../callTheme';
+import { haptics } from '@/src/utils/haptics';
 
 interface CallConnectingViewProps {
   title: string;
@@ -18,6 +20,8 @@ interface CallConnectingViewProps {
   topInset: number;
   bottomInset: number;
   onBack: () => void;
+  /** Ends the call before it has connected. Without it only Minimize is offered. */
+  onCancel?: () => void;
   /** The call just ended: same backdrop, no spinner. */
   ended?: boolean;
 }
@@ -34,6 +38,7 @@ export function CallConnectingView({
   topInset,
   bottomInset,
   onBack,
+  onCancel,
   ended = false,
 }: CallConnectingViewProps): React.ReactElement {
   const identity = heroUserId ?? title;
@@ -78,9 +83,41 @@ export function CallConnectingView({
           <ActivityIndicator size='small' color={callColors.textSecondary} style={styles.spinner} />
         )}
       </View>
+
+      {/* Where the call's own End button will be, so leaving looks the same either side of connecting. */}
+      {onCancel && !ended ? (
+        <View
+          pointerEvents='box-none'
+          style={[
+            styles.cancelRow,
+            {
+              bottom: bottomInset - callLayout.controlBarHeight,
+              height: callLayout.controlBarHeight,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole='button'
+            accessibilityLabel='Cancel call'
+            hitSlop={8}
+            onPress={() => {
+              void haptics.warning();
+              onCancel();
+            }}
+            style={({ pressed }) => [
+              styles.cancelButton,
+              { backgroundColor: pressed ? callColors.dangerPressed : callColors.danger },
+            ]}
+          >
+            <PhoneOffIcon size={24} color={callColors.textPrimary} />
+          </Pressable>
+        </View>
+      ) : null}
     </Animated.View>
   );
 }
+
+const CANCEL_BUTTON_SIZE = 56;
 
 const styles = StyleSheet.create({
   header: {
@@ -112,6 +149,20 @@ const styles = StyleSheet.create({
   },
   spinner: {
     marginTop: 16,
+  },
+  cancelRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelButton: {
+    width: CANCEL_BUTTON_SIZE,
+    height: CANCEL_BUTTON_SIZE,
+    borderRadius: CANCEL_BUTTON_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   status: {
     color: callColors.textSecondary,

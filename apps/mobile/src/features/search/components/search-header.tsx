@@ -1,7 +1,7 @@
 import { useNavigation } from 'expo-router';
 import { Search, X } from 'lucide-react-native';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, OPACITY, RADIUS as RADII, cssVar } from '@/src/design-system';
@@ -50,7 +50,7 @@ export function SearchHeader({
   const glass = useGlassColors('raised');
   const muted = useCSSVariable(cssVar('muted')) as string;
   const accent = useCSSVariable(cssVar('accent')) as string;
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [query, setQuery] = useState('');
 
   // Only the first time: coming back from a result fires this again, and the

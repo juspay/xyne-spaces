@@ -86,6 +86,15 @@ class MtlsProxyServer: NSObject {
     private var listenerGeneration: UInt64 = 0
     private let sessionStateLock = NSLock()
     private var authToken: String?
+    /// Nonces of running health probes that the health route has not seen yet.
+    private var pendingProbeNonces: Set<String> = []
+
+    // Any app on the phone can connect, so what a caller can hold before its
+    // capability is checked is limited. The video player sends a few small requests.
+    private static let maxWaitingConnections = 64
+    private static let maxHeaderBytes = 32 * 1024
+    private static let headerTimeout: TimeInterval = 10
+    private var waitingConnections = 0
 
     // Headers to forward from client to backend
     private let forwardRequestHeaders: Set<String> = [
@@ -338,7 +347,9 @@ class MtlsProxyServer: NSObject {
     static let healthProbePath = "/proxy-health"
 
     /// Probe the running listener over loopback. Reports `true` only when the
-    /// current listener answers the capability-bound health route with 204.
+    /// health route answers with 204 and saw this probe's nonce. Another program
+    /// that took over the port can answer 204 too, but it cannot do the second
+    /// part, and the probe never gives it the capability.
     ///
     /// iOS can reclaim an app's listening socket while the app is suspended
     /// without delivering `.failed`/`.cancelled` to the NWListener, which
@@ -353,13 +364,11 @@ class MtlsProxyServer: NSObject {
             return
         }
 
-        var components = URLComponents()
-        components.path = Self.healthProbePath
-        components.queryItems = [URLQueryItem(name: "capability", value: session.capability)]
-        guard let target = components.string else {
-            completion(false)
-            return
-        }
+        let nonce = Self.makeCapability()
+        let target = "\(Self.healthProbePath)?nonce=\(nonce)"
+        sessionStateLock.lock()
+        pendingProbeNonces.insert(nonce)
+        sessionStateLock.unlock()
 
         let probeQueue = DispatchQueue(label: "com.lotus.mtlsproxy.healthprobe", qos: .userInitiated)
         let connection = NWConnection(host: "127.0.0.1", port: nwPort, using: .tcp)
@@ -374,7 +383,8 @@ class MtlsProxyServer: NSObject {
             finished = true
             resultLock.unlock()
             connection.cancel()
-            completion(healthy)
+            let nonceWasSeen = !self.takeProbeNonce(nonce)
+            completion(healthy && nonceWasSeen)
         }
 
         connection.stateUpdateHandler = { state in
@@ -405,6 +415,13 @@ class MtlsProxyServer: NSObject {
         probeQueue.asyncAfter(deadline: .now() + timeout) {
             finish(false)
         }
+    }
+
+    /// Removes the nonce; `false` if it was not pending.
+    private func takeProbeNonce(_ nonce: String) -> Bool {
+        sessionStateLock.lock()
+        defer { sessionStateLock.unlock() }
+        return pendingProbeNonces.remove(nonce) != nil
     }
 
     /// Replace a dead listener while keeping the in-memory auth token and
@@ -469,7 +486,25 @@ class MtlsProxyServer: NSObject {
         return components.url?.absoluteString
     }
 
+    private func addWaitingConnection() -> Bool {
+        sessionStateLock.lock()
+        defer { sessionStateLock.unlock() }
+        guard waitingConnections < Self.maxWaitingConnections else { return false }
+        waitingConnections += 1
+        return true
+    }
+
+    private func removeWaitingConnection() {
+        sessionStateLock.lock()
+        defer { sessionStateLock.unlock() }
+        waitingConnections -= 1
+    }
+
     private func handleConnection(_ connection: NWConnection) {
+        guard addWaitingConnection() else {
+            connection.cancel()
+            return
+        }
         let connectionQueue = DispatchQueue(label: "com.lotus.mtlsproxy.connection.\(connection.endpoint)", qos: .userInitiated)
         connection.start(queue: connectionQueue)
         NSLog("[MtlsProxyServer] New connection from \(connection.endpoint)")
@@ -480,6 +515,7 @@ class MtlsProxyServer: NSObject {
                 connection.cancel()
                 return
             }
+            self.removeWaitingConnection()
 
             guard let request = request else {
                 NSLog("[MtlsProxyServer] Failed to parse HTTP request")
@@ -519,9 +555,14 @@ class MtlsProxyServer: NSObject {
                         if let range = buffer.range(of: Data("\r\n\r\n".utf8)) {
                             let headerData = buffer[..<range.upperBound]
                             NSLog("[MtlsProxyServer] Found header boundary, parsing...")
-                            if let request = self.parseHTTPRequest(Data(headerData)) {
+                            if let request = self.parseHTTPRequest(Data(headerData)),
+                               let length = MtlsStreamingDelegate.parseNonNegativeContentLength(
+                                   request.headers["content-length"] ?? "0"
+                               ) {
                                 pendingRequest = request
-                                contentLength = request.headers["content-length"].flatMap(Int.init) ?? 0
+                                // Without the capability the request is refused, so its body is not read.
+                                contentLength = self.hasValidCapability(request, session: self.sessionSnapshot())
+                                    ? Int(length) : 0
                                 headerEndOffset = range.upperBound
                                 let requestRoute = request.path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
                                 NSLog("[MtlsProxyServer] Parsed request: \(request.method) \(requestRoute), content-length: \(contentLength)")
@@ -530,6 +571,10 @@ class MtlsProxyServer: NSObject {
                                 completion(nil)
                                 return
                             }
+                        } else if buffer.count > Self.maxHeaderBytes {
+                            NSLog("[MtlsProxyServer] Request headers are too large")
+                            completion(nil)
+                            return
                         }
                     }
 
@@ -563,7 +608,18 @@ class MtlsProxyServer: NSObject {
             }
         }
 
+        connection.queue?.asyncAfter(deadline: .now() + Self.headerTimeout) { [weak connection] in
+            if pendingRequest == nil { connection?.cancel() }
+        }
         receive()
+    }
+
+    private func hasValidCapability(_ request: HTTPRequest, session: ProxySessionSnapshot) -> Bool {
+        guard session.isRunning,
+              let capability = extractQueryParam(from: request.path, named: "capability") else {
+            return false
+        }
+        return constantTimeEquals(capability, session.capability)
     }
 
     private func parseHTTPRequest(_ data: Data) -> HTTPRequest? {
@@ -611,15 +667,13 @@ class MtlsProxyServer: NSObject {
             return
         }
 
-        // Liveness probe used by `checkHealth`. Bound to the current
-        // capability so a 204 proves this exact listener generation is
-        // accepting connections, not just that something owns the port.
+        // Liveness probe used by `checkHealth`. Taking the nonce tells the
+        // probe that this process answered, not just that something owns the port.
         if request.path == Self.healthProbePath || request.path.hasPrefix(Self.healthProbePath + "?") {
-            let session = sessionSnapshot()
-            guard let probeCapability = extractQueryParam(from: request.path, named: "capability"),
-                  session.isRunning,
-                  constantTimeEquals(probeCapability, session.capability) else {
-                sendErrorResponse(connection, status: 403, message: "Invalid proxy capability")
+            guard let nonce = extractQueryParam(from: request.path, named: "nonce"),
+                  sessionSnapshot().isRunning,
+                  takeProbeNonce(nonce) else {
+                sendErrorResponse(connection, status: 403, message: "Invalid probe nonce")
                 return
             }
             let response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -636,9 +690,7 @@ class MtlsProxyServer: NSObject {
         }
 
         let session = sessionSnapshot()
-        guard let requestCapability = extractQueryParam(from: request.path, named: "capability"),
-              session.isRunning,
-              constantTimeEquals(requestCapability, session.capability) else {
+        guard hasValidCapability(request, session: session) else {
             sendErrorResponse(connection, status: 403, message: "Invalid proxy capability")
             return
         }
@@ -1405,7 +1457,7 @@ private class MtlsStreamingDelegate: NSObject, URLSessionDataDelegate, URLSessio
         }
     }
 
-    private static func parseNonNegativeContentLength(_ value: String?) -> Int64? {
+    static func parseNonNegativeContentLength(_ value: String?) -> Int64? {
         guard let value,
               !value.isEmpty,
               value.allSatisfy({ $0.isASCII && $0.isNumber }),

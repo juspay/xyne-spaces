@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -159,7 +160,7 @@ class AttachmentDownloadService : Service() {
                 assertStillOwned(current.jobId)
                 DownloadsModule.saveFileToDownloads(
                     applicationContext,
-                    "file://${result.filePath}",
+                    Uri.fromFile(File(result.filePath)).toString(),
                     current.displayName,
                     current.mimeType,
                 )
@@ -186,6 +187,9 @@ class AttachmentDownloadService : Service() {
                 status = if (cancelledJob) AttachmentDownloadJob.STATUS_CANCELLED else AttachmentDownloadJob.STATUS_FAILED,
                 error = error.message,
             )
+            // Nothing resumes a failed or cancelled job, so its partial file would only stay
+            // behind on the phone until sign-out.
+            deleteJobFiles(current)
             if (cancelledJob) {
                 store.remove(current.jobId)
                 AttachmentDownloadAuth.forget(current.jobId)

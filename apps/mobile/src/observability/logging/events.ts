@@ -203,7 +203,6 @@ type AppLogEvents = {
     threadId: string | null;
     notificationId: string | null;
     notificationType: string | null;
-    metadata: string | null;
   }>;
 
   chat_open_skeleton_completed: Readonly<{
@@ -286,6 +285,7 @@ type AppLogEvents = {
       | 'native_call_pipeline'
       | 'os_presented_ticket'
       | 'notifications_paused'
+      | 'signed_out'
       | 'unsupported_or_invalid_payload';
   }>;
 

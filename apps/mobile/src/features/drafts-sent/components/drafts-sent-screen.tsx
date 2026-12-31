@@ -2,7 +2,7 @@ import { observable, type Observable } from '@legendapp/state';
 import { useObservable } from '@legendapp/state/react';
 import { addDays } from 'date-fns';
 import { useFocusEffect } from 'expo-router';
-import { Clock, CloudOff, PencilLine, Send, Sparkle } from 'lucide-react-native';
+import { Clock, PencilLine, Send, Sparkle } from 'lucide-react-native';
 import {
   memo,
   useCallback,
@@ -14,7 +14,8 @@ import {
 } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
-import { clearDraft } from '@/src/components/input-composer/utils/drafts';
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
+import { forgetSentDraft } from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { reminderSetLabel } from '@/src/features/bookmarks/bookmark-utils';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
@@ -36,6 +37,7 @@ import type { GlyphProps } from '@/src/ui/icons';
 import { Pager } from '@/src/ui/pager';
 import { TOAST_DURATIONS, toast } from '@/src/ui/toast';
 import { runQueuedMutation } from '@/src/utils/queued-mutation';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { queries } from '@/src/zero/queries';
 
@@ -102,18 +104,24 @@ const SCHEDULED_GROUP_LABELS: Record<ScheduledGroup, string> = {
 };
 
 /** `failed`: nothing loaded and the sync failed, which is not "none yet". */
-const EMPTY: Record<DraftsSentView, { title: string; body: string; failed: string }> = {
+const EMPTY: Record<
+  DraftsSentView,
+  { illustration: EmptyIllustrationName; title: string; body: string; failed: string }
+> = {
   drafts: {
+    illustration: 'drafts',
     title: 'No drafts',
     body: 'Messages you start and don’t send stay here.',
     failed: 'Couldn’t load drafts',
   },
   scheduled: {
+    illustration: 'scheduled',
     title: 'Nothing scheduled',
     body: 'Hold a draft and choose Schedule to send it later.',
     failed: 'Couldn’t load scheduled messages',
   },
   sent: {
+    illustration: 'sent',
     title: 'Nothing sent yet',
     body: 'Messages you send show up here.',
     failed: 'Couldn’t load sent messages',
@@ -235,26 +243,31 @@ export function DraftsSentScreen(): ReactElement {
         if (!canSendDraft(draft.content, hasAttachments(draft))) {
           throw new Error('Add a message or an attachment first.');
         }
-        const created = await zero.mutate(
-          mutators.delayedMessages.create({
-            id: draft.id,
-            channelId: draft.channelId,
-            ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
-            content: draft.content,
-            scheduledFor,
-            timestamp: Date.now(),
-          }),
-        ).client;
-        if (created.type === 'error') throw new Error(created.error.message);
-        clearDraft(composerDraftLookupId(draft.channelId, draft.conversationId));
+        await awaitMutation(
+          zero.mutate(
+            mutators.delayedMessages.create({
+              id: draft.id,
+              channelId: draft.channelId,
+              ...(draft.conversationId ? { conversationId: draft.conversationId } : {}),
+              content: draft.content,
+              scheduledFor,
+              timestamp: Date.now(),
+            }),
+          ),
+        );
+        forgetSentDraft(
+          composerDraftLookupId(draft.channelId, draft.conversationId),
+          draft.content,
+        );
         showScheduledToast(scheduledFor);
         return;
       }
       const { row } = scheduleTarget;
-      const moved = await zero.mutate(
-        mutators.delayedMessages.reschedule({ id: row.id, scheduledFor, timestamp: Date.now() }),
-      ).client;
-      if (moved.type === 'error') throw new Error(moved.error.message);
+      await awaitMutation(
+        zero.mutate(
+          mutators.delayedMessages.reschedule({ id: row.id, scheduledFor, timestamp: Date.now() }),
+        ),
+      );
       // Undo puts it back only while its old time is still ahead once the toast has gone.
       if (row.scheduledFor - Date.now() <= TOAST_DURATIONS.prolonged) {
         showScheduledToast(scheduledFor);
@@ -416,10 +429,10 @@ type PageProps = {
 const emptyOf = (
   view: DraftsSentView,
   loadFailed: boolean,
-): { icon: ComponentType<GlyphProps>; title: string; body: string } =>
+): { illustration: EmptyIllustrationName; title: string; body: string } =>
   loadFailed
-    ? { icon: CloudOff, title: EMPTY[view].failed, body: LOAD_FAILED_BODY }
-    : { icon: TABS[view].icon, title: EMPTY[view].title, body: EMPTY[view].body };
+    ? { illustration: 'loadFailed', title: EMPTY[view].failed, body: LOAD_FAILED_BODY }
+    : { illustration: EMPTY[view].illustration, title: EMPTY[view].title, body: EMPTY[view].body };
 
 /** Drafts: Twin's suggestions under their sparkle, then the user's own by when they were edited. */
 const DraftsPage = memo(function DraftsPage({

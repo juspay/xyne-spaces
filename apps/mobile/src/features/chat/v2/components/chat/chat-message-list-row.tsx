@@ -354,7 +354,7 @@ export const ChatMessageRowShell = ({
 
   return (
     <View {...(isTargetRow ? { onLayout: handleLayout } : {})}>
-      {animateEntrance ? <ChatRowEntrance>{rowContent}</ChatRowEntrance> : rowContent}
+      {animateEntrance ? <ChatRowEntrance clips={false}>{rowContent}</ChatRowEntrance> : rowContent}
     </View>
   );
 };
@@ -409,6 +409,7 @@ export const ChatMessageListRow = memo(function ChatMessageListRow({
       hydrateInlineEmoji={shouldHydrateInlineEmoji}
       isExpanded={presentation.expanded}
       onExpand={onRowContentExpanded}
+      isPinned={conversation?.pinned === true}
     />
   );
 

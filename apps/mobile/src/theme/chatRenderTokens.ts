@@ -109,7 +109,15 @@ export const DEFAULT_PR_BADGE_PALETTE: ChatPrBadgePalette = {
   danger: { background: '#faebeb', foreground: '#ff0f0f' },
 };
 
+/**
+ * The faces a list draws its message words in: plain words, headings, and bold.
+ * Unset (the default), the words keep the system font, as the classic chat does.
+ */
+export type ChatBodyFonts = { regular: string; medium: string; bold: string };
+
 export type ChatRenderTokens = {
+  /** See `ChatBodyFonts`. */
+  bodyFonts?: ChatBodyFonts | undefined;
   foreground: string;
   foregroundMuted: string;
   rootTextUser: string;

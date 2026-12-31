@@ -12,6 +12,8 @@ export {
 // Persisted key for the stable per-install device id we send to the backend.
 // One id per app install keeps device bookkeeping predictable.
 export const DEVICE_ID_STORAGE_KEY = '@notif_v3_device_id';
+/** Set at sign-out: the push token may still belong to that session. */
+export const PUSH_TOKEN_STALE_KEY = '@notif_v3_push_token_stale';
 
 // iOS only: how long (ms) we wait for the APNs token before giving up.
 // Firebase cannot mint an FCM token until APNs has handed over its token.

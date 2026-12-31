@@ -14,7 +14,7 @@ jest.mock('@/src/services/localStorage', () => ({
   },
 }));
 
-const { transitBootstrapCache, clearTransitBootstrapSnapshot } =
+const { transitBootstrapCache, clearTransitBootstrapSnapshot, loadTransitSnapshotForWorkspace } =
   require('@/src/services/encryption/bootstrapCache') as typeof import('@/src/services/encryption/bootstrapCache');
 
 const SCOPE = '["ws1","u1"]';
@@ -63,5 +63,21 @@ describe('transitBootstrapCache', () => {
     expect(transitBootstrapCache.load(SCOPE)).toEqual(SNAPSHOT);
     transitBootstrapCache.clear(SCOPE);
     expect(transitBootstrapCache.load(SCOPE)).toBeNull();
+  });
+});
+
+describe('loadTransitSnapshotForWorkspace', () => {
+  it('returns the saved setup for its workspace, whoever the user', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    expect(loadTransitSnapshotForWorkspace('ws1')).toEqual(SNAPSHOT);
+  });
+
+  it('returns nothing for another workspace, after sign-out, or for an unreadable entry', () => {
+    transitBootstrapCache.save(SCOPE, SNAPSHOT);
+    expect(loadTransitSnapshotForWorkspace('ws2')).toBeNull();
+    mockStore.set('transit-bootstrap:v1', JSON.stringify({ scopeKey: '{bad', snapshot: SNAPSHOT }));
+    expect(loadTransitSnapshotForWorkspace('ws1')).toBeNull();
+    clearTransitBootstrapSnapshot();
+    expect(loadTransitSnapshotForWorkspace('ws1')).toBeNull();
   });
 });

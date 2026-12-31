@@ -13,6 +13,7 @@ import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearTransition, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { DURATION, ICON_SIZE, TEXT_STEPS, cssVar } from '@/src/design-system';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import type { GlyphProps } from '@/src/ui/icons';
@@ -21,7 +22,6 @@ import { cn } from '@/src/utils/cn';
 import { colorOf } from '../../model/token-color';
 import { ListEmpty } from '../channel-lists/list-empty';
 import { CardsSkeleton } from './card-placeholder';
-import { CardTrayIllustration } from './card-tray-illustration';
 
 export type CardSectionTone = 'warning' | 'strong' | 'muted';
 
@@ -78,7 +78,7 @@ type CardListPageProps<T> = {
   /** The server has answered; until then, cached rows may still be replaced. */
   isSynced: boolean;
   /** What an empty page says: none yet, or the load failed. */
-  empty: { icon: ComponentType<GlyphProps>; title: string; body: string };
+  empty: { illustration: EmptyIllustrationName; title: string; body: string };
   /** For screen readers, while the skeleton shows: "Loading bookmarks". */
   loadingLabel: string;
   /** After the last card: the next page on its way. */
@@ -177,15 +177,7 @@ export function CardListPage<T>({
   const emptyState = isLoading ? (
     <CardsSkeleton label={loadingLabel} />
   ) : (
-    // ListEmpty pads more above itself than below; pb-6 evens it out, so it sits centred.
-    <View className='flex-1 justify-center pb-6'>
-      <ListEmpty
-        icon={empty.icon}
-        title={empty.title}
-        body={empty.body}
-        illustration={CardTrayIllustration}
-      />
-    </View>
+    <ListEmpty illustration={empty.illustration} title={empty.title} body={empty.body} />
   );
 
   return (

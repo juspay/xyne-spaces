@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { format } from 'date-fns';
 import { Calendar, Clock, Plus, User, Users } from 'lucide-react-native';
@@ -720,7 +728,7 @@ function TextView({
   onClose: () => void;
 }): ReactElement {
   const placeholderColor = colorOf(useCSSVariable('--color-spaces-muted'));
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const [text, setText] = useState(edit.value);
 
   // One frame after mounting, as the card is still morphing into this view.

@@ -122,6 +122,8 @@ function toPreviewMarkdown(content: string): string {
 type MessageBodyProps = {
   content: string;
   senderId: string;
+  /** Lines before it clamps. The activity row's two by default. */
+  numberOfLines?: number;
 };
 
 /**
@@ -136,6 +138,7 @@ type MessageBodyProps = {
 export const ActivityMessageBody = memo(function ActivityMessageBody({
   content,
   senderId,
+  numberOfLines = ACTIVITY_BODY_LINES,
 }: MessageBodyProps): ReactElement | null {
   const { markdownStyle, mentionPalette, currentUserId } = useActivityBodyEnvironment();
   const markdown = useMemo(() => toPreviewMarkdown(content), [content]);
@@ -147,7 +150,7 @@ export const ActivityMessageBody = memo(function ActivityMessageBody({
         markdown={markdown}
         markdownStyle={markdownStyle}
         mentionPalette={mentionPalette}
-        numberOfLines={ACTIVITY_BODY_LINES}
+        numberOfLines={numberOfLines}
         selectable={false}
         {...(currentUserId ? { currentUserId } : {})}
         isOwnMessage={currentUserId !== undefined && currentUserId === senderId}

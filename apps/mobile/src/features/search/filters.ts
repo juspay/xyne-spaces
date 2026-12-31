@@ -7,7 +7,7 @@ import {
 } from '@/src/features/global-search/utils/filter-model';
 
 export type FilterPerson = { id: string; label: string };
-export type FilterChannel = { id: string; label: string; isPrivate: boolean };
+export type FilterChannel = { id: string; label: string; isPrivate: boolean; isDm?: boolean };
 export type FilterGroup = { id: string; label: string };
 export type FilterBoard = { id: string; label: string };
 
@@ -131,6 +131,11 @@ export function forTab(filters: SearchFilters, tab: FilterTab): SearchFilters {
   };
 }
 
+/** A channel's name after its "#"; a DM's or group's as it is. */
+export function channelLabel({ label, isDm }: FilterChannel): string {
+  return isDm ? label : `#${label}`;
+}
+
 export function mentionCount(filters: SearchFilters): number {
   return (
     filters.mentionPeople.length + filters.mentionChannels.length + filters.mentionGroups.length
@@ -214,7 +219,7 @@ export function chipsFor(filters: SearchFilters): FilterChip[] {
     })),
     ...filters.in.map(channel => ({
       key: `in:${channel.id}`,
-      label: `In #${channel.label}`,
+      label: `In ${channelLabel(channel)}`,
       remove: drop('in', filters.in, channel.id),
     })),
     ...filters.with.map(person => ({

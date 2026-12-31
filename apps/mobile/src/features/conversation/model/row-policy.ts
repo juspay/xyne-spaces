@@ -61,9 +61,10 @@ export function isRestyledRow(
 }
 
 /**
- * A message whose content is still ciphertext: the key has not come, or this
- * device cannot read it. Its paint has no sender and no words, so the row
- * draws nothing and takes no room, rather than leaving an empty gap.
+ * A message still wholly encrypted that `withUndecryptableMessage` could not
+ * rebuild, as its row names no message or sender. Its paint has no sender and
+ * no words, so the row draws nothing and takes no room, rather than leaving an
+ * empty gap.
  */
 export function isUnreadableMessage(initialMessageMd: string | null | undefined): boolean {
   return isEncryptedField(initialMessageMd);

@@ -94,7 +94,7 @@ export const getAttachmentFileCategory = (
   filename?: string | null,
 ): AttachmentFileCategory => {
   const mime = resolveAttachmentMimeType(mimetype, filename).toLowerCase();
-  const name = (filename ?? '').toLowerCase();
+  const name = (filename ?? '').trim().toLowerCase();
 
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';

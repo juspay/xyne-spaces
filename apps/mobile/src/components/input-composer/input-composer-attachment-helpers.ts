@@ -14,8 +14,14 @@ export const computeCanSend = (
 ): boolean => {
   const hasUploaded = attachments.some(isUploadedAttachment);
   const hasPending = attachments.some(isPendingAttachment);
+  // Only uploaded attachments go with the message, so sending now would drop a failed one.
+  const hasFailed = attachments.some(({ status }) => status === 'failed');
   return (
-    (text.trim().length > 0 || hasUploaded) && !isSending && !isMutatingAttachments && !hasPending
+    (text.trim().length > 0 || hasUploaded) &&
+    !isSending &&
+    !isMutatingAttachments &&
+    !hasPending &&
+    !hasFailed
   );
 };
 

@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -14,6 +15,7 @@ import { BookmarkEntityType, type Bookmark } from '@xyne/shared';
 import { useUserBookmarks } from '@/src/hooks/useUserBookmarks';
 import { useUser } from '@/src/hooks/useUsers';
 import { useZero } from '@/src/hooks/useZero';
+import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
 import { haptics } from '@/src/utils/haptics';
 
@@ -94,6 +96,8 @@ export function useMessageReminder({
   const [view, setView] = useState<ReminderView>('presets');
   const [customDateTime, setCustomDateTime] = useState<Date>(() => initialCustomTime());
   const [pickerMode, setPickerMode] = useState<ReminderPickerMode>(null);
+  /** The save in flight for this opening of the picker, so a second tap does nothing. */
+  const savingRef = useRef<object | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -103,6 +107,14 @@ export function useMessageReminder({
     }
     setCustomDateTime(initialCustomTime());
   }, [isOpen]);
+
+  // A save that outlives its opening must not close the next one.
+  useEffect(
+    () => (): void => {
+      savingRef.current = null;
+    },
+    [isOpen],
+  );
 
   const reminderContext = useMemo<ReminderMetadataContext | null>(() => {
     const message = target?.message;
@@ -132,9 +144,9 @@ export function useMessageReminder({
   }, [onClose]);
 
   const applyReminderAt = useCallback(
-    (remindAtMs: number) => {
+    async (remindAtMs: number): Promise<void> => {
       const messageId = target?.message.messageId;
-      if (!messageId || !reminderContext) return;
+      if (!messageId || !reminderContext || savingRef.current) return;
 
       const existingBookmark =
         getBookmarkByEntity(messageId, BookmarkEntityType.MESSAGE) ?? bookmark;
@@ -148,31 +160,34 @@ export function useMessageReminder({
         reminderContext,
       );
 
+      const save = {};
+      savingRef.current = save;
       try {
-        if (activeBookmark) {
-          void zero.mutate(
-            mutators.bookmark.updateMetadata({
-              entityId: messageId,
-              entityType: BookmarkEntityType.MESSAGE,
-              metadata,
-              timestamp: Date.now(),
-            }),
-          );
-        } else {
-          void zero.mutate(
-            mutators.bookmark.add({
-              entityId: messageId,
-              entityType: BookmarkEntityType.MESSAGE,
-              bookmarkId: uuidv4(),
-              timestamp: Date.now(),
-              metadata,
-            }),
-          );
-        }
+        await awaitMutation(
+          activeBookmark
+            ? zero.mutate(
+                mutators.bookmark.updateMetadata({
+                  entityId: messageId,
+                  entityType: BookmarkEntityType.MESSAGE,
+                  metadata,
+                  timestamp: Date.now(),
+                }),
+              )
+            : zero.mutate(
+                mutators.bookmark.add({
+                  entityId: messageId,
+                  entityType: BookmarkEntityType.MESSAGE,
+                  bookmarkId: uuidv4(),
+                  timestamp: Date.now(),
+                  metadata,
+                }),
+              ),
+        );
         void haptics.success();
         onSet?.(remindAtMs);
-        close();
+        if (savingRef.current === save) close();
       } catch {
+        if (savingRef.current === save) savingRef.current = null;
         Alert.alert('Reminder failed', 'Please try again.');
       }
     },
@@ -181,7 +196,7 @@ export function useMessageReminder({
 
   const handlePresetPress = useCallback(
     (preset: ReminderPreset) => {
-      applyReminderAt(preset.getTime());
+      void applyReminderAt(preset.getTime());
     },
     [applyReminderAt],
   );
@@ -208,7 +223,7 @@ export function useMessageReminder({
       Alert.alert('Choose a future time', 'Reminder time should be later than now.');
       return;
     }
-    applyReminderAt(remindAtMs);
+    void applyReminderAt(remindAtMs);
   }, [applyReminderAt, customDateTime]);
 
   const pickerValue = customDateTime > new Date() ? customDateTime : initialCustomTime();

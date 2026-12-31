@@ -44,7 +44,9 @@ import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils
 import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/utils/file-viewer';
 import { getFileTypeConfig } from '@/src/components/chat/file-attachment-card';
 import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
+import { isLargeImage } from '@/src/hooks/attachmentCachePolicy';
 import { useMtlsEmojiUris } from '@/src/hooks/useMtlsEmoji';
+import { getCachedImageUri } from '@/src/hooks/useMtlsImage';
 import { COMPOSER_INLINE_EMOJI_RENDER_SIZE } from '@/src/features/chat/v2/components/conversation-composer/utils/markdownStyle';
 
 import { useChatRenderTokens } from './message-row';
@@ -92,8 +94,9 @@ const PaintMediaCell = memo(function PaintMediaCell({
 }): ReactElement {
   const { mutedForeground } = useChatRenderTokens();
   const previewKind = getAttachmentPreviewKind(attachment);
-  const previewUri = useMediaPreviewUri(attachment.id, previewKind);
-  const uri = previewUri ?? fallbackUri;
+  const isLarge = previewKind === 'image' && isLargeImage(attachment.size);
+  const previewUri = useMediaPreviewUri(attachment.id, previewKind, !isLarge);
+  const uri = previewUri ?? fallbackUri ?? (isLarge ? getCachedImageUri(attachment.id) : null);
   const iconKind: PaintMediaKind =
     previewKind === 'image' ? 'image' : previewKind === 'video' ? 'video' : 'file';
 
@@ -115,6 +118,11 @@ const PaintMediaCell = memo(function PaintMediaCell({
       ) : (
         <View className='h-full w-full items-center justify-center'>
           <PaintMediaIcon kind={iconKind} color={mutedForeground} />
+          {isLarge && attachment.size ? (
+            <Text className='mt-1.5 text-[11px] text-muted-foreground'>
+              {formatFileSize(attachment.size)}
+            </Text>
+          ) : null}
         </View>
       )}
       {previewKind === 'video' ? (
@@ -243,9 +251,11 @@ const PaintMediaPlaceholder = memo(function PaintMediaPlaceholder({
   const name = media.firstAttachmentName ?? 'Attachment';
   const firstAttachment = media.attachments[0];
   const canOpenViewer = media.attachments.length > 0;
+  const preview = media.attachments.find(({ id }) => id === media.previewAttachmentId);
   const prefetchedPreviewUri = useMediaPreviewUri(
     media.previewAttachmentId,
     media.previewAttachmentKind,
+    media.previewAttachmentKind !== 'image' || !isLargeImage(preview?.size),
   );
   const thumbnailUri = prefetchedPreviewUri ?? media.cachedThumbUri;
   const duration =

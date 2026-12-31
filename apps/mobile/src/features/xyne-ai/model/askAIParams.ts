@@ -2,6 +2,7 @@ import { ChannelScopeType, parseForwardedMessageXml } from '@xyne/shared';
 
 import { callPreviewFromMetadata } from '@/src/features/chat/v3/model/callPreview';
 import { isFlowJsonHtml } from '@/src/utils/flowJsonMarkdown';
+import { previewableMessage } from '@/src/utils/undecryptableMessage';
 
 import { oneLine } from './contextPicks';
 
@@ -33,7 +34,7 @@ export const messageScopeParams = (
   const metadata = (message.metadata ?? null) as Record<string, unknown> | null;
   const call = callPreviewFromMetadata(metadata);
   if (call) return { previewText: call.title };
-  const content = message.content ?? '';
+  const content = previewableMessage(message.content);
   const forwarded = parseForwardedMessageXml(content);
   const html = forwarded
     ? forwarded.optionalText || forwarded.content

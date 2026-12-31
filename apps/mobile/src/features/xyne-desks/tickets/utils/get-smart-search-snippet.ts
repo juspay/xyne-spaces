@@ -3,8 +3,18 @@
  * Preserves `<hi>` tags so `buildSearchHighlightSegments` can render them.
  * DOM-free — safe for React Native.
  */
-export function getSmartSearchSnippet(html: string, wordLimit = 40): string {
-  if (!html) return '';
+/**
+ * The most of a snippet looked at. It comes from mail anyone can send, so its length is theirs to
+ * choose; a result row shows forty words.
+ */
+const MAX_SNIPPET_SOURCE_LENGTH = 20_000;
+
+export function getSmartSearchSnippet(rawHtml: string, wordLimit = 40): string {
+  if (!rawHtml) return '';
+  const html =
+    rawHtml.length > MAX_SNIPPET_SOURCE_LENGTH
+      ? rawHtml.slice(0, MAX_SNIPPET_SOURCE_LENGTH)
+      : rawHtml;
 
   const HI_OPEN = '\uE000';
   const HI_CLOSE = '\uE001';
@@ -13,7 +23,8 @@ export function getSmartSearchSnippet(html: string, wordLimit = 40): string {
     .replace(/<\s*hi\s*>/gi, HI_OPEN)
     .replace(/<\s*\/\s*hi\s*>/gi, HI_CLOSE)
     .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
+    // Not `[^>]*`: on text full of `<` with no `>`, each `<` would scan to the end.
+    .replace(/<[^<>]*>/g, ' ')
     .replace(/&(amp|lt|gt|quot|#39|nbsp);/gi, match => {
       const key = match.toLowerCase();
       if (key === '&amp;') return '&';

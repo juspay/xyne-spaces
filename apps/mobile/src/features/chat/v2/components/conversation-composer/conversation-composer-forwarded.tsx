@@ -14,7 +14,10 @@ import { DebugBoundary } from './utils/debug-boundary';
 import { useChannel } from '@/src/hooks/useChannels';
 import { cn } from '@/src/utils/cn';
 import { useChatRenderTokens } from '@/src/features/chat/v2/components/chat/message-row';
-import { useForwardedMessageNavigation } from '@/src/hooks/useForwardedMessageNavigation';
+import {
+  useForwardedAuthorName,
+  useForwardedMessageNavigation,
+} from '@/src/hooks/useForwardedMessageNavigation';
 import { flowDefinitionToMarkdown, parseFlowJsonParts } from '@/src/utils/flowJsonMarkdown';
 import { useMentionPress } from './utils/useMentionPress';
 import { useFlowNormalizationOptions } from './utils/useFlowNormalizationOptions';
@@ -80,6 +83,10 @@ const Forwarded = memo(({ className }: ForwardedProps): ReactElement | null => {
 
   const originalSenderColor = useUserColor(forwarded?.originalSenderId ?? '');
   const originalChannel = useChannel(forwarded?.originalChannelId ?? '');
+  const authorName = useForwardedAuthorName(
+    forwarded?.originalSenderId,
+    forwarded?.originalSenderName,
+  );
 
   const markdownStyle = useMemo(
     () =>
@@ -143,7 +150,7 @@ const Forwarded = memo(({ className }: ForwardedProps): ReactElement | null => {
             numberOfLines={1}
             ellipsizeMode='tail'
           >
-            {forwarded.originalSenderName || 'Unknown User'}
+            {authorName}
           </Text>
           {timestamp ? (
             <Text

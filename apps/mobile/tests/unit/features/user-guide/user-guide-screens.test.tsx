@@ -29,6 +29,8 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 jest.mock('uniwind', () => ({ useCSSVariable: (name: string) => `var(${name})` }));
+// These cover the old design's guide screens.
+jest.mock('@/src/flags', () => ({ useFlag: () => false }));
 jest.mock('@/src/theme/useBubbleAccent', () => ({
   useBubbleAccent: () => ({
     accentBg: '#2563eb',

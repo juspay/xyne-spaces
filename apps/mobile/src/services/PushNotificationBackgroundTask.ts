@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { callKitService } from './CallKitService';
 import { parseCallDismissPayload, parseIncomingCallPayload } from './PushNotificationPayload';
 import crashlytics from '@react-native-firebase/crashlytics';
+import { toReportableError } from '@/src/observability/logging/redactLogFields';
 
 const BACKGROUND_NOTIFICATION_TASK = 'LOTUS_BACKGROUND_NOTIFICATION_TASK';
 
@@ -15,9 +16,8 @@ interface BackgroundNotificationTaskPayload {
 
 const reportBackgroundTaskError = (e: unknown, context: string): void => {
   try {
-    const err = e instanceof Error ? e : new Error(String(e));
     crashlytics().log(context);
-    crashlytics().recordError(err, context);
+    crashlytics().recordError(toReportableError(e), context);
   } catch (reportErr) {
     console.warn('[Crashlytics] failed to record bg task error:', reportErr);
   }

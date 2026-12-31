@@ -16,8 +16,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 
-// Deep imports, as the classic info screen does: the profile barrel drags in every sheet.
-import { AddPeopleModal } from '@/src/components/profile/add-people-modal';
+// Deep import, as the classic info screen does: the profile barrel drags in every sheet.
 import { PromoteToChannelSheet } from '@/src/components/profile/promote-to-channel-sheet';
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { BlurTarget } from '@/src/ui/chrome-blur';
@@ -71,6 +70,7 @@ import {
 import type { ChannelInfoActionId, ChannelInfoContentRowId } from '../../model/channel-info';
 import { conversationTitle } from '../../model/conversation-title';
 import { colorOf } from '../../model/token-color';
+import { AddPeopleTray } from '../trays/add-people-tray';
 import { CallTray } from '../trays/call-tray';
 import { ChannelInfoAction } from './channel-info-action';
 import { ChannelInfoDetail } from './channel-info-detail';
@@ -431,10 +431,13 @@ export function ChannelInfoScreen(): ReactElement {
           onClosed={() => setOpenSheet(null)}
         />
       ) : null}
-      <AddPeopleModal
-        isOpen={openSheet === 'add'}
-        onClose={() => setOpenSheet(null)}
+      <AddPeopleTray
+        open={openSheet === 'add'}
+        onOpenChange={open => {
+          if (!open) setOpenSheet(null);
+        }}
         channelId={channelId}
+        conversationName={conversationTitle(info.name, info.kind, info.isPrivateChannel)}
       />
       <PromoteToChannelSheet
         isOpen={openSheet === 'promote'}

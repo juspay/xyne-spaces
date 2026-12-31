@@ -29,7 +29,9 @@ import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartu
 import { isWorkspaceSwitchInProgress } from '@/src/services/workspaceSessionReset';
 import { useIncomingShareTarget } from '@/src/features/share-target';
 import { UpdatePromptGate } from '@/src/features/app-update';
-import { BetaFeaturesBanner } from '@/src/features/beta-flags';
+// No "try beta features" banner at startup. The Beta screen in Settings still has the
+// flags. Restore with the <BetaFeaturesBanner /> below.
+// import { BetaFeaturesBanner } from '@/src/features/beta-flags';
 import { setRouteSnapshot } from '@/src/features/chat/navigation/routeSnapshot';
 import { ensureQueryCacheStorageReady } from '@/src/machines/queryCacheMachine';
 import { GuideReturnBar } from '@/src/features/user-guide/components/guide-return-bar';
@@ -44,9 +46,6 @@ import {
 import { useConversationUi } from '@/src/features/conversation/flag';
 
 const DASHBOARD_WEBVIEW_ROUTE_SEGMENTS = new Set(['canvas', 'rca', 'call', 'channel-canvas']);
-
-/** Snappier than the native modal default, which drags at ~500ms. */
-const CREATE_WORKSPACE_TRANSITION_MS = 100;
 
 const LazyDashboardWebViewShell = React.lazy(
   () => import('@/src/components/dashboard-webview/DashboardWebViewShell'),
@@ -158,14 +157,6 @@ function NativeShell(): ReactElement {
                     name='quick-look'
                     options={{ presentation: 'transparentModal', animation: 'fade' }}
                   />
-                  <Stack.Screen
-                    name='create-workspace'
-                    options={{
-                      presentation: 'fullScreenModal',
-                      animation: 'slide_from_bottom',
-                      animationDuration: CREATE_WORKSPACE_TRANSITION_MS,
-                    }}
-                  />
                   <Stack.Screen name='settings' />
                   <Stack.Screen name='create-channel' />
                   <Stack.Screen name='new-message' />
@@ -189,7 +180,7 @@ function NativeShell(): ReactElement {
             <GuideReturnBar />
             <IncomingCallSync />
             <UpdatePromptGate />
-            <BetaFeaturesBanner />
+            {/* <BetaFeaturesBanner /> */}
           </InitialStateLoader>
         </ZeroProvider>
       </EncryptionBootstrapProvider>

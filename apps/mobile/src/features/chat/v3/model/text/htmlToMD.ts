@@ -3,11 +3,23 @@
  * (`customEmoji` → `config` → `expo-constants`) so it cannot enter model/. The
  * inline rich-HTML conversions are copied into the pure `htmlInlineToMarkdown`
  * helper; this module orchestrates them with list/paragraph/tag-strip cleanup so
- * message bodies keep mentions, custom emoji, code, and formatting.
+ * message bodies keep mentions, custom emoji, code, and formatting. Names in mentions come from
+ * the loaded user directory.
  */
 import { convertHtmlListsToMarkdown } from './htmlListsToMarkdown';
 import { ensureSpacesBetweenMentionLinks, htmlInlineToMarkdown } from './htmlInlineToMarkdown';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  capHtmlRuns,
+  decodeBasicEntities,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+} from '@/src/utils/htmlText';
+import { labelUserMentionsFromDirectory } from '@/src/utils/mentionNames';
+import {
+  isUndecryptableMessage,
+  UNDECRYPTABLE_MESSAGE_TEXT,
+} from '@/src/utils/undecryptableMessage';
 
 export const EMOJI_PLACEHOLDER_PATTERN = /xemoji:([^:]+):([^:]*):emojix/g;
 
@@ -51,12 +63,15 @@ export const replaceEmojiPlaceholders = (
   });
 };
 
-export const htmlToMD = (html: string): string => {
+const convertHtml = (html: string): string => {
   if (!html) return '';
+  if (isUndecryptableMessage(html)) return `*${UNDECRYPTABLE_MESSAGE_TEXT}*`;
   // Plain markdown / text with no tags and no leaked emoji shortcode: pass through.
   if (!html.includes('<') && !html.includes('custom:')) return html;
 
-  let md = htmlInlineToMarkdown(html);
+  if (isUnsafeToConvert(html)) return unsafeHtmlToText(html);
+
+  let md = htmlInlineToMarkdown(capHtmlRuns(html));
   md = convertHtmlListsToMarkdown(md);
   md = decodeBasicEntities(
     stripHtmlTags(
@@ -70,3 +85,5 @@ export const htmlToMD = (html: string): string => {
   md = ensureSpacesBetweenMentionLinks(md);
   return md.replace(/\n{3,}/g, '\n\n').trim();
 };
+
+export const htmlToMD = (html: string): string => labelUserMentionsFromDirectory(convertHtml(html));

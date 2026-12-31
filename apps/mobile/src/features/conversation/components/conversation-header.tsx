@@ -25,6 +25,7 @@ import {
   CONVERSATION_HEADER_GLASS_FILL,
   CONVERSATION_HEADER_GLYPH_SIZE,
   CONVERSATION_HEADER_MORPH_MS,
+  CONVERSATION_HEADER_SUBTITLE_GAP,
   CONVERSATION_HEADER_TITLE_INSET,
 } from '../constants/conversation';
 
@@ -148,7 +149,9 @@ function ConversationHeaderRoot({
             {({ pressed }) => (
               // Only the arrow dims: iOS draws its glass wrong under a fade.
               <HeaderGlass>
-                <View style={pressed && styles.pressed}>
+                {/* Kept mounted: on Android a view that appears on press can land after the screen
+                    starts closing, and moving the arrow into it then crashes. */}
+                <View collapsable={false} style={pressed && styles.pressed}>
                   <ArrowLeft size={CONVERSATION_HEADER_BACK_SIZE} color={foreground} />
                 </View>
               </HeaderGlass>
@@ -200,6 +203,8 @@ export function ChromeFade({ edge }: { edge: 'top' | 'bottom' }): ReactElement {
 type ConversationHeaderTitleProps = {
   title: string;
   subtitle?: string | null | undefined;
+  /** Before the subtitle, on its line: a mark such as the conversation's kind. */
+  subtitleLeading?: ReactNode;
   /** A face filling the capsule's start, round inside its round end (`CONVERSATION_HEADER_AVATAR_SIZE`). */
   avatar?: ReactNode;
   /** Before the words instead of a face: faces or an icon, set further in. */
@@ -217,6 +222,7 @@ type ConversationHeaderTitleProps = {
 function ConversationHeaderTitle({
   title,
   subtitle,
+  subtitleLeading,
   avatar,
   leading,
   accessibilityLabel,
@@ -234,7 +240,11 @@ function ConversationHeaderTitle({
         {({ pressed }) => (
           <HeaderGlass width='100%' style={TITLE_CAPSULE_STYLE[kind]}>
             {/* Only the words dim on press: the glass under them stays whole. */}
-            <View style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}>
+            <View
+              // Android would otherwise create this view on press, which can crash while closing.
+              collapsable={false}
+              style={[styles.titleRow, TITLE_ROW_GAP_STYLE[kind], pressed && styles.pressed]}
+            >
               {placeholder ?? (
                 <>
                   {avatar ?? leading}
@@ -247,13 +257,16 @@ function ConversationHeaderTitle({
                       {title}
                     </Text>
                     {subtitle ? (
-                      <Text
-                        className='text-body-sm font-spaces-normal text-spaces-subtle'
-                        numberOfLines={1}
-                        maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
-                      >
-                        {subtitle}
-                      </Text>
+                      <View style={styles.subtitleRow}>
+                        {subtitleLeading}
+                        <Text
+                          className='shrink text-body-sm font-spaces-normal text-spaces-subtle'
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={FIXED_ROW_MAX_FONT_SCALE}
+                        >
+                          {subtitle}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
                 </>
@@ -349,5 +362,10 @@ const styles = StyleSheet.create({
   middle: { flex: 1, minWidth: 0, marginLeft: CONVERSATION_HEADER_GAP },
   end: { marginLeft: CONVERSATION_HEADER_GAP },
   titleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: CONVERSATION_HEADER_SUBTITLE_GAP,
+  },
   pressed: { opacity: OPACITY.pressed },
 });

@@ -1526,6 +1526,45 @@ internal object AuthContextStore {
       context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     ) { "Unable to clear auth context" }
   }
+
+  /**
+   * Whether someone is signed in on this device: signing in stores the token here and
+   * signing out clears it. Only presence is checked, so a Keystore that cannot decrypt
+   * right now never silences a real call.
+   */
+  @Synchronized
+  fun hasSignedInUser(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.contains(CIPHERTEXT_KEY) || !prefs.getString(LEGACY_TOKEN_KEY, null).isNullOrBlank()
+  }
+
+  private val WORKSPACE_ID = Regex("^[A-Za-z0-9_-]{1,128}$")
+
+  /**
+   * Headers that sign a native request in as the stored session. The API's user routes read
+   * the session only from the workspace cookie (xyne_ws_<workspaceId>_token, the workspace
+   * named by x-workspace-id) and never from Authorization, so a Bearer alone gets a 401.
+   * The workspace is the token's own workspaceId claim; the server still verifies the token.
+   */
+  fun sessionHeaders(token: String): Map<String, String> {
+    val workspaceId = try {
+      val payload = token.split(".").getOrNull(1).orEmpty()
+      val json = String(
+        Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+        Charsets.UTF_8
+      )
+      org.json.JSONObject(json).optString("workspaceId", "")
+    } catch (e: Exception) {
+      ""
+    }
+    if (!WORKSPACE_ID.matches(workspaceId)) {
+      return mapOf("Authorization" to "Bearer " + token)
+    }
+    return mapOf(
+      "Cookie" to "xyne_ws_" + workspaceId + "_token=" + token + "; xyne_last_workspace=" + workspaceId,
+      "x-workspace-id" to workspaceId
+    )
+  }
 }
 
 class AuthContextModule(reactContext: ReactApplicationContext) :
@@ -1639,6 +1678,7 @@ function buildCallLaunchGuardSource(androidPackage) {
 
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -1718,7 +1758,7 @@ object CallLaunchGuard {
       return false
     } ?: return true
 
-    val isCallLaunch = CALL_TRIGGER_EXTRAS.any { extras.containsKey(it) }
+    val isCallLaunch = hasCallTrigger(extras, 0)
     if (!isCallLaunch) return true
 
     val presented = extras.getString(EXTRA_LAUNCH_PROOF)
@@ -1728,8 +1768,39 @@ object CallLaunchGuard {
       Log.w(TAG, "Ignoring call extras from an untrusted launch intent")
       CALL_EXTRAS.forEach(intent::removeExtra)
       intent.removeExtra(EXTRA_LAUNCH_PROOF)
+      // The same keys inside the wrappers LotusLaunchIntentModule copies up to the top.
+      for (key in WRAPPER_KEYS) {
+        val nested = extras.getBundle(key) ?: continue
+        intent.putExtra(key, withoutCallExtras(nested, 1))
+      }
     }
     return trusted
+  }
+
+  // Expo/FCM wrappers LotusLaunchIntentModule.writeExtras reads into the top level, to its depth.
+  private val WRAPPER_KEYS = listOf("data", "payload")
+  private const val MAX_WRAPPER_DEPTH = 3
+
+  private fun hasCallTrigger(bundle: Bundle, depth: Int): Boolean {
+    if (CALL_TRIGGER_EXTRAS.any { bundle.containsKey(it) }) return true
+    if (depth >= MAX_WRAPPER_DEPTH) return false
+    return WRAPPER_KEYS.any { key ->
+      val nested = bundle.getBundle(key)
+      nested != null && hasCallTrigger(nested, depth + 1)
+    }
+  }
+
+  private fun withoutCallExtras(bundle: Bundle, depth: Int): Bundle {
+    val copy = Bundle(bundle)
+    CALL_EXTRAS.forEach(copy::remove)
+    copy.remove(EXTRA_LAUNCH_PROOF)
+    if (depth < MAX_WRAPPER_DEPTH) {
+      for (key in WRAPPER_KEYS) {
+        val nested = copy.getBundle(key) ?: continue
+        copy.putBundle(key, withoutCallExtras(nested, depth + 1))
+      }
+    }
+    return copy
   }
 }
 `;
@@ -2102,10 +2173,7 @@ class IncomingCallNotificationReceiver : BroadcastReceiver() {
     val response = client.makeMtlsRequest(
       urlString = "$apiBaseUrl/calls/$callId/decline",
       method = "POST",
-      headers = mapOf(
-        "Authorization" to "Bearer $authToken",
-        "Content-Type" to "application/json"
-      ),
+      headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
       body = "{}"
     )
     if (response.statusCode in 200..299) {
@@ -2249,6 +2317,13 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
     val pushAgeMs = if (sentTime > 0L) System.currentTimeMillis() - sentTime else -1L
     if (pushAgeMs > IncomingCallActivity.STALE_CALL_PUSH_THRESHOLD_MS) {
       Log.w(TAG, "Stale INCOMING_CALL (age=" + pushAgeMs + "ms) — not ringing")
+      return
+    }
+
+    // Signed out, but the server still has this device (the sign-out never reached it,
+    // say offline): the call is for an account that has left, so don't ring or show it.
+    if (!AuthContextStore.hasSignedInUser(this)) {
+      Log.w(TAG, "INCOMING_CALL while signed out — not ringing")
       return
     }
 
@@ -2485,22 +2560,24 @@ class LotusIncomingCallMessagingService : FirebaseMessagingService() {
    * already showing by the time this runs. Signed out (no stored auth) → skipped.
    */
   private fun reportRingStatus(callId: String) {
-    // Same stored auth the Decline action uses (written by AuthContextModule on sign-in).
-    val authPrefs = getSharedPreferences("XyneAuthContext", Context.MODE_PRIVATE)
-    val authToken = authPrefs.getString("auth_token", null)
-    val apiBaseUrl = authPrefs.getString("api_base_url", null)
-    if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) return
     val ringStatus = if (isOnAnotherCall()) "BUSY" else "RINGING"
     val appContext = applicationContext
     Thread {
       try {
+        // Same stored auth the Decline action uses (written by AuthContextModule on sign-in),
+        // read through the store: the plaintext key it once used is removed after the upgrade.
+        // Read here, so opening the Keystore never holds up the FCM thread.
+        val authContext = AuthContextStore.read(appContext)
+        val authToken = authContext?.token
+        val apiBaseUrl = authContext?.apiBaseUrl
+        if (authToken.isNullOrBlank() || apiBaseUrl.isNullOrBlank()) {
+          Log.d(TAG, "Ring status not reported: no stored auth")
+          return@Thread
+        }
         val response = MtlsNetworkClient(appContext).makeMtlsRequest(
           urlString = "$apiBaseUrl/calls/$callId/ring-status",
           method = "POST",
-          headers = mapOf(
-            "Authorization" to "Bearer " + authToken,
-            "Content-Type" to "application/json"
-          ),
+          headers = AuthContextStore.sessionHeaders(authToken) + ("Content-Type" to "application/json"),
           body = JSONObject().put("ringStatus", ringStatus).toString()
         )
         Log.d(TAG, "Ring status " + ringStatus + " reported: " + response.statusCode)
@@ -3167,6 +3244,44 @@ function withNativeIncomingCallAndroid(config) {
     return extras.getBoolean("isIncomingCall", false) && (callAction == "answer" || autoJoinCall)
   }
 
+  /** The answer the cover was last put up for; onResume re-applies the flags with the same one. */
+  private var lockScreenCoverIntent: android.content.Intent? = null
+
+  /** Found by this tag, also by CallNotificationDataModule, which cannot name this class. */
+  private val LOCK_SCREEN_COVER_TAG = "lotus-lock-screen-cover"
+
+  /**
+   * Over the lock screen the activity shows whatever screen the app was on until JS opens the
+   * call screen. A plain cover hides it meanwhile and takes every touch; the call screen takes it
+   * down (CallNotificationDataModule.releaseLockScreenCover), as do an unlock and a return to the
+   * lock screen.
+   */
+  private fun showLockScreenCover(intent: android.content.Intent?) {
+    if (intent === lockScreenCoverIntent) return
+    lockScreenCoverIntent = intent
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    if (decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG) != null) return
+    val cover = android.view.View(this).apply {
+      tag = LOCK_SCREEN_COVER_TAG
+      setBackgroundColor(android.graphics.Color.rgb(17, 17, 17))
+      isClickable = true
+      isFocusable = true
+      elevation = 10000f
+    }
+    decor.addView(
+      cover,
+      android.view.ViewGroup.LayoutParams(
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+      )
+    )
+  }
+
+  private fun removeLockScreenCover() {
+    val decor = window.decorView as? android.view.ViewGroup ?: return
+    decor.findViewWithTag<android.view.View>(LOCK_SCREEN_COVER_TAG)?.let { decor.removeView(it) }
+  }
+
   private fun applyAnsweredCallLockScreenFlags(intent: android.content.Intent?) {
     if (!isAnsweredCallLaunch(intent)) return
 
@@ -3174,6 +3289,8 @@ function withNativeIncomingCallAndroid(config) {
       clearAnsweredCallLockScreenFlags()
       return
     }
+
+    showLockScreenCover(intent)
 
     android.util.Log.d("LaunchIntent", "Applying lock-screen flags for locked incoming call")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -3206,6 +3323,7 @@ function withNativeIncomingCallAndroid(config) {
     wasAnsweredFromLockedScreen(intent) && isDeviceLocked()
 
   private fun clearAnsweredCallLockScreenFlags() {
+    removeLockScreenCover()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       setShowWhenLocked(false)
       setTurnScreenOn(false)
@@ -3261,6 +3379,8 @@ function withNativeIncomingCallAndroid(config) {
   override fun onResume() {
     super.onResume()
     syncAnsweredCallLockScreenFlags()
+    // Unlocked: nothing left to hide from whoever holds the phone.
+    if (!isDeviceLocked()) removeLockScreenCover()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -3494,25 +3614,38 @@ function withNativeIncomingCallAndroid(config) {
           );
         }
 
-        // Security (bug bounty #44): drop forged call extras before anything reads them.
-        if (!/override fun onCreate\(savedInstanceState: Bundle\?\) \{\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(contents)) {
+        // Security (bug bounty #44): drop forged call extras before anything reads them, both
+        // when the activity starts and when an intent reaches it while it is already open.
+        // Read the whole method body: other plugins (splash screen, integrity) add lines at the
+        // top of onCreate too, so the guard need not be its first line.
+        const methodBody = (header) => {
+          const start = contents.indexOf(header);
+          if (start < 0) return '';
+          const end = contents.indexOf('\n  }\n', start);
+          return contents.slice(start, end < 0 ? undefined : end);
+        };
+        const ON_CREATE = 'override fun onCreate(savedInstanceState: Bundle?) {';
+        const ON_NEW_INTENT = 'override fun onNewIntent(intent: android.content.Intent) {';
+        const SANITIZE = 'CallLaunchGuard.sanitize(this, intent)';
+        const isGuarded = (header) => methodBody(header).includes(SANITIZE);
+        if (!isGuarded(ON_CREATE)) {
           contents = contents.replace(
             /(override fun onCreate\(savedInstanceState: Bundle\?\) \{\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (
-          !/override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n\s*CallLaunchGuard\.sanitize\(this, intent\)/.test(
-            contents,
-          )
-        ) {
+        if (!isGuarded(ON_NEW_INTENT)) {
           contents = contents.replace(
             /(override fun onNewIntent\(intent: android\.content\.Intent\) \{\n\s*super\.onNewIntent\(intent\)\n)/,
             `$1    CallLaunchGuard.sanitize(this, intent)\n`,
           );
         }
-        if (!contents.includes('CallLaunchGuard.sanitize(this, intent)')) {
-          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity`);
+        // Each hook on its own: one in place says nothing about the other.
+        if (!isGuarded(ON_CREATE)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onCreate`);
+        }
+        if (!isGuarded(ON_NEW_INTENT)) {
+          throw new Error(`[${PLUGIN_NAME}] Could not install CallLaunchGuard in MainActivity.onNewIntent`);
         }
 
         fs.writeFileSync(mainActivityPath, contents);
@@ -3897,6 +4030,59 @@ class CallNotificationDataModule(reactContext: ReactApplicationContext) :
         promise.resolve(true)
       } catch (e: Exception) {
         promise.reject("ERROR", e.message)
+      }
+    }
+  }
+
+  /**
+   * Takes down MainActivity's lock-screen cover once the call screen is showing: until then the
+   * cover hides the screen the app was on, which a call answered from the lock screen shows over
+   * it. Nothing to do when there is no cover.
+   */
+  @ReactMethod
+  fun releaseLockScreenCover() {
+    val activity = getCurrentActivity() ?: return
+    activity.runOnUiThread {
+      val decor = activity.window?.decorView as? android.view.ViewGroup ?: return@runOnUiThread
+      decor.findViewWithTag<android.view.View>("lotus-lock-screen-cover")?.let { decor.removeView(it) }
+    }
+  }
+
+  /**
+   * Before a call screen action that reaches past the call itself (add people, participants,
+   * share link, chat): true at once when the phone is not locked; otherwise asks the user to
+   * unlock it (PIN, pattern or biometric) and is true only once they did. A call answered from
+   * the lock screen shows over it, so without this anyone holding a locked phone could use them.
+   */
+  @ReactMethod
+  fun unlockForCallAction(promise: Promise) {
+    val keyguard = reactApplicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    if (keyguard?.isKeyguardLocked != true) {
+      promise.resolve(true)
+      return
+    }
+    val activity = getCurrentActivity()
+    if (activity == null) {
+      promise.resolve(false)
+      return
+    }
+    activity.runOnUiThread {
+      try {
+        keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
+          override fun onDismissSucceeded() {
+            promise.resolve(true)
+          }
+
+          override fun onDismissCancelled() {
+            promise.resolve(false)
+          }
+
+          override fun onDismissError() {
+            promise.resolve(false)
+          }
+        })
+      } catch (e: Exception) {
+        promise.resolve(false)
       }
     }
   }

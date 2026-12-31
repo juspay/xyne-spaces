@@ -4,8 +4,14 @@ import {
   queryCacheActor,
   stateMachineActor,
 } from '@xyne/shared/machines';
+import { getSyncStorage } from '@xyne/shared/platform';
+import { forgetTappedLinkPictures } from '@/src/components/chat/link-preview-thumbnail';
+import { discardNewDmDrafts, replaceDrafts } from '@/src/components/input-composer/utils/drafts';
+import { pruneOldDrafts } from '@/src/services/draftRetention';
 import { clearDismissedTwinDrafts } from '@/src/features/drafts-sent/twin-draft-dismissed';
 import { mmkvStorageAdapter } from './mmkvStorageAdapter';
+import { getStorageMember, setStorageMember, type StorageMember } from './registerSyncStorage';
+import { websocketService } from './websocketService';
 
 type WorkspaceSwitchLifecycle = {
   onBeforeWorkspaceSwitch?: () => void;
@@ -81,6 +87,8 @@ function closeWorkspaceCachePersistence(): void {
 /** Clears in-memory actors without tearing down Zero DB (safe before shell remount). */
 export function syncResetWorkspaceSessionState(): void {
   notifyBeforeWorkspaceSwitch();
+  // Also one that is still connecting: it would come up as the last member.
+  websocketService.disconnect();
   closeWorkspaceCachePersistence();
   stateMachineActor.send({ type: 'RESET_WORKSPACE_SESSION' });
   clearQueryCacheSessionState();
@@ -88,6 +96,33 @@ export function syncResetWorkspaceSessionState(): void {
   // workspace switches (or grow for the whole JS process). Keep intact across
   // in-session Zero reloads — those do not call this reset.
   clearDismissedTwinDrafts();
+  forgetTappedLinkPictures();
+}
+
+const DRAFTS_KEY = 'channel-draft-message';
+
+/**
+ * Gives whoever signed in their own drafts and unsent messages. Not done at sign-out, as the screens
+ * closing then still save the last person's.
+ */
+export function switchStorageMember(next: StorageMember): void {
+  // Old drafts go before any are read, also those of whoever used the phone before.
+  pruneOldDrafts();
+  const isSamePerson = getStorageMember()?.email === next.email;
+  setStorageMember(next);
+  if (isSamePerson) return;
+  let drafts: Parameters<typeof replaceDrafts>[0] | null = null;
+  try {
+    drafts = JSON.parse(getSyncStorage().getItem(DRAFTS_KEY) ?? '{}');
+  } catch {
+    // Unreadable drafts would stop this sign-in and every later start.
+    getSyncStorage().removeItem(DRAFTS_KEY);
+  }
+  // Drafts are in memory too. Nothing is saved while they are swapped there.
+  setStorageMember(null);
+  replaceDrafts(drafts ?? {});
+  setStorageMember(next);
+  discardNewDmDrafts();
 }
 
 export async function dropWorkspaceDatabases(): Promise<void> {

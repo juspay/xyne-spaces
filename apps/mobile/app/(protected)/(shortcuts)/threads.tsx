@@ -1,31 +1,20 @@
-import { AppHeader } from '@/src/components/app-header';
-import { AllThreadsList } from '@/src/components/chat/all-threads-list';
-import { useRouter } from 'expo-router';
-import { View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, type ReactElement } from 'react';
 
-import { HeaderBackButton } from '@/src/components/ui/header-icon-button';
+import { ClassicThreadsScreen } from '@/src/features/threads';
+import { useFlag } from '@/src/flags';
 
-export default function ThreadsScreen() {
-  const router = useRouter();
+/**
+ * Route. With the new Threads screen on, every way here that is not the
+ * bottom bar (More, the user guide) lands on its tab in the Spaces shell instead.
+ */
+export default function ThreadsRoute(): ReactElement | null {
+  const isNew = useFlag('ui.threads');
 
-  return (
-    <View className='flex-1 bg-primary-bg'>
-      <AppHeader>
-        <View className='flex-row flex-1 items-center gap-3'>
-          <HeaderBackButton
-            liquidGlass
-            accessibilityLabel='Go back'
-            onPress={() => router.back()}
-          />
-          <AppHeader.Title>Threads</AppHeader.Title>
-        </View>
-        <View className='flex-row items-center gap-4'>
-          <AppHeader.XyneAI />
-          <AppHeader.UserProfile />
-        </View>
-      </AppHeader>
+  // Back to the shell already under this screen, rather than a second shell in its place.
+  useEffect(() => {
+    if (isNew) router.dismissTo('/(protected)/(spaces)/threads');
+  }, [isNew]);
 
-      <AllThreadsList />
-    </View>
-  );
+  return isNew ? null : <ClassicThreadsScreen />;
 }

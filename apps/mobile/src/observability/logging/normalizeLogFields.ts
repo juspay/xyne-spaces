@@ -1,3 +1,4 @@
+import { readErrorCodes, toLoggableError } from './redactLogFields';
 import type { LogFields, JsonValue, NormalizedLogFields } from './types';
 
 const NORMALIZATION_LIMITS = {
@@ -88,6 +89,7 @@ function normalizeError(
   depth: number,
 ): NormalizedLogFields {
   const normalized: Record<string, JsonValue> = {};
+  const loggable = toLoggableError(error);
 
   try {
     normalized['name'] = truncateString(error.name);
@@ -96,17 +98,23 @@ function normalizeError(
   }
 
   try {
-    normalized['message'] = truncateString(error.message);
+    normalized['message'] = truncateString(loggable.message);
   } catch {
     normalized['message'] = UNREADABLE_PROPERTY;
   }
 
   try {
-    if (typeof error.stack === 'string') {
-      normalized['stack'] = truncateString(error.stack);
+    if (typeof loggable.stack === 'string') {
+      normalized['stack'] = truncateString(loggable.stack);
     }
   } catch {
     normalized['stack'] = UNREADABLE_PROPERTY;
+  }
+
+  try {
+    Object.assign(normalized, readErrorCodes(error));
+  } catch {
+    // The name and the stack still say what failed.
   }
 
   try {

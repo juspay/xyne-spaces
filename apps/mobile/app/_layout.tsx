@@ -49,7 +49,7 @@ import type { ColdStartCallInfo } from '@/src/services/ColdStartCallDetector';
 import { navigateToCallDeepLinkIfApplicable, parseCallDeepLink } from '@/src/utils/callDeepLink';
 import { parseMessageDeepLink } from '@/src/utils/messageDeepLink';
 import { parseRecordingDeepLink } from '@/src/utils/recordingDeepLink';
-import { sendRecordingAction } from '@/src/stores/recordingStore';
+import { getRecordingState, sendRecordingAction } from '@/src/stores/recordingStore';
 import { openTicketDeepLink, parseTicketDeepLink } from '@/src/utils/ticketDeepLink';
 import { registerDeepLinkQueue } from '@/src/utils/pendingDeepLink';
 import { useDeepLinkWorkspaceSwitch } from '@/src/hooks/useDeepLinkWorkspaceSwitch';
@@ -100,6 +100,8 @@ console.log('[App] Boot — JS bundle loaded, splash visible');
 installTabShellResolver();
 
 void SplashScreen.preventAutoHideAsync();
+/** Without saved chats the loader takes over from the splash after this. */
+const SPLASH_TIMEOUT_MS = 2_000;
 SplashScreen.setOptions({
   duration: 0,
   fade: false,
@@ -166,7 +168,7 @@ function SharedAuthBridge({ children }: { children: React.ReactNode }): ReactEle
 function RootLayoutNav(): ReactElement {
   const { theme } = useUniwind();
   const { isSignedIn, isLoading: isAuthLoading, token } = useAuth();
-  const { isEnrolled, setIsEnrolled, isEnrollmentLoading, setIsEnrollmentLoading } =
+  const { isEnrolled, setIsEnrolled, isReEnrolling, isEnrollmentLoading, setIsEnrollmentLoading } =
     useEnrollment();
   const [coldStartCall, setColdStartCall] = useState<ColdStartCallInfo | null>(null);
   const [isNavigatorMounted, setIsNavigatorMounted] = useState(false);
@@ -195,6 +197,7 @@ function RootLayoutNav(): ReactElement {
   useNotificationNavigation();
   useTrackActivityOpen();
   const coldStartNavigatedRef = useRef(false);
+  const [hasSplashTimedOut, setHasSplashTimedOut] = useState(false);
   const splashHiddenRef = useRef(false);
   const segments = useSegments();
   const rootNavigationState = useRootNavigationState();
@@ -216,7 +219,7 @@ function RootLayoutNav(): ReactElement {
 
   // telemery disabled in debug builds to avoid pollution from reloads and dev mode.
   useEffect(() => {
-    if (__DEV__ || telemetryInitializedRef.current) {
+    if (__DEV__ || !TELEMETRY_CONFIG.enabled || telemetryInitializedRef.current) {
       return;
     }
 
@@ -476,11 +479,13 @@ function RootLayoutNav(): ReactElement {
 
   useEffect(() => {
     const signedOutSegment = segments[0] === 'login' || segments[0] === 'community';
-    if (signedOutSegment && isEnrolled === false) {
+    // A rejected certificate looks like bad internet to this check, which would send a user who
+    // asked to enroll again straight back to login.
+    if (signedOutSegment && isEnrolled === false && !isReEnrolling) {
       setIsEnrollmentLoading(true);
       void checkEnrollmentFull();
     }
-  }, [segments, isEnrolled, checkEnrollmentFull, setIsEnrollmentLoading]);
+  }, [segments, isEnrolled, isReEnrolling, checkEnrollmentFull, setIsEnrollmentLoading]);
 
   // dwell is recorded before metrics are flushed on background)
   useScreenDwellTracker();
@@ -594,17 +599,27 @@ function RootLayoutNav(): ReactElement {
     };
   }, [hasFirstFramePainted, isSignedIn, isAuthLoading, isEnrollmentLoading, router]);
   useEffect(() => {
+    const timer = setTimeout(() => setHasSplashTimedOut(true), SPLASH_TIMEOUT_MS);
+    return (): void => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
     if (splashHiddenRef.current) return;
     if (!rootNavigationState?.key) return;
     if (!isRootViewLaidOut) return;
     // Do not expose the login route while a returning session is still being
     // restored. The protected route will replace it in the same startup flow.
     if (isAuthLoading) return;
+    // The splash stays until the saved chats are in, so no loader shows in between.
+    if (isSignedIn && !isProtectedStartupReady && !hasSplashTimedOut) return;
     splashHiddenRef.current = true;
     void startupTimings.mark('splash_hidden');
 
     void (async () => {
       try {
+        // Two frames, so that the chats are drawn before the splash goes.
+        await new Promise<void>(resolve => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
         void startupTimings.mark('splash_hide_call');
         await SplashScreen.hideAsync();
         void startupTimings.mark('splash_hide_done');
@@ -620,8 +635,11 @@ function RootLayoutNav(): ReactElement {
       }
     })();
   }, [
+    hasSplashTimedOut,
     isAuthLoading,
+    isProtectedStartupReady,
     isRootViewLaidOut,
+    isSignedIn,
     markFirstFramePainted,
     markSplashHidden,
     rootNavigationState?.key,
@@ -686,10 +704,18 @@ function RootLayoutNav(): ReactElement {
       // or the Android in-process broadcast's defensive fallback). Dispatch
       // first — recordingStore's state is synchronous and the recordings
       // screen reads it on mount via useSyncExternalStore, so no race.
-      // Start only opens the screen: this URL can come from any website or app,
-      // so turning the microphone on needs the user's own tap on Start.
-      if (recordingLink.action === 'stop') {
-        sendRecordingAction({ type: 'requestStop' });
+      // This URL can come from any website or app, so it never acts by itself:
+      // start only opens the screen, and stop asks first.
+      const { status } = getRecordingState();
+      if (recordingLink.action === 'stop' && (status === 'recording' || status === 'starting')) {
+        Alert.alert('Stop recording?', undefined, [
+          { text: 'Keep recording', style: 'cancel' },
+          {
+            text: 'Stop',
+            style: 'destructive',
+            onPress: (): void => sendRecordingAction({ type: 'requestStop' }),
+          },
+        ]);
       }
       router.push({ pathname: '/(protected)/(shortcuts)/recordings' as never });
       pendingDeepLinkRef.current = null;

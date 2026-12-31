@@ -4,6 +4,7 @@ import { Event } from '@/src/utils/logger';
 import { logger } from '@/src/utils/logger';
 import { getBoolean, getString, setString } from '@/src/services/localStorage';
 import { enqueueStartupMetrics } from '@/src/services/metrics/metricsQueue';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 type LaunchTimes = {
   platform: 'android' | 'ios';
@@ -82,7 +83,7 @@ let didLog = false;
 let warnedMissingBaseline = false;
 let hasEverLogged = false;
 let appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
-let lastAppState: string | null = AppState.currentState;
+let lastAppState: string | null = currentAppState();
 let finalLogFallback: ReturnType<typeof setTimeout> | null = null;
 let coldStartLogWatchdog: ReturnType<typeof setTimeout> | null = null;
 const pendingFinalScreen = 'root';
@@ -406,7 +407,7 @@ export const startupTimings = {
 
     // Invalidate cached baseline on true foreground to prevent warm-start pollution
     if (!appStateSubscription) {
-      lastAppState = AppState.currentState;
+      lastAppState = currentAppState();
       appStateSubscription = AppState.addEventListener('change', nextAppState => {
         if (lastAppState !== 'active' && nextAppState === 'active') {
           cachedLaunchTimes = null;

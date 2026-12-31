@@ -17,7 +17,12 @@ import {
   MENTION_GROUP_SCHEME,
   MENTION_USER_SCHEME,
 } from './mentionSchemes';
-import { decodeBasicEntities, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  convertEmphasisTags,
+  decodeBasicEntities,
+  stripHtmlTags,
+  wrapTagContent,
+} from '@/src/utils/htmlText';
 
 const EMOJI_PLACEHOLDER_OPEN = 'xemoji:';
 const EMOJI_PLACEHOLDER_CLOSE = ':emojix';
@@ -85,7 +90,7 @@ function groupMentionLabelFromSpan(attrs: string, inner: string): string {
 }
 
 /** EnrichedMarkdownText draws adjacent `[mention](xyne://…)` links flush; add a space. */
-const NEXT_MENTION_LINK = '(?=\\[[^\\]]*\\]\\(xyne:\\/\\/)';
+const NEXT_MENTION_LINK = '(?=\\[[^[\\]]*\\]\\(xyne:\\/\\/)';
 export function ensureSpacesBetweenMentionLinks(markdown: string): string {
   if (!markdown) return markdown;
   return markdown
@@ -148,8 +153,8 @@ function codeBlockInnerToText(innerHtml: string): string {
     stripHtmlTags(
       innerHtml
         .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/p>\s*<p[^>]*>/gi, '\n')
-        .replace(/<p[^>]*>/gi, '')
+        .replace(/<\/p>\s*<p\b[^>]*>/gi, '\n')
+        .replace(/<p\b[^>]*>/gi, '')
         .replace(/<\/p>/gi, '\n'),
     ),
   ).trim();
@@ -170,31 +175,36 @@ export function htmlInlineToMarkdown(html: string): string {
   let md = html;
 
   // Blockquotes first — before the tag stripper removes the only quoted signal.
-  md = md.replace(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi, (_, inner: string) => {
-    const quoted = stripHtmlTags(inner.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n'))
-      .split('\n')
-      .map(line => line.trim())
-      .filter(line => line.length > 0)
-      .map(line => `> ${decodeBasicEntities(line)}`)
-      .join('\n');
-    return quoted ? `\n${quoted}\n\n` : '';
-  });
+  md = md.replace(
+    /<blockquote\b[^>]*>([^<]*(?:<(?!\/blockquote>)[^<]*)*)<\/blockquote>/gi,
+    (_, inner: string) => {
+      const quoted = stripHtmlTags(inner.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n'))
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line.length > 0)
+        .map(line => `> ${decodeBasicEntities(line)}`)
+        .join('\n');
+      return quoted ? `\n${quoted}\n\n` : '';
+    },
+  );
 
   // Code blocks (with / without language, plus native <codeblock>).
   md = md.replace(
-    /<pre[^>]*>\s*<code[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    /<pre\b[^>]*>\s*<code\b[^>]*class="[^"]*language-(\w+)[^"]*"[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
     (_, lang: string, text: string) => buildMarkdownCodeBlock(codeBlockInnerToText(text), lang),
   );
-  md = md.replace(/<pre[^>]*>\s*<code[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi, (_, text: string) =>
-    buildMarkdownCodeBlock(codeBlockInnerToText(text)),
+  md = md.replace(
+    /<pre\b[^>]*>\s*<code\b[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>\s*<\/pre>/gi,
+    (_, text: string) => buildMarkdownCodeBlock(codeBlockInnerToText(text)),
   );
-  md = md.replace(/<codeblock[^>]*>([\s\S]*?)<\/codeblock>/gi, (_, text: string) =>
-    buildMarkdownCodeBlock(codeBlockInnerToText(text)),
+  md = md.replace(
+    /<codeblock\b[^>]*>([^<]*(?:<(?!\/codeblock>)[^<]*)*)<\/codeblock>/gi,
+    (_, text: string) => buildMarkdownCodeBlock(codeBlockInnerToText(text)),
   );
 
   // Inline code (not the language block variant).
   md = md.replace(
-    /<code(?![^>]*language-)[^>]*>([\s\S]*?)<\/code>/gi,
+    /<code\b(?![^>]*language-)[^>]*>([^<]*(?:<(?!\/code>)[^<]*)*)<\/code>/gi,
     (_, text: string) => `\`${inlineCodeHtmlToText(text)}\``,
   );
 
@@ -205,15 +215,15 @@ export function htmlInlineToMarkdown(html: string): string {
   });
 
   // Strikethrough.
-  md = md.replace(/<(?:s|del|strike)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:s|del|strike)>/gi, '~~$1~~');
+  md = wrapTagContent(md, 's|del|strike', '~~');
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*line-through\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '~~$1~~',
   );
 
   // Mentions → [label](scheme+id). Channel, then user, then group, then broadcast.
   md = md.replace(
-    /<span([^>]*\bdata-channel-mention[^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-channel-mention[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, inner: string) => {
       const channelId = /\bdata-channel-id=["']([^"']*)["']/.exec(attrs)?.[1] ?? '';
       const label = channelMentionLabelFromSpan(attrs, inner);
@@ -226,7 +236,7 @@ export function htmlInlineToMarkdown(html: string): string {
     },
   );
   md = md.replace(
-    /<span([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-user-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, userId: string, inner: string) => {
       const label = userMentionLabelFromSpan(attrs, inner);
       return userId
@@ -235,7 +245,7 @@ export function htmlInlineToMarkdown(html: string): string {
     },
   );
   md = md.replace(
-    /<span([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([\s\S]*?)<\/span>/gi,
+    /<span\b([^>]*\bdata-mention-type=["']group["'][^>]*\bdata-group-id=["']([^"']*)["'][^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     (_, attrs: string, groupId: string, inner: string) => {
       const label = groupMentionLabelFromSpan(attrs, inner);
       return groupId
@@ -244,7 +254,7 @@ export function htmlInlineToMarkdown(html: string): string {
     },
   );
   md = md.replace(
-    /<(span|mention)[^>]*\bdata-mention-type=["'](channel|here)["'][^>]*>[\s\S]*?<\/\1>/gi,
+    /<(span|mention)\b[^>]*\bdata-mention-type=["'](channel|here)["'][^>]*>[^<]*(?:<(?!\/\1>)[^<]*)*<\/\1>/gi,
     (match, _tag: string, type: string) => {
       if (/\bdata-channel-mention\b/.test(match) || /\bdata-channel-id=/.test(match)) return match;
       return formatMentionMarkdownLink(`@${type}`, `${MENTION_BROADCAST_SCHEME}${type}`);
@@ -253,36 +263,36 @@ export function htmlInlineToMarkdown(html: string): string {
 
   // Class/style based inline formatting from TipTap / dashboard prose.
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-style:\s*italic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '*$1*',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*font-weight:\s*(?:bold|[67]00)\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bstyle="[^"]*text-decoration:\s*underline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
-  md = md.replace(/<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '*$1*');
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bitalic\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
+    '*$1*',
+  );
+  md = md.replace(
+    /<span\b[^>]*\bclass="[^"]*\bfont-semibold\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '**$1**',
   );
   md = md.replace(
-    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    /<span\b[^>]*\bclass="[^"]*\bunderline\b[^"]*"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi,
     '__$1__',
   );
 
   // Bold, italic+underline combo, underline, italic, links.
-  md = md.replace(/<(?:strong|b)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:strong|b)>/gi, '**$1**');
+  md = convertEmphasisTags(md);
   md = md.replace(
-    /<(?:em|i)\b[^>]*>\s*<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>\s*<\/(?:em|i)>/gi,
-    '*__$1__*',
+    /<a\b[^>]*href=["']([^"']*)["'][^>]*>([^<]*(?:<(?!\/a>)[^<]*)*)<\/a>/gi,
+    '[$2]($1)',
   );
-  md = md.replace(/<u\b[^>]*>\s*([\s\S]*?)\s*<\/u>/gi, '__$1__');
-  md = md.replace(/<(?:em|i)\b[^>]*>\s*([\s\S]*?)\s*<\/(?:em|i)>/gi, '*$1*');
-  md = md.replace(/<a[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, '[$2]($1)');
 
   // Defensive: composer custom-emoji shortcode that leaked into body text.
   md = md.replace(CUSTOM_EMOJI_SHORTCODE, (_, id: string, name: string) =>

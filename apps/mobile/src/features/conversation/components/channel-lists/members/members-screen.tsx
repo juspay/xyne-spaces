@@ -24,7 +24,6 @@ import { ListEmpty } from '../list-empty';
 import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } from '../list-line';
 import { SearchHeader } from '../search-header';
 import { searchMembers, useMemberList, type Member } from './use-member-list';
-import { PersonGlyph } from '@/src/ui/icons';
 
 /** A row: 8 above and under a 48 face. */
 const ROW_HEIGHT = 64;
@@ -102,6 +101,7 @@ export function MembersScreen(): ReactElement {
           showsVerticalScrollIndicator={false}
           style={styles.fill}
           contentContainerStyle={{
+            flexGrow: 1,
             paddingTop: headerHeight + LIST_TOP_GAP,
             paddingBottom: CHANNEL_INFO_PADDING_BOTTOM + insets.bottom,
           }}
@@ -121,12 +121,16 @@ export function MembersScreen(): ReactElement {
           ListEmptyComponent={
             filtering ? (
               <ListEmpty
-                icon={PersonGlyph}
+                illustration='searchNone'
                 title='No one found'
                 body={`No member matches "${deferredQuery.trim()}".`}
               />
             ) : (
-              <ListEmpty icon={PersonGlyph} title='No members' body='Nobody is in here yet.' />
+              <ListEmpty
+                illustration='groupChats'
+                title='No members'
+                body='Nobody is in here yet.'
+              />
             )
           }
         />

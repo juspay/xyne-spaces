@@ -16,6 +16,10 @@ export type ThreadsScreenModel = {
   loadMore: () => Promise<void>;
   hasMore: boolean;
   isLoading: boolean;
+  /** Drops a thread from the list and the saved snapshot, as when you unfollow it. */
+  removeRow: (conversationId: string) => void;
+  /** Puts a removed thread back, as when an unfollow is undone or fails. */
+  restoreRow: (row: ConversationParticipantRow) => void;
 };
 
 function mergeRows(
@@ -146,5 +150,30 @@ export function useAllThreadsScreenModel(userId: string): ThreadsScreenModel {
     }
   }, [hasMore, nextCursor, userId, zero]);
 
-  return { rows, loadMore, hasMore, isLoading };
+  // The live first page only ever adds rows, so a thread you unfollow has to be
+  // taken out here, and out of the snapshot, or it comes back on the next launch.
+  const removeRow = useCallback(
+    (conversationId: string) => {
+      setRows(prev => {
+        const next = prev.filter(row => row.conversationId !== conversationId);
+        if (next.length === prev.length) return prev;
+        persistThreadsSnapshot(userId, next, nextCursor, hasMore);
+        return next;
+      });
+    },
+    [hasMore, nextCursor, userId],
+  );
+
+  const restoreRow = useCallback(
+    (row: ConversationParticipantRow) => {
+      setRows(prev => {
+        const next = mergeRows(prev, [row]);
+        persistThreadsSnapshot(userId, next, nextCursor, hasMore);
+        return next;
+      });
+    },
+    [hasMore, nextCursor, userId],
+  );
+
+  return { rows, loadMore, hasMore, isLoading, removeRow, restoreRow };
 }

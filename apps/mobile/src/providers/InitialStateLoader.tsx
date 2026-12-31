@@ -10,7 +10,7 @@ import {
 import { useSelector } from '@xstate/react';
 import { useConnectionState } from '@rocicorp/zero/react';
 import { AccessType } from '@xyne/shared';
-import { AppState, InteractionManager } from 'react-native';
+import { AppState } from 'react-native';
 import { useQuery as useTanStackQuery } from '@tanstack/react-query';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { useZero } from '@/src/hooks/useZero';
@@ -52,8 +52,12 @@ import {
   type PermissionsApiResponse,
 } from './initialStateLoaderUtils';
 import { useStartupZeroConnection } from './useStartupZeroConnection';
+import { usePendingResend } from './usePendingResend';
 import { UserGroupsProvider } from './UserGroupsProvider';
 import { FlowNormalizationOptionsProvider } from './FlowNormalizationOptionsProvider';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
+import { forgetUnreadableChats, noteVisibleChannels } from '@/src/services/channelAccessWatch';
+import { watchDeletedPictures } from '@/src/services/deletedPictureWatch';
 
 interface InitialStateLoaderProps {
   children: ReactNode;
@@ -155,6 +159,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
   const zeroMatchesActiveWorkspace =
     Boolean(activeWorkspaceId) && zero.context.workspaceId === activeWorkspaceId;
   useStartupZeroConnection({ activeWorkspaceId, applyRefreshedToken, signOut });
+  usePendingResend();
   usePendingQueue();
   const {
     hasFirstFramePainted,
@@ -165,8 +170,6 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     setVisibleChannelsReady,
     setUserDirectoryReady,
   } = useStartupPhase();
-  const canRunPostSplashData =
-    hasFirstFramePainted || queryCacheFallbackReady || isWorkspaceSwitchStartup;
   const hasPersistedStartupContext = useMemo(() => {
     if (!userID || !schemaVersion) {
       return false;
@@ -183,6 +186,11 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     hasPersistedStartupContext,
     isWorkspaceSwitchStartup,
   );
+  const canRunPostSplashData =
+    canUseReturningSessionFastPathForStartup ||
+    hasFirstFramePainted ||
+    queryCacheFallbackReady ||
+    isWorkspaceSwitchStartup;
   const [isNotificationLaunch, setIsNotificationLaunch] = useState(() =>
     hasPendingChatNotificationIntent(),
   );
@@ -291,7 +299,7 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     if (isWorkspaceSwitchStartup) {
       enableRootLiveQueries();
     } else {
-      task = InteractionManager.runAfterInteractions(enableRootLiveQueries);
+      task = deferToNextTask(enableRootLiveQueries);
     }
 
     return (): void => {
@@ -507,6 +515,38 @@ function InitialStateDataLoader({ children }: InitialStateLoaderProps): ReactEle
     });
     void startupTimings.mark('zero_visible_channels_state_sent');
   }, [visibleChannelsDetails.type, visibleChannelsForActiveWorkspace]);
+
+  useEffect(() => {
+    if (!hasQueryCacheHydrated || !zeroMatchesActiveWorkspace) return undefined;
+    return watchDeletedPictures(zero);
+    // `useZero` returns a new proxy each render; the client id says when Zero is another one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasQueryCacheHydrated, zero.clientID, zeroMatchesActiveWorkspace]);
+
+  // Losing a channel (left, removed or deleted) removes what was saved from it.
+  useEffect(() => {
+    if (visibleChannelsDetails.type !== 'complete') return;
+    if (!userID || !activeWorkspaceId || !zeroMatchesActiveWorkspace) return;
+    const channelIds = visibleChannelsForActiveWorkspace
+      .map(status => status.channel?.id)
+      .filter((id): id is string => Boolean(id));
+    const task = deferToNextTask(() => {
+      const lostChannelIds = noteVisibleChannels(activeWorkspaceId, userID, channelIds);
+      if (!hasQueryCacheHydrated) return;
+      void forgetUnreadableChats(zero, channelIds, lostChannelIds).catch(() => undefined);
+    });
+    return (): void => task.cancel();
+    // `useZero` returns a new proxy each render; the client id says when Zero is another one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeWorkspaceId,
+    hasQueryCacheHydrated,
+    userID,
+    visibleChannelsDetails.type,
+    visibleChannelsForActiveWorkspace,
+    zero.clientID,
+    zeroMatchesActiveWorkspace,
+  ]);
 
   useEffect(() => {
     setVisibleChannelsReady(

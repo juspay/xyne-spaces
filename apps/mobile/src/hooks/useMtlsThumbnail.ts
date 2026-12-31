@@ -6,7 +6,6 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { File, Paths } from 'expo-file-system';
 
 import { API_BASE_URL } from '@/src/config';
 import { chatOpenProfiler } from '@/src/features/chat/chatOpenProfiler';
@@ -16,6 +15,10 @@ import {
   isAttachmentNotReadyError,
 } from '@/src/utils/mtlsDiskCache';
 import { buildAttachmentResourceUrl, isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
+import {
+  AttachmentSessionUnavailableError,
+  pictureCacheFile,
+} from '@/src/hooks/useMtlsAttachmentFile';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
 
 interface UseMtlsThumbnailResult {
@@ -29,15 +32,12 @@ type UseMtlsThumbnailOptions = {
   enabled?: boolean;
 };
 
+// By file path, so one member or workspace never joins another's request.
 const inflightRequests = new Map<string, Promise<string>>();
 const MAX_NOT_READY_RETRIES = 4;
 const NOT_READY_RETRY_DELAY_MS = 1_500;
 
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
-
-function thumbnailCacheFile(attachmentId: string): File {
-  return new File(Paths.cache, 'thumbnails', `${attachmentId}.jpg`);
-}
 
 export function useMtlsThumbnail(
   attachmentId: string | undefined,
@@ -89,7 +89,11 @@ export function useMtlsThumbnail(
     }
     const startedGeneration = getAuthSessionGeneration();
 
-    const file = thumbnailCacheFile(attachmentId);
+    const file = pictureCacheFile('thumbnails', attachmentId);
+    if (!file) {
+      commit({ uri: null, isLoading: false, error: new AttachmentSessionUnavailableError() });
+      return;
+    }
     const localPath = file.uri;
     if (file.exists && file.size > 0) {
       chatOpenProfiler.count('use_mtls_thumbnail_file_cache_hit');
@@ -97,7 +101,7 @@ export function useMtlsThumbnail(
       return;
     }
 
-    const existingRequest = inflightRequests.get(attachmentId);
+    const existingRequest = inflightRequests.get(localPath);
     if (existingRequest) {
       chatOpenProfiler.count('use_mtls_thumbnail_inflight_join');
       try {
@@ -136,7 +140,7 @@ export function useMtlsThumbnail(
       throw lastError ?? new Error('Failed to fetch thumbnail');
     })();
 
-    inflightRequests.set(attachmentId, fetchPromise);
+    inflightRequests.set(localPath, fetchPromise);
 
     try {
       const uri = await fetchPromise;
@@ -157,7 +161,7 @@ export function useMtlsThumbnail(
         error: normalized,
       });
     } finally {
-      inflightRequests.delete(attachmentId);
+      inflightRequests.delete(localPath);
     }
   }, [attachmentId, enabled, requestKey]);
 

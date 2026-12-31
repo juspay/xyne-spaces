@@ -64,6 +64,18 @@ export const SEMANTIC_ROLES = [
   'syntax-string',
   'syntax-function',
   'syntax-type',
+  /**
+   * An empty state's drawing: an object pressed out of the page. Its outline,
+   * the quieter lines inside it, the dots that shade its walls, its top face,
+   * the walls themselves, the floor of an opening, and the halo around it.
+   */
+  'illustration-outline',
+  'illustration-detail',
+  'illustration-grain',
+  'illustration-face',
+  'illustration-wall',
+  'illustration-recess',
+  'illustration-glow',
 ] as const;
 
 export type SemanticRole = (typeof SEMANTIC_ROLES)[number];

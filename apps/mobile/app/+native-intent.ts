@@ -20,6 +20,24 @@ const ROOT_HANDLED_LINK_PATH = /^\/(?:[^/]+\/){0,2}(?:chat\/dir|call)\//;
 const RECORDING_LINK_PATH = /^\/(?:[^/]+\/){0,2}recordings\/?$/;
 const RECORDING_ACTION_PARAM = /[?&]action=(?:start|stop)\b/;
 
+// Screens that join a call as soon as they open (`native-call`, and `call/[callId]` in the
+// dashboard WebView). A link must never open them itself: real call links go through the root
+// handler to the pre-join screen. Matched anywhere in the decoded link, because Expo Router also
+// opens a link carried in a `__expo_url` query parameter.
+const CALL_SCREEN_LINK = /native-call|(?:^|[^\w-])call[/\\]/;
+
+// The assistant screen. Its parameters pick a chat and the label shown for it, and only the app
+// itself sets them, so a link opens the plain screen.
+const ASSISTANT_SCREEN_LINK = /(?:^|[^\w-])xyne-ai(?![\w-])/;
+
+function linkMatches(systemPath: string, pattern: RegExp): boolean {
+  const decoded = systemPath.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+  // URL parsing drops tabs and line breaks, so drop them before matching too.
+  return pattern.test(decoded.replace(/[\t\n\r]/g, ''));
+}
+
 type CommunityIntentModule = typeof import('@/src/services/communityIntent');
 
 // Required lazily, only for community links: config and communityIntent pull in native modules
@@ -73,7 +91,7 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const intent = require('@/src/services/communityIntent') as CommunityIntentModule;
     intent.clearEnterpriseLoginIntent();
-    intent.setPendingCommunityWorkspace(workspaceId);
+    intent.setPendingCommunityWorkspace(workspaceId, null, true);
     return `/community?workspaceId=${encodeURIComponent(workspaceId)}`;
   }
 
@@ -87,6 +105,14 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
 
   if (RECORDING_LINK_PATH.test(normalizedPath) && RECORDING_ACTION_PARAM.test(path)) {
     return '';
+  }
+
+  if (linkMatches(path, CALL_SCREEN_LINK)) {
+    return '';
+  }
+
+  if (linkMatches(path, ASSISTANT_SCREEN_LINK)) {
+    return '/xyne-ai';
   }
 
   return path;

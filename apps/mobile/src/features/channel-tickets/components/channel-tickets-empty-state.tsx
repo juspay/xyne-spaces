@@ -13,7 +13,7 @@ export const ChannelTicketsEmptyState = memo(function ChannelTicketsEmptyState({
 }: ChannelTicketsEmptyStateProps) {
   return (
     <ListEmptyState
-      illustration='activityTickets'
+      illustration='tickets'
       title={hasActiveFilters ? 'No tickets match' : 'No tickets yet'}
       subtitle={
         hasActiveFilters

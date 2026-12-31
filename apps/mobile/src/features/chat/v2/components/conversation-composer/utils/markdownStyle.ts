@@ -1,3 +1,4 @@
+import type { ChatBodyFonts } from '@/src/theme/chatRenderTokens';
 import { Platform } from 'react-native';
 import type { MarkdownStyle } from 'react-native-enriched-markdown';
 
@@ -79,6 +80,8 @@ type BuildArgs = {
   lineHeight?: number;
   /** Laid over the code block's own style; omitted keeps the chat's. */
   codeBlock?: MarkdownStyle['codeBlock'];
+  /** The faces for the words (code keeps its mono); omitted keeps the system font. */
+  fonts?: ChatBodyFonts | undefined;
 };
 
 export const buildComposerMarkdownStyle = ({
@@ -95,8 +98,19 @@ export const buildComposerMarkdownStyle = ({
   variant = 'primary',
   lineHeight,
   codeBlock,
+  fonts,
 }: BuildArgs): MarkdownStyle => {
+  const regular = fonts ? { fontFamily: fonts.regular } : {};
+  const medium = fonts ? { fontFamily: fonts.medium } : {};
+  const bold = fonts ? { fontFamily: fonts.bold } : {};
   const baseFontSize = VARIANT_FONT_SIZE[variant];
+  const heading = (color: string, marginBottom: number): NonNullable<MarkdownStyle['h1']> => ({
+    fontSize: baseFontSize,
+    fontWeight: '500',
+    ...medium,
+    color,
+    marginBottom,
+  });
   const paragraphColor = foreground;
   const isSystem = variant === 'system';
   const paragraphLineHeight = lineHeight ?? PARAGRAPH_LINE_HEIGHT;
@@ -109,18 +123,20 @@ export const buildComposerMarkdownStyle = ({
       color: paragraphColor,
       lineHeight: paragraphLineHeight,
       fontWeight: paragraphFontWeight,
+      ...regular,
       marginTop: 0,
       marginBottom: 8,
       ...(paragraphLetterSpacing !== undefined ? { letterSpacing: paragraphLetterSpacing } : {}),
     },
-    h1: { fontSize: baseFontSize, fontWeight: '500', color: foreground, marginBottom: 6 },
-    h2: { fontSize: baseFontSize, fontWeight: '500', color: foreground, marginBottom: 4 },
-    h3: { fontSize: baseFontSize, fontWeight: '500', color: foreground, marginBottom: 4 },
-    h4: { fontSize: baseFontSize, fontWeight: '500', color: foreground, marginBottom: 4 },
-    h5: { fontSize: baseFontSize, fontWeight: '500', color: foregroundMuted, marginBottom: 4 },
-    h6: { fontSize: baseFontSize, fontWeight: '500', color: foregroundMuted, marginBottom: 4 },
+    h1: heading(foreground, 6),
+    h2: heading(foreground, 4),
+    h3: heading(foreground, 4),
+    h4: heading(foreground, 4),
+    h5: heading(foregroundMuted, 4),
+    h6: heading(foregroundMuted, 4),
     blockquote: {
       fontSize: Math.max(13, baseFontSize - 1),
+      ...regular,
       color: foreground,
       lineHeight: paragraphLineHeight,
       borderColor: brand,
@@ -131,6 +147,7 @@ export const buildComposerMarkdownStyle = ({
     },
     list: {
       fontSize: baseFontSize,
+      ...regular,
       color: paragraphColor,
       lineHeight: lineHeight ?? BODY_LINE_HEIGHT,
       // Keep list bullets aligned with the message text instead of using the muted gray tone.
@@ -166,9 +183,9 @@ export const buildComposerMarkdownStyle = ({
       backgroundColor: inlineCodeBackground ?? cardBg,
       borderColor: inlineCodeBorderColor ?? 'transparent',
     },
-    link: { color: isSystem ? paragraphColor : linkColor, underline: !isSystem },
-    strong: { fontWeight: 'bold', color: isSystem ? paragraphColor : foreground },
-    em: { fontStyle: 'italic', color: isSystem ? paragraphColor : foreground },
+    link: { color: isSystem ? paragraphColor : linkColor, underline: !isSystem, ...regular },
+    strong: { fontWeight: 'bold', ...bold, color: isSystem ? paragraphColor : foreground },
+    em: { fontStyle: 'italic', ...regular, color: isSystem ? paragraphColor : foreground },
     underline: { color: isSystem ? paragraphColor : foreground },
     thematicBreak: {
       color: foregroundMuted,

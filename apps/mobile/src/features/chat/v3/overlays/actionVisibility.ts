@@ -6,6 +6,7 @@
 import type { MessageRowModel } from '../model/chatRow.types';
 import { attachmentMediaKindFor } from '../model/attachmentKind';
 import { channelHtmlHasTextContent, composerHtmlHasSendableBody } from '../model/messageCopy';
+import { isUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 export const QUICK_REACTIONS = ['👍', '😂', '✅', '🙌', '🎉', '❤️'] as const;
 
@@ -84,6 +85,7 @@ export const actionFlagsFor = (model: MessageRowModel, ctx: ActionFlagContext): 
   const isOwnMessage = model.rowKind === 'CURRENT_USER';
   const isSystemMessage =
     model.rowKind === 'SYSTEM' && !model.isTicketCreation && !model.isTicketActivity;
+  const isUndecryptable = isUndecryptableMessage(model.storedHtml);
   return {
     isMessageDeleted: model.isDeleted,
     isSystemMessage,
@@ -96,10 +98,13 @@ export const actionFlagsFor = (model: MessageRowModel, ctx: ActionFlagContext): 
       model.mediaPreview?.items.some(
         item => attachmentMediaKindFor(item.mimetype, item.originalFilename) === 'image',
       ) ?? false,
-    hasTextContent: ctx.isThread
-      ? composerHtmlHasSendableBody(model.storedHtml)
-      : channelHtmlHasTextContent(model.storedHtml),
+    hasTextContent:
+      !isUndecryptable &&
+      (ctx.isThread
+        ? composerHtmlHasSendableBody(model.storedHtml)
+        : channelHtmlHasTextContent(model.storedHtml)),
     ...ctx,
+    hasEditHandler: ctx.hasEditHandler && !isUndecryptable,
   };
 };
 

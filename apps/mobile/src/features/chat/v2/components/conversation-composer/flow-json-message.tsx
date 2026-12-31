@@ -23,7 +23,9 @@ import { ORDERED_EMOJIS } from '@/src/components/emoji-picker/emoji-picker.data'
 import {
   flowComponentTextToMarkdown,
   flowComponentsToMarkdown,
+  flowImageLinkMarkdown,
   isSafeFlowLink,
+  labelFlowMentions,
   normalizeFlowTextToMarkdown,
   sanitizeFlowUrl,
   type FlowComponentLike,
@@ -31,6 +33,7 @@ import {
   type FlowJsonPart,
   type FlowTextNormalizationOptions,
 } from '@/src/utils/flowJsonMarkdown';
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
 
 import {
   ConversationComposerContext,
@@ -52,6 +55,7 @@ import {
   isFlowNetworkAction,
   listFlowActionButtons,
   parseFlowAction,
+  type FlowActionButton,
 } from '@/src/utils/flowAction';
 import { createWriteApprovalViewModel, isWriteApprovalFlow } from '@/src/utils/flowApprovalUtils';
 import {
@@ -70,6 +74,8 @@ import { showMessageToast } from '@/src/utils/toast';
 import { useFlowMessageAction } from './utils/useFlowMessageAction';
 import { useFlowNormalizationOptions } from './utils/useFlowNormalizationOptions';
 
+/** `ViewStyle` is read-only in React Native's strict types; the style is built up in place. */
+type MutableViewStyle = { -readonly [K in keyof ViewStyle]: ViewStyle[K] };
 type FlowJsonMessageBodyProps = {
   flow: FlowDefinitionLike;
   markdownStyle: MarkdownStyle;
@@ -91,7 +97,7 @@ const getStringProp = (props: Record<string, unknown> | undefined, key: string):
 };
 
 const stripMarkdownSyntax = (value: string): string =>
-  value.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_~`]/g, '');
+  markdownLinksToLabels(value).replace(/[*_~`]/g, '');
 
 const STANDARD_EMOJIS = new Map<string, string>(
   ORDERED_EMOJIS.flatMap(emoji => [
@@ -140,7 +146,7 @@ const parseCssSpacing = (value: unknown): number[] | undefined => {
 };
 
 const applyCssSpacing = (
-  nativeStyle: ViewStyle,
+  nativeStyle: MutableViewStyle,
   property: 'padding' | 'margin',
   value: unknown,
 ): void => {
@@ -186,7 +192,7 @@ const flowStyleToNativeStyle = (
   if (!style) return {};
 
   const styleRecord = style as Record<string, unknown>;
-  const nativeStyle: ViewStyle = {};
+  const nativeStyle: MutableViewStyle = {};
   applyCssSpacing(nativeStyle, 'padding', styleRecord['padding']);
   applyCssSpacing(nativeStyle, 'margin', styleRecord['margin']);
   const gap = parseCssLength(styleRecord['gap']);
@@ -567,7 +573,9 @@ const FlowJsonMessageBodyComponent = ({
             component={component}
             containerStyle={inheritedContainerStyle}
             renderMarkdown={renderMarkdown}
-            renderNestedMarkdown={renderNestedMarkdown}
+            renderNestedMarkdown={(markdown, childKey) =>
+              renderNestedMarkdown(labelFlowMentions(markdown, normalizationOptions), childKey)
+            }
           />
         </View>
       );
@@ -648,7 +656,7 @@ const FlowJsonMessageBodyComponent = ({
         component,
         activeFlow,
         text => normalizeFlowTextToMarkdown(text, normalizationOptions),
-        { ...(currentUserId ? { currentUserId } : {}) },
+        { ...(currentUserId ? { currentUserId } : {}), canPressButtons },
       );
       if (!viewModel) return null;
 
@@ -668,7 +676,9 @@ const FlowJsonMessageBodyComponent = ({
             containerStyle={inheritedContainerStyle}
             buttons={implicitButtons}
             isSubmitting={isSubmitting}
-            onAction={button => executeAction(button.action)}
+            {...(canPressButtons
+              ? { onAction: (button: FlowActionButton) => executeAction(button.action) }
+              : {})}
             updateFieldValue={updateFieldValue}
             renderMarkdown={renderMarkdown}
             renderNestedMarkdown={renderNestedMarkdown}
@@ -804,7 +814,11 @@ const FlowJsonMessageBodyComponent = ({
 
       return (
         <View key={key} style={[{ alignSelf: 'stretch', minWidth: 0, width: '100%' }, renderStyle]}>
-          <FlowMcpSuggestMessage component={component} containerStyle={inheritedContainerStyle} />
+          <FlowMcpSuggestMessage
+            component={component}
+            canPressButtons={canPressButtons}
+            containerStyle={inheritedContainerStyle}
+          />
         </View>
       );
     }
@@ -821,6 +835,8 @@ const FlowJsonMessageBodyComponent = ({
     if (type === 'image') {
       const src = sanitizeFlowUrl(getStringProp(props, 'src'));
       if (!src) return null;
+      const link = flowImageLinkMarkdown(props, normalizationOptions);
+      if (link !== null) return renderMarkdown(link, key, renderStyle);
       const imageStyle: ImageStyle = {
         width: parseCssLength(props?.['width']) ?? '100%',
         height: parseCssLength(props?.['height']) ?? 160,

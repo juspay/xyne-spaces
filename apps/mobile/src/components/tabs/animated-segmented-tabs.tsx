@@ -19,6 +19,7 @@ import {
   ViewStyle,
   type GestureResponderEvent,
   type PressableProps,
+  type ScrollViewInstance,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -127,7 +128,7 @@ function AnimatedSegmentedTabsRoot<T extends string>({
   contentContainerStyle,
   indicatorStyle: indicatorStyleProp,
 }: AnimatedSegmentedTabsRootProps<T>) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [layouts, setLayouts] = useState<Record<string, TabLayout>>({});
   const [viewportWidth, setViewportWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);

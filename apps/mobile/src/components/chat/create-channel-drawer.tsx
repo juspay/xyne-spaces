@@ -2,7 +2,6 @@ import { useState, useMemo, useCallback, useEffect, useRef, memo } from 'react';
 import {
   View,
   Text,
-  TextInput,
   Pressable,
   ActivityIndicator,
   Keyboard,
@@ -10,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   BackHandler,
+  type TextInputInstance,
 } from 'react-native';
 import { X, Check, ChevronRight, Hash, ChevronDown } from 'lucide-react-native';
 import { BottomSheetFlatList, BottomSheetScrollView } from '@gorhom/bottom-sheet';
@@ -292,8 +292,8 @@ const CreateChannelDrawerSheet = ({
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
   const [isSheetReadyForAutofocus, setIsSheetReadyForAutofocus] = useState(false);
 
-  const channelNameInputRef = useRef<TextInput>(null);
-  const descriptionInputRef = useRef<TextInput>(null);
+  const channelNameInputRef = useRef<TextInputInstance>(null);
+  const descriptionInputRef = useRef<TextInputInstance>(null);
   const hasAutofocusedChannelNameRef = useRef(false);
 
   const channelService = useMemo(() => new ChannelService(token), [token]);
@@ -614,8 +614,8 @@ function DetailsStep({
   isCheckingDuplicate: boolean;
   placeholderColor: string;
   brandColor: string;
-  channelNameInputRef: React.RefObject<TextInput | null>;
-  descriptionInputRef: React.RefObject<TextInput | null>;
+  channelNameInputRef: React.RefObject<TextInputInstance | null>;
+  descriptionInputRef: React.RefObject<TextInputInstance | null>;
   onNameChange: (value: string) => void;
   onDescriptionChange: (value: string) => void;
   onTagInputChange: (value: string) => void;

@@ -3,6 +3,7 @@ package net.juspay.xynespaces.http
 import android.content.Context
 import net.juspay.xynespaces.BuildConfig
 import android.os.StatFs
+import android.os.SystemClock
 import android.util.Log
 import android.webkit.CookieManager
 import java.io.File
@@ -13,6 +14,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.security.KeyStore
 import java.security.Principal
 import java.security.PrivateKey
@@ -52,7 +54,11 @@ data class MultipartFile(
     val mimeType: String
 )
 
-class MtlsNetworkClient(private val context: Context) {
+class MtlsNetworkClient(
+    private val context: Context,
+    /** Called with each API connection before it is used, so the caller can close it on a cancel. */
+    private val onConnection: (HttpURLConnection) -> Unit = {},
+) {
 
     companion object {
         private const val TAG = "MtlsNetworkClient"
@@ -64,6 +70,7 @@ class MtlsNetworkClient(private val context: Context) {
         private const val DOWNLOAD_CONNECT_TIMEOUT_MS = 30_000
         private const val DOWNLOAD_READ_TIMEOUT_MS = 180_000
         private const val CANCEL_WATCHDOG_INTERVAL_MS = 250L
+        private const val UPLOAD_STALL_TIMEOUT_MS = 60_000L
         private const val MAX_DOWNLOAD_REDIRECTS = 5
         // One SSLContext per process. Handshake crypto is expensive (CPU + battery).
         @Volatile
@@ -135,6 +142,11 @@ class MtlsNetworkClient(private val context: Context) {
         }
 
         val destination = File(stripFileScheme(destinationPath))
+        // A file name can hold an encoded "../", which the decoding above turns into a real one.
+        require(
+            destination.canonicalPath.startsWith(context.cacheDir.canonicalPath + File.separator) &&
+                ".." !in destination.path.split(File.separatorChar),
+        ) { "Download path is not allowed" }
         val partFile = File("${destination.absolutePath}.part")
         val validatorFile = File("${partFile.absolutePath}.meta")
         destination.parentFile?.mkdirs()
@@ -145,7 +157,7 @@ class MtlsNetworkClient(private val context: Context) {
             existingBytes = partFile.length()
             storedValidators = readDownloadValidators(validatorFile)
         } else if (partFile.exists() && !partFile.delete()) {
-            throw IOException("Failed to clear incomplete download: ${partFile.absolutePath}")
+            throw IOException("Failed to clear incomplete download")
         } else {
             validatorFile.delete()
         }
@@ -343,7 +355,7 @@ class MtlsNetworkClient(private val context: Context) {
 
             publishPartFile(partFile, destination)
             validatorFile.delete()
-            Log.d(TAG, "Downloaded $bytesWritten bytes to ${destination.absolutePath} status=$statusCode")
+            Log.d(TAG, "Downloaded $bytesWritten bytes status=$statusCode")
 
             return MtlsFileDownloadResult(
                 statusCode = statusCode,
@@ -353,12 +365,15 @@ class MtlsNetworkClient(private val context: Context) {
                 headers = responseHeaders,
             )
         } catch (error: Exception) {
-            if (error.message == "Download cancelled") {
+            // A download that won't be resumed (every in-app one) has no use for its partial file,
+            // so it goes on any failure; a resumable one keeps it unless cancelled.
+            if (!resume || error.message == "Download cancelled") {
                 partFile.delete()
                 validatorFile.delete()
                 destination.takeIf { it.exists() && it.length() == 0L }?.delete()
             }
-            Log.e(TAG, "Download failed: ${error.javaClass.simpleName}: ${error.message}")
+            // The message can hold a file path or a URL, so only the kind of error is logged.
+            Log.e(TAG, "Download failed: ${error.javaClass.simpleName}")
             throw error
         } finally {
             try {
@@ -407,7 +422,7 @@ class MtlsNetworkClient(private val context: Context) {
                 httpsConnection
             }
             "http" -> {
-                Log.w(TAG, "Using non-mTLS HTTP connection for URL: $url")
+                Log.w(TAG, "Using non-mTLS HTTP connection")
                 url.openConnection() as HttpURLConnection
             }
             else -> throw IllegalArgumentException("Unsupported URL protocol: ${url.protocol}")
@@ -425,6 +440,9 @@ class MtlsNetworkClient(private val context: Context) {
             instanceFollowRedirects = false
             setRequestProperty("Accept-Encoding", "identity")
             headers.forEach { (key, value) -> setRequestProperty(key, value) }
+            if (headers.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+                sessionCookieFor(url)?.let { setRequestProperty("Cookie", it) }
+            }
         }
     }
 
@@ -436,6 +454,14 @@ class MtlsNetworkClient(private val context: Context) {
         val secondPort = if (second.port >= 0) second.port else second.defaultPort
         return first.host.equals(second.host, ignoreCase = true) && firstPort == secondPort
     }
+
+    private fun sessionCookieFor(url: URL): String? =
+        try {
+            CookieManager.getInstance().getCookie(url.toExternalForm())?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            Log.w(TAG, "Failed to read CookieManager for download target")
+            null
+        }
 
     private fun collectResponseHeaders(connection: HttpURLConnection, url: URL): Map<String, String> {
         val responseHeaders = mutableMapOf<String, String>()
@@ -520,7 +546,7 @@ class MtlsNetworkClient(private val context: Context) {
                 }.toString(),
             )
         } catch (error: Exception) {
-            Log.w(TAG, "Failed to persist download validators: ${error.message}")
+            Log.w(TAG, "Failed to persist download validators: ${error.javaClass.simpleName}")
         }
     }
 
@@ -575,12 +601,12 @@ class MtlsNetworkClient(private val context: Context) {
 
     private fun publishPartFile(partFile: File, destination: File) {
         if (destination.exists() && !destination.delete()) {
-            throw IOException("Failed to replace destination file: ${destination.absolutePath}")
+            throw IOException("Failed to replace destination file")
         }
         if (!partFile.renameTo(destination)) {
             partFile.copyTo(destination, overwrite = true)
             if (!partFile.delete()) {
-                Log.w(TAG, "Copied download but failed to delete part file: ${partFile.absolutePath}")
+                Log.w(TAG, "Copied download but failed to delete part file")
             }
         }
     }
@@ -594,14 +620,14 @@ class MtlsNetworkClient(private val context: Context) {
         }
     }
 
-    private fun stripFileScheme(path: String): String {
-        val withoutScheme = if (path.startsWith("file://")) path.removePrefix("file://") else path
-        return try {
-            java.net.URLDecoder.decode(withoutScheme, Charsets.UTF_8.name())
-        } catch (_: Exception) {
-            withoutScheme
-        }
-    }
+    /**
+     * The path as the caller gave it, without `file://`. Never URL-decoded here: JS hands a path
+     * already decoded (fileUriToNativePath) or a raw one (persistent downloads), so decoding again
+     * turned `%` and `+` in a file name into other characters, and cancel and cleanup, which use
+     * the name as given, missed the file actually written.
+     */
+    private fun stripFileScheme(path: String): String =
+        if (path.startsWith("file://")) path.removePrefix("file://") else path
 
     // Map overload kept for backward-compat (performMtlsMultipartUpload RN bridge uses ReadableMap)
     fun makeMtlsMultipartUpload(
@@ -746,7 +772,7 @@ class MtlsNetworkClient(private val context: Context) {
                 }
 
                 "http" -> {
-                    Log.w(TAG, "Using non-mTLS HTTP connection for URL: $urlString")
+                    Log.w(TAG, "Using non-mTLS HTTP connection")
                     url.openConnection() as HttpURLConnection
                 }
 
@@ -769,11 +795,15 @@ class MtlsNetworkClient(private val context: Context) {
                 }
             }
 
+            onConnection(connection)
+
             if (connection.doOutput) {
                 connection.outputStream.use { os ->
                     if (isMultipartStreaming) {
                         // Stream multipart data directly without loading into memory
-                        streamMultipartBody(os, boundary!!, fieldPairs!!, files!!)
+                        closeWhenStalled(connection) { onProgress ->
+                            streamMultipartBody(os, boundary!!, fieldPairs!!, files!!, onProgress)
+                        }
                     } else if (bodyBytes != null) {
                         os.write(bodyBytes)
                     }
@@ -830,7 +860,7 @@ class MtlsNetworkClient(private val context: Context) {
 
                 MtlsResponse(responseCode, responseBody, responseHeaders, isBase64)
             } catch (e: Exception) {
-                Log.e(TAG, "Request failed: ${e.javaClass.simpleName}: ${e.message}")
+                Log.e(TAG, "Request failed: ${e.javaClass.simpleName}")
                 throw Exception("Network error: ${e.message}", e)
             } finally {
                 try {
@@ -839,8 +869,44 @@ class MtlsNetworkClient(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "SSL config error: ${e.javaClass.simpleName}: ${e.message}")
+            Log.e(TAG, "Request or SSL config error: ${e.javaClass.simpleName}")
             throw e
+        }
+    }
+
+    /**
+     * Runs [upload] and closes [connection] once nothing has been sent for
+     * UPLOAD_STALL_TIMEOUT_MS. Socket writes have no timeout of their own, so on a dead
+     * connection an upload would otherwise wait for minutes, holding one of the four
+     * transfer threads. A slow upload that still moves is left alone.
+     */
+    private fun closeWhenStalled(
+        connection: HttpURLConnection,
+        upload: (onProgress: () -> Unit) -> Unit,
+    ) {
+        val lastProgressAt = AtomicLong(SystemClock.elapsedRealtime())
+        val stalled = AtomicBoolean(false)
+        val watchdog = Thread({
+            try {
+                while (SystemClock.elapsedRealtime() - lastProgressAt.get() < UPLOAD_STALL_TIMEOUT_MS) {
+                    Thread.sleep(1_000L)
+                }
+                stalled.set(true)
+                connection.disconnect()
+            } catch (_: InterruptedException) {
+                // The upload ended.
+            }
+        }, "mtls-upload-stall").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            upload { lastProgressAt.set(SystemClock.elapsedRealtime()) }
+        } catch (error: Exception) {
+            if (stalled.get()) throw IOException("Upload stalled: nothing sent for ${UPLOAD_STALL_TIMEOUT_MS}ms", error)
+            throw error
+        } finally {
+            watchdog.interrupt()
         }
     }
 
@@ -848,7 +914,8 @@ class MtlsNetworkClient(private val context: Context) {
         outputStream: java.io.OutputStream,
         boundary: String,
         fieldPairs: List<Pair<String, String>>,
-        files: List<MultipartFile>
+        files: List<MultipartFile>,
+        onProgress: () -> Unit,
     ) {
         val crlf = "\r\n".toByteArray(Charsets.UTF_8)
         val twoHyphens = "--".toByteArray(Charsets.UTF_8)
@@ -888,11 +955,14 @@ class MtlsNetworkClient(private val context: Context) {
                     var bytesRead: Int
                     while (fis.read(buffer).also { bytesRead = it } != -1) {
                         outputStream.write(buffer, 0, bytesRead)
+                        onProgress()
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to read file: ${file.filePath}", e)
-                throw Exception("Failed to read file ${file.fileName}: ${e.message}")
+                Log.e(TAG, "Failed to read upload file: ${e.javaClass.simpleName}")
+                // Only the message of a file that would not open holds its path; a network error keeps its own.
+                val reason = e.message.takeUnless { e is java.io.FileNotFoundException } ?: "file not available"
+                throw Exception("Failed to read upload file: $reason")
             }
 
             outputStream.write(crlf)

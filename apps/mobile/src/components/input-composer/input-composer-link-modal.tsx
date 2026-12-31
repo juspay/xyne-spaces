@@ -1,14 +1,19 @@
 import { memo, useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Keyboard, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import { useKeyboardState } from 'react-native-keyboard-controller';
 import { useCSSVariable } from 'uniwind';
 
 import { useRawSafeAreaInsets } from '@/src/hooks/useRawSafeAreaInsets';
-import {
-  useChatInputActions,
-  useChatInputHandlers,
-  useChatInputPanelState,
-} from './input-composer-context';
+import { useChatInputActions, useChatInputPanelState } from './input-composer-context';
 
 export const normalizeHref = (value: string): string => {
   const trimmed = value.trim();
@@ -19,11 +24,10 @@ export const normalizeHref = (value: string): string => {
 const KEYBOARD_BOTTOM_GAP = 32;
 
 const LinkModalComponent = (): ReactElement => {
-  const { inputRef } = useChatInputHandlers();
   const { isLinkModalOpen, linkModal } = useChatInputPanelState();
-  const { closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
-  const textInputRef = useRef<TextInput | null>(null);
-  const urlInputRef = useRef<TextInput | null>(null);
+  const { applyLink, closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
+  const textInputRef = useRef<TextInputInstance | null>(null);
+  const urlInputRef = useRef<TextInputInstance | null>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keyboardHeight = useKeyboardState(state => (state.isVisible ? state.height : 0));
   const insets = useRawSafeAreaInsets();
@@ -39,19 +43,10 @@ const LinkModalComponent = (): ReactElement => {
     const text = linkModal.text.trim() || href;
     if (!href || !text) return;
 
-    const start = linkModal.selection?.start ?? 0;
-    const end = linkModal.selection?.end ?? start;
-    inputRef.current?.setLink(start, end, text, href);
+    applyLink(text, href);
     Keyboard.dismiss();
     closeLinkModal();
-  }, [
-    closeLinkModal,
-    inputRef,
-    linkModal.selection?.end,
-    linkModal.selection?.start,
-    linkModal.text,
-    linkModal.url,
-  ]);
+  }, [applyLink, closeLinkModal, linkModal.text, linkModal.url]);
 
   const canApply =
     normalizeHref(linkModal.url).length > 0 &&

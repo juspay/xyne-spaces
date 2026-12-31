@@ -251,6 +251,9 @@ export default function MorningBriefScreen(): ReactElement {
         isOpen={settingsOpen}
         onOpenChange={setSettingsOpen}
         config={configQuery.data}
+        onRetryLoad={
+          configQuery.isLoadingError ? (): void => void configQuery.refetch() : undefined
+        }
         saving={configMutation.isPending}
         busy={generationInFlight}
         onSave={(patch, regenerateAfter) => {

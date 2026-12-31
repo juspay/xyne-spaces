@@ -303,7 +303,7 @@ export default function AccountSettingsScreen(): ReactElement {
                 <SettingsRow
                   leading={<SettingsIconTile icon={FlaskConical} color='gray' />}
                   title='Beta'
-                  subtitle='Try unfinished features'
+                  subtitle='New design and unfinished features'
                   onPress={() => router.push('/settings/beta')}
                 />
               ) : null}

@@ -1,5 +1,6 @@
 import DeviceInfo from 'react-native-device-info';
 import { Linking, Platform } from 'react-native';
+import { APP_VARIANT } from '@/src/config';
 import { getJson, setJson, lotusStorage } from '@/src/services/localStorage';
 import { UPDATE_PROMPT_DISMISS_KEY, UPDATE_PROMPT_SNOOZE_MS } from './constants';
 import type {
@@ -131,8 +132,18 @@ export function shouldShowUpdatePrompt(
 }
 
 /**
+ * Store builds only run when Google Play installed them, so they open this app's own Play page
+ * whatever the config says. Play's testing links (`/apps/…`) are kept: they are not on that page.
+ */
+function androidUpdateUrl(storeUrl: string): string {
+  const isTestBuild = APP_VARIANT === 'dev' || APP_VARIANT === 'sandbox';
+  if (isTestBuild || storeUrl.startsWith('https://play.google.com/apps/')) return storeUrl;
+  return `https://play.google.com/store/apps/details?id=${DeviceInfo.getBundleId()}`;
+}
+
+/**
  * Open the store / update destination for "Update now".
- * iOS: TestFlight app (no config storeUrl). Android: Play Store `storeUrl`.
+ * iOS: TestFlight app (no config storeUrl). Android: Google Play.
  */
 export async function openUpdateDestination(storeUrl?: string): Promise<void> {
   if (Platform.OS === 'ios') {
@@ -149,5 +160,5 @@ export async function openUpdateDestination(storeUrl?: string): Promise<void> {
   }
 
   if (!storeUrl) return;
-  await Linking.openURL(storeUrl).catch(() => undefined);
+  await Linking.openURL(androidUpdateUrl(storeUrl)).catch(() => undefined);
 }

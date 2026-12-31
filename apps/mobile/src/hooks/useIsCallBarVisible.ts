@@ -8,7 +8,6 @@ const FULL_SCREEN_ROUTES = new Set([
   'native-call',
   'call-prejoin',
   'attachments-viewer',
-  'create-workspace',
   'quick-look',
 ]);
 

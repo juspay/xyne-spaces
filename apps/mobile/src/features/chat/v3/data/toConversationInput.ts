@@ -23,6 +23,7 @@ import {
 import type { Conversation } from './normalizeConversationWindow';
 import { toThreadConversation } from './toThreadConversation';
 import { stripHtmlTags } from '@/src/utils/htmlText';
+import { withUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 export type ConversationInputContext = {
   channelId: string;
@@ -169,18 +170,14 @@ export const toConversationInput = (
 ): ConversationInput | null => {
   const painted = ctx.threadId
     ? toThreadConversation(conversation, ctx.channelId, ctx.threadId, ctx.threadIndex ?? 0)
-    : conversation;
+    : withUndecryptableMessage(conversation);
   const record = asRecord(painted);
   const initialMd = str(record, 'initial_message_md') ?? str(record, 'initialMessageMd');
   const summary = parseInitialMessageMd(initialMd);
   if (!summary) {
     return null;
   }
-  if (
-    summary.visibleTo &&
-    ctx.currentUserId.length > 0 &&
-    summary.visibleTo !== ctx.currentUserId
-  ) {
+  if (summary.visibleTo && summary.visibleTo !== ctx.currentUserId) {
     return null;
   }
   const metadata = asMetadata(summary.metadata);

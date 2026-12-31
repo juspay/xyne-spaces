@@ -8,7 +8,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View, type TextInputInstance } from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { Check, Search } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
@@ -96,7 +96,7 @@ export function SingleSelectPickerSheet<T extends string>({
   emptyLabel = 'No options found',
   maxVisibleOptions,
 }: SingleSelectPickerSheetProps<T>): ReactElement {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const muted = useCSSVariable('--color-muted') as string;
   const [query, setQuery] = useState('');
 

@@ -91,8 +91,9 @@ async function ensureIosCategories(): Promise<void> {
           id: ACTION_REPLY,
           title: 'Reply',
           input: { placeholderText: 'Send a message…', buttonText: 'Send' },
+          authenticationRequired: true,
         },
-        { id: ACTION_MARK_AS_READ, title: 'Mark as read' },
+        { id: ACTION_MARK_AS_READ, title: 'Mark as read', authenticationRequired: true },
       ],
       // When iOS previews are disabled, never substitute the sender or body
       // into the lock-screen placeholder.
@@ -102,7 +103,15 @@ async function ensureIosCategories(): Promise<void> {
     },
     {
       id: SOS_ALERT_CATEGORY_ID,
-      actions: [{ id: ACTION_SOS_ACKNOWLEDGE, title: 'Acknowledge', destructive: true }],
+      // Acknowledging tells the sender someone has seen the alert, so the phone must be unlocked.
+      actions: [
+        {
+          id: ACTION_SOS_ACKNOWLEDGE,
+          title: 'Acknowledge',
+          destructive: true,
+          authenticationRequired: true,
+        },
+      ],
     },
   ]);
 }

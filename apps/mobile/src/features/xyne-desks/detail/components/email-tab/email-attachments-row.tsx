@@ -6,7 +6,7 @@ import { useCSSVariable } from 'uniwind';
 
 import { formatFileSize } from '@/src/components/chat/message/message-attachments.utils';
 import { openAttachmentsViewer } from '@/src/components/attachments-viewer/utils/openAttachmentsViewer';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 
 import type { TicketDetailEmailAttachmentSnapshot } from '../../types';
 import { visibleEmailAttachments } from '../../utils';
@@ -87,13 +87,18 @@ function EmailAttachmentThumbnail({
   onPress: () => void;
 }): ReactElement {
   const muted = useCSSVariable('--color-secondary-foreground') as string;
-  const { uri, isLoading } = useMtlsImage(attachment.id);
+  const { uri, error, isWaiting, load } = useListImage(attachment.id, attachment.size);
+
+  const handlePress = (): void => {
+    load();
+    onPress();
+  };
 
   return (
     <Pressable
       accessibilityRole='button'
       accessibilityLabel={attachment.originalFilename}
-      onPress={onPress}
+      onPress={handlePress}
       className='overflow-hidden rounded-xl border border-foreground/10 bg-foreground/5'
       style={{ width: THUMB_SIZE, height: THUMB_SIZE }}
     >
@@ -101,11 +106,16 @@ function EmailAttachmentThumbnail({
         <Image source={{ uri }} className='h-full w-full' resizeMode='cover' />
       ) : (
         <View className='h-full w-full items-center justify-center'>
-          {isLoading ? (
-            <ActivityIndicator size='small' color={muted} />
-          ) : (
+          {isWaiting || error ? (
             <Paperclip size={22} color={muted} strokeWidth={2} />
+          ) : (
+            <ActivityIndicator size='small' color={muted} />
           )}
+          {isWaiting ? (
+            <Text className='mt-1 text-[11px] text-foreground/55'>
+              {formatFileSize(attachment.size)}
+            </Text>
+          ) : null}
         </View>
       )}
       <View className='absolute inset-x-0 bottom-0 bg-black/45 px-1.5 py-1'>

@@ -6,6 +6,7 @@ import { useCustomEmojis } from '@/src/hooks/useCustomEmojis';
 import {
   flowComponentTextToMarkdown,
   flowComponentsToMarkdown,
+  flowImageLinkMarkdown,
   isSafeFlowLink,
   normalizeFlowTextToMarkdown,
   sanitizeFlowUrl,
@@ -202,6 +203,9 @@ const FlowJsonMessageBodyComponent = ({
     }
 
     if (type === 'image') {
+      if (!getStringProp(props, 'src')) return null;
+      const link = flowImageLinkMarkdown(props, normalizationOptions);
+      if (link !== null) return renderMarkdown(link, key, renderStyle);
       return <FlowImage key={key} props={props} renderStyle={renderStyle} />;
     }
 

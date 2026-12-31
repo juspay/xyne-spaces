@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { NativeModules, Platform } from 'react-native';
 import Constants from 'expo-constants';
+import { Image } from 'expo-image';
 import CookieManager from '@react-native-cookies/cookies';
 import { clearAllAuthCookies } from '@/src/utils/clearAllAuthCookies';
 import { isRestoredFromAnotherInstall } from '@/src/services/authDeviceId';
@@ -11,6 +12,7 @@ import {
   type CleanupStageResult,
 } from '@/src/utils/runBestEffortCleanup';
 import {
+  abortSessionRefreshes,
   authenticateWithEmail,
   authenticateWithGoogle,
   authenticateWithMicrosoft,
@@ -21,17 +23,15 @@ import {
   joinCommunityWorkspace,
   refreshAuthSession,
   loginToWorkspace,
-  registerWithEmail,
   requestEnterpriseWorkspaceJoin,
-  resendRegistrationCode,
   signOutUser,
   subscribeToSessionEnded,
   subscribeToSessionRefreshed,
   switchToWorkspace,
   User,
-  verifyEmailRegistration,
   WorkspaceSummary,
 } from '../services/AuthServices';
+import { ServerWordedError } from '../services/http/request-errors';
 import type {
   AuthExchangeResult,
   CommunityJoinResult,
@@ -40,7 +40,7 @@ import type {
 import { CommunityJoinResultStatus } from '../services/CommunityServices';
 import {
   clearPendingCommunityWorkspace,
-  getPendingCommunityWorkspace,
+  confirmPendingCommunityWorkspace,
   setCommunityLandingChannelId,
 } from '../services/communityIntent';
 import { requestMicrosoftAuthorizationCode } from '../services/microsoftOAuth';
@@ -53,6 +53,7 @@ import {
   isStoredAuthTokenSignedOut,
   markStoredAuthTokenSignedOut,
   persistAuthToken,
+  setRefreshedTokenHandoff,
 } from '../services/authToken';
 import { useSessionTokenKeepAlive } from '../hooks/useSessionTokenKeepAlive';
 import { mmkvStorageAdapter } from '../services/mmkvStorageAdapter';
@@ -60,6 +61,7 @@ import { clearCustomEmojiCache } from '../services/customEmojiCache';
 import { clearDismissedTwinDrafts } from '../features/drafts-sent/twin-draft-dismissed';
 import {
   beginWorkspaceSwitch,
+  switchStorageMember,
   syncResetWorkspaceSessionState,
 } from '../services/workspaceSessionReset';
 import { customEmojisQueryKey } from '../services/customEmojiQuery';
@@ -67,15 +69,34 @@ import { clearMtlsEmojiCache } from '../hooks/useMtlsEmoji';
 import {
   clearMtlsAttachmentCache,
   ATTACHMENT_CACHE_NONCE_KEY,
+  removeUnscopedPictures,
 } from '../hooks/useMtlsAttachmentFile';
 import { stopProxyAndClearAuth } from '../hooks/useMtlsProxy';
 import { clearMediaPreviewCache } from '../features/chat/v2/media/mediaPreviewCache';
+import { clearPickedFiles } from '../components/input-composer/utils/composer-attachments-picker';
+import { clearProfilePictureCache } from '../hooks/useProfilePictureUri';
+import { deleteCacheDirectory } from '../utils/mtlsDiskCache';
+import { clearWebsiteData } from '../utils/mtlsWebView';
+import { clearRecordingMediaCache } from '../services/recordingMediaCache';
+import { clearDeskPaintCaches } from '../services/deskPaintCaches';
+import { clearCallDetailCaches } from '../features/call-detail/utils/call-detail-caches';
+import { SEEN_CHANNELS_KEY } from '../services/channelAccessWatch';
+import { discardNewDmDrafts } from '../components/input-composer/utils/drafts';
+import {
+  clearPendingSignOut,
+  finishPendingSignOut,
+  readSessionRefreshToken,
+  savePendingSignOut,
+} from '../services/pendingSignOut';
+import { toast } from '@/src/ui/toast';
+import { clearTranscriptCache } from '../components/chat/call-transcript-card/utils';
 import { clearStartupMetricsQueue } from '../services/metrics/metricsQueue';
 import { queryClient } from '../services/queryClient';
 import { clearPersistentDownloads } from '../modules/downloads/NativeAttachmentDownload';
 import { logger, Event } from '../utils/logger';
 import { API_BASE_URL } from '../config';
 import type { Context } from '@xyne/shared';
+import { areStoresReadable } from '../storage/mmkv/instances';
 import { setActiveWorkspaceId, getActiveWorkspaceId } from '../utils/activeWorkspace';
 import { clearMemberWorkspacesCache } from '../services/memberWorkspaces';
 import { setLogIdentity, clearLogIdentity } from '@/src/observability/logging/appLogger';
@@ -88,18 +109,23 @@ import {
   getAuthSessionGeneration,
   enqueueAuthNativeMutation,
   isAuthOperationCurrent,
+  isAuthScopeCurrent,
   isAuthSessionCurrent,
   enqueueAuthCookieMutation,
   trackAuthSessionOperation,
   waitForAuthSessionOperations,
 } from '../services/authSessionLifecycle';
 import { clearNotificationSessionArtifacts } from '../notifications/sessionCleanup';
+import { endCallAndRecordingOnSignOut } from '../services/Call/endCallAndRecordingOnSignOut';
 import { unregisterDeviceWithBackend } from '../notifications/backend/deviceRegistry';
 import { ShareTargetNative } from '../features/share-target/nativeShareTarget';
 
 // Storage keys
 const USER_ID_KEY = '@lotus_user_id';
 const USER_CACHE_KEY = '@lotus_user_cache';
+/** Set until a sign-out has deleted everything, so one the app was closed during is finished. */
+const SIGN_OUT_UNFINISHED_KEY = '@lotus_sign_out_unfinished';
+const WEB_PAGE_CLOSE_MS = 1_000;
 const PROTECTED_NATIVE_AUTH_CONTEXT_VERSION = 2;
 const CLEAR_PENDING_SHARE_TIMEOUT_MS = 1000;
 let nativeAuthContextCapability: Promise<boolean> | null = null;
@@ -125,6 +151,102 @@ async function clearPendingShareArtifacts(): Promise<void> {
     }
   }
 }
+
+/** What the last member saw or saved on this phone, apart from their login and their messages. */
+async function clearRuntimeCaches(): Promise<void> {
+  clearProfilePictureCache();
+  clearPickedFiles();
+  await Promise.all([
+    clearMtlsAttachmentCache(),
+    clearMtlsEmojiCache(),
+    clearMediaPreviewCache(),
+    clearRecordingMediaCache(),
+    Image.clearDiskCache(),
+    Image.clearMemoryCache(),
+    ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
+  ]);
+  deleteCacheDirectory('attachment-download-jobs');
+  // Android's store of server replies.
+  deleteCacheDirectory('http-cache');
+  clearStartupMetricsQueue();
+  clearDismissedTwinDrafts();
+  clearTranscriptCache();
+  clearDeskPaintCaches();
+  clearCallDetailCaches();
+}
+
+/** At a start with no login: what one that ended without a full sign-out left behind. */
+async function clearLeftoverCaches(): Promise<void> {
+  if (!areStoresReadable) return;
+  await clearRuntimeCaches().catch(error =>
+    logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'runtime_caches_cleanup_failed', error }),
+  );
+}
+
+function clearNativeAuthHandoff(generation: number, operation: number): Promise<void> {
+  return enqueueAuthNativeMutation(
+    generation,
+    async (): Promise<void> => {
+      await NativeModules['AuthContextModule']?.clearAuthContext?.();
+    },
+    () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
+  );
+}
+
+/**
+ * Hands the token to the native background readers (the Android call-push service and its
+ * Decline action), which get it only through their platform-protected handoff. A missing
+ * native module (for example, Expo Go) is a safe degradation for notification actions. A
+ * native storage failure is fail-closed: clear any previous handoff and throw, so the caller
+ * does not accept a session whose background credential is ambiguous.
+ */
+async function writeNativeAuthHandoff(
+  authToken: string,
+  generation: number,
+  operation: number,
+): Promise<void> {
+  try {
+    if (!(await supportsProtectedNativeAuthContext())) {
+      // An older native binary may expose AuthContextModule but still
+      // write plaintext. Clear it and wait for a rebuilt binary rather
+      // than sending a new token through the old API.
+      await clearNativeAuthHandoff(generation, operation);
+      return;
+    }
+    await enqueueAuthNativeMutation(
+      generation,
+      async (): Promise<void> => {
+        await NativeModules['AuthContextModule']?.setAuthContext?.(authToken, API_BASE_URL);
+      },
+      () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
+    );
+  } catch (error) {
+    try {
+      await clearNativeAuthHandoff(generation, operation);
+    } catch (clearError) {
+      logger.error(Event.LOTUS_AUTH_CHECK, {
+        stage: 'native_background_auth_handoff_clear_failed',
+        error: clearError,
+      });
+    }
+    logger.warn(Event.LOTUS_AUTH_CHECK, {
+      stage: 'native_background_auth_handoff_failed',
+      error,
+    });
+    throw error;
+  } finally {
+    // Remove the legacy iOS App Group value after the protected handoff
+    // attempt. The extension no longer reads this key.
+    mmkvStorageAdapter.clearGlobalAuthToken();
+  }
+}
+
+// A renewed token (refresh, cookie) reaches the native readers too: without it they keep
+// the sign-in token, which the server stops accepting after 15 minutes. Best effort here:
+// the handoff is already cleared on failure, and the app's own session carries on.
+setRefreshedTokenHandoff((token, generation, operation) =>
+  writeNativeAuthHandoff(token, generation, operation).catch(() => undefined),
+);
 
 function supportsProtectedNativeAuthContext(): Promise<boolean> {
   if (nativeAuthContextCapability) return nativeAuthContextCapability;
@@ -217,7 +339,6 @@ function updateCachedAuthSnapshot(user: User, token: string): void {
 function applyStructuredLogIdentity(user: User): void {
   setLogIdentity({
     userId: user.user_id,
-    email: user.email,
     workspaceId: user.workspaceId,
   });
 }
@@ -296,9 +417,6 @@ interface AuthContextType {
   signIn: () => Promise<void>;
   signInWithMicrosoft: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signUpWithEmail: (input: { email: string; password: string; name: string }) => Promise<string>;
-  confirmEmailSignUp: (email: string, code: string) => Promise<void>;
-  resendSignUpCode: (email: string) => Promise<string>;
   selectWorkspace: (workspaceId: string) => Promise<void>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (workspaceName: string) => Promise<void>;
@@ -365,7 +483,6 @@ interface AuthProviderProps {
 }
 
 type ClearStoredAuthOptions = {
-  dropUserDatabases?: boolean;
   generation?: number;
   operation?: number;
   waitForOperations?: boolean;
@@ -375,9 +492,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [user, setUser] = useState<User | null>(cachedAuthSnapshot.user);
   const [googleUser, setGoogleUser] = useState<GoogleUser>(null);
   const [token, setToken] = useState<string | null>(cachedAuthSnapshot.token);
-  const [workspaceSessionKey, setWorkspaceSessionKey] = useState(() =>
-    makeWorkspaceSessionKey(cachedAuthSnapshot.user),
-  );
+  // Taken from the user, so every way of signing in changes it.
+  const workspaceSessionKey = makeWorkspaceSessionKey(user);
   const [pendingAuth, setPendingAuth] = useState<PendingAuthState | null>(null);
   const [communityJoinRequest, setCommunityJoinRequest] =
     useState<CommunityJoinRequestState | null>(null);
@@ -385,17 +501,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
   const [isLoading, setIsLoading] = useState(!cachedAuthSnapshot.hasSession);
   const initialAuthGeneration = useRef(getAuthSessionGeneration()).current;
 
-  const clearNativeAuthContext = (generation: number, operation: number): Promise<void> =>
-    enqueueAuthNativeMutation(
-      generation,
-      async (): Promise<void> => {
-        await NativeModules['AuthContextModule']?.clearAuthContext?.();
-      },
-      () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
-    );
+  const clearNativeAuthContext = clearNativeAuthHandoff;
 
   const clearStoredAuth = async ({
-    dropUserDatabases = false,
     generation = getAuthSessionGeneration(),
     operation = getAuthOperation(),
     waitForOperations = true,
@@ -403,6 +511,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
       return [];
     }
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
     setActiveWorkspaceId(null);
     let storedUserId: string | null | undefined;
@@ -412,6 +521,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
 
     const stages = await runBestEffortCleanup(
       [
+        {
+          // First, while the session can still reach the room: leave the call and stop the
+          // recording, so neither keeps the microphone on under the account signing out.
+          stage: 'end_call_and_recording',
+          run: endCallAndRecordingOnSignOut,
+        },
         {
           stage: 'mark_protected_auth_token_signed_out',
           run: markStoredAuthTokenSignedOut,
@@ -426,6 +541,12 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
               },
             ]
           : []),
+        {
+          // A refresh still on the wire would write its cookies when it lands, after they are
+          // cleared below, and put the session back.
+          stage: 'abort_session_refreshes',
+          run: abortSessionRefreshes,
+        },
         {
           stage: 'read_stored_user',
           run: (): void => {
@@ -469,16 +590,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         },
         {
           stage: 'clear_runtime_caches',
-          run: async (): Promise<void> => {
-            await Promise.all([
-              clearMtlsAttachmentCache(),
-              clearMtlsEmojiCache(),
-              clearMediaPreviewCache(),
-              ...(Platform.OS === 'android' ? [clearPersistentDownloads()] : []),
-            ]);
-            clearStartupMetricsQueue();
-            clearDismissedTwinDrafts();
-          },
+          run: clearRuntimeCaches,
         },
         {
           stage: 'clear_persistent_downloads',
@@ -489,23 +601,25 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           },
         },
         {
+          stage: 'clear_global_user_context',
+          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
+        },
+        {
           stage: 'close_user_database',
           run: (): void => mmkvStorageAdapter.close(),
         },
         {
           stage: 'drop_user_databases',
           run: async (): Promise<void> => {
-            if (dropUserDatabases) {
-              // A person can have a different user_id in each workspace. Explicit
-              // sign-out must remove every workspace-scoped database, not only the
-              // last active workspace identity stored in local auth.
-              await mmkvStorageAdapter.dropAllUserDatabases();
-            }
+            // A person can have a different user_id in each workspace. Every way of ending the
+            // session must remove every workspace-scoped database, not only the last active
+            // workspace identity stored in local auth.
+            await mmkvStorageAdapter.dropAllUserDatabases();
           },
         },
         {
           stage: 'delete_mmkv_user_id',
-          run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+          run: (): void => deleteKeys([USER_ID_KEY, ATTACHMENT_CACHE_NONCE_KEY, SEEN_CHANNELS_KEY]),
         },
         {
           stage: 'delete_mmkv_user_cache',
@@ -527,10 +641,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           run: (): void => mmkvStorageAdapter.clearGlobalAuthToken(),
         },
         {
-          stage: 'clear_global_user_context',
-          run: (): void => mmkvStorageAdapter.clearGlobalUserContext(),
-        },
-        {
           stage: 'clear_native_auth_context',
           run: (): void => {
             if (Platform.OS === 'android') {
@@ -550,13 +660,36 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             setCommunityJoinError(null);
           },
         },
+        {
+          // The next member to sign in must not be shown this one's messages. After the user is
+          // cleared, so the open screens close instead of showing up empty.
+          stage: 'clear_in_memory_session',
+          run: (): void => {
+            syncResetWorkspaceSessionState();
+            queryClient.clear();
+          },
+        },
+        { stage: 'clear_website_data', run: clearWebsiteData },
         { stage: 'clear_member_workspaces', run: clearMemberWorkspacesCache },
         { stage: 'clear_log_identity', run: clearLogIdentity },
         {
-          stage: 'clear_logger_email',
+          stage: 'clear_logger_user',
           run: async (): Promise<void> => {
-            await logger.clearEmailId();
+            await logger.clearUserId();
           },
+        },
+        {
+          // An open page saves its data again until its screen has closed.
+          stage: 'clear_website_data_of_open_page',
+          run: async (): Promise<void> => {
+            if (!user) return;
+            await new Promise(resolve => setTimeout(resolve, WEB_PAGE_CLOSE_MS));
+            await clearWebsiteData();
+          },
+        },
+        {
+          stage: 'mark_sign_out_finished',
+          run: (): void => deleteKeys([SIGN_OUT_UNFINISHED_KEY]),
         },
       ],
       logCleanupError,
@@ -592,6 +725,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
     setString(USER_ID_KEY, profile.user_id);
     setJson(USER_CACHE_KEY, profile);
+    switchStorageMember(profile);
   };
 
   const persistTokenCache = async (
@@ -605,47 +739,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
     return persistAuthToken(authToken, generation, operation, {
       allowSignedOutRecovery,
-      onPersisted: async () => {
-        // Native background readers receive the token only through their
-        // platform-protected handoff. A missing native module (for example,
-        // Expo Go) is a safe degradation for notification actions. A native
-        // storage failure is fail-closed: clear any previous handoff and do
-        // not accept a session whose background credential is ambiguous.
-        try {
-          if (!(await supportsProtectedNativeAuthContext())) {
-            // An older native binary may expose AuthContextModule but still
-            // write plaintext. Clear it and wait for a rebuilt binary rather
-            // than sending a new token through the old API.
-            await clearNativeAuthContext(generation, operation);
-            return;
-          }
-          await enqueueAuthNativeMutation(
-            generation,
-            async (): Promise<void> => {
-              await NativeModules['AuthContextModule']?.setAuthContext?.(authToken, API_BASE_URL);
-            },
-            () => isAuthSessionCurrent(generation) && isAuthOperationCurrent(operation),
-          );
-        } catch (error) {
-          try {
-            await clearNativeAuthContext(generation, operation);
-          } catch (clearError) {
-            logger.error(Event.LOTUS_AUTH_CHECK, {
-              stage: 'native_background_auth_handoff_clear_failed',
-              error: clearError,
-            });
-          }
-          logger.warn(Event.LOTUS_AUTH_CHECK, {
-            stage: 'native_background_auth_handoff_failed',
-            error,
-          });
-          throw error;
-        } finally {
-          // Remove the legacy iOS App Group value after the protected handoff
-          // attempt. The extension no longer reads this key.
-          mmkvStorageAdapter.clearGlobalAuthToken();
-        }
-      },
+      onPersisted: () => writeNativeAuthHandoff(authToken, generation, operation),
     });
   };
 
@@ -654,6 +748,9 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     const operation = getAuthOperation();
     try {
       logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'initialization_start' });
+      // Unsent text from new DMs that earlier versions, or a closed app, left behind.
+      discardNewDmDrafts();
+      void removeUnscopedPictures().catch(() => undefined);
 
       // Restored from a backup or moved to a new phone: the cookie jar (and its `xs`)
       // belongs to the original install's session. Refreshing it here would leave two
@@ -661,6 +758,11 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       // this copy out locally instead; the original phone keeps its session.
       if (await isRestoredFromAnotherInstall()) {
         logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'restored_install_session_discarded' });
+        await clearStoredAuth({ generation, operation, waitForOperations: false });
+        return;
+      }
+
+      if (getString(SIGN_OUT_UNFINISHED_KEY) && isStoredAuthTokenSignedOut()) {
         await clearStoredAuth({ generation, operation, waitForOperations: false });
         return;
       }
@@ -757,7 +859,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
                 }
                 updateCachedAuthSnapshot(verified.user, verified.token);
                 setActiveWorkspaceId(verified.user.workspaceId || null);
-                void logger.setEmailId(verified.user.email);
+                logger.setUserId(verified.user.user_id);
                 applyStructuredLogIdentity(verified.user);
               } else if (verified.status === 'invalid') {
                 if (
@@ -788,7 +890,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         const cachedToken = cachedAuthSnapshot.token;
 
         setActiveWorkspaceId(cachedUser.workspaceId);
-        void logger.setEmailId(cachedUser.email);
+        logger.setUserId(cachedUser.user_id);
         applyStructuredLogIdentity(cachedUser);
         void tryRestoreGoogleSession(generation, operation);
         setTimeout(
@@ -818,6 +920,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -841,6 +944,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             stage: 'stored_token_missing_refresh_failed',
             kind: refreshResult.kind,
           });
+          if (refreshResult.kind === 'unauthorized') {
+            await clearStoredAuth({
+              generation: beginAuthSession(),
+              operation: getAuthOperation(),
+              waitForOperations: false,
+            });
+          }
           return;
         }
         storedToken = refreshResult.token;
@@ -855,7 +965,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
             error,
           });
         }
-        await clearMtlsAttachmentCache();
+        await clearLeftoverCaches();
         logger.debug(Event.LOTUS_AUTH_CHECK, { stage: 'no_stored_credentials' });
         return;
       }
@@ -882,12 +992,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) return;
           setUser(verified.user);
           setToken(verified.token);
+          setActiveWorkspaceId(verified.user.workspaceId || null);
           setString(USER_ID_KEY, storedUserId);
           if (!(await persistTokenCache(verified.token, generation, operation))) return;
           await persistUserCache(verified.user, generation, operation);
           if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) return;
           updateCachedAuthSnapshot(verified.user, verified.token);
-          void logger.setEmailId(verified.user.email);
+          logger.setUserId(verified.user.user_id);
           applyStructuredLogIdentity(verified.user);
           await tryRestoreGoogleSession(generation, operation);
         } else if (verified.status === 'transient') {
@@ -909,7 +1020,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         setActiveWorkspaceId(cachedUser.workspaceId);
         setString(USER_ID_KEY, storedUserId);
         setJson(USER_CACHE_KEY, cachedUser);
-        void logger.setEmailId(cachedUser.email);
+        logger.setUserId(cachedUser.user_id);
         applyStructuredLogIdentity(cachedUser);
         setIsLoading(false);
         void tryRestoreGoogleSession(generation, operation);
@@ -938,6 +1049,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     clearCustomEmojiCache(userId);
     queryClient.removeQueries({ queryKey: customEmojisQueryKey });
     queryClient.clear();
+    clearTranscriptCache();
+    // Pictures, opened files and played or downloaded recordings belong to the workspace being left, as at sign-out.
+    void clearRecordingMediaCache();
+    void clearMediaPreviewCache();
+    void clearMtlsAttachmentCache();
+    clearDeskPaintCaches();
+    clearCallDetailCaches();
   };
 
   const latestTokenRef = useRef(token);
@@ -1013,6 +1131,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'session_ended_after_refresh' });
       const cleanupGeneration = beginAuthSession();
       void clearStoredAuthRef.current({
+        // Only the server's explicit session-ended codes get here, never a network error.
+        // This drops cached server data; unsent messages and drafts are stored elsewhere.
         generation: cleanupGeneration,
         operation: getAuthOperation(),
         waitForOperations: false,
@@ -1033,6 +1153,8 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     if (!(await persistTokenCache(nextToken, generation, committedOperation, true))) {
       return false;
     }
+    // A reply to the last member's request can still have arrived after their sign-out.
+    syncResetWorkspaceSessionState();
     await persistUserCache(nextUser, generation, committedOperation);
     // The new session has registered no transit key yet, so its first setup must start from
     // neither a saved setup nor an earlier session's key pair (say, left by a sign-out the app
@@ -1048,7 +1170,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     commitAuthSession();
     updateCachedAuthSnapshot(nextUser, nextToken);
     setString(USER_ID_KEY, nextUser.user_id);
-    void logger.setEmailId(nextUser.email);
+    logger.setUserId(nextUser.user_id);
     applyStructuredLogIdentity(nextUser);
     setUser(nextUser);
     setToken(nextToken);
@@ -1121,13 +1243,16 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     });
 
     if (!authResponse.success) {
-      throw new Error(authResponse.message || 'Backend authentication failed');
+      throw new ServerWordedError(authResponse.message || 'Backend authentication failed');
     }
 
     // A community was picked before signing in, so complete that join instead of dropping the user
     // into workspace selection. Mirrors the dashboard's `hasPendingCommunityWorkspace` guard, which
     // also runs ahead of auto-login. Identity is already in the cookie jar at this point.
-    const pendingCommunity = getPendingCommunityWorkspace();
+    const pendingCommunity = await confirmPendingCommunityWorkspace();
+    if (operation !== undefined && !isAuthOperationCurrent(operation)) {
+      return false;
+    }
     if (pendingCommunity) {
       try {
         const result = await joinCommunityWorkspace(pendingCommunity.id);
@@ -1161,7 +1286,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         logger.info(Event.LOTUS_LOGIN_SUCCESS, {
           provider,
           userId: authResponse.user.user_id,
-          email: authResponse.user.email,
         });
         recordLoginForProvider(provider);
       }
@@ -1231,17 +1355,15 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     }
 
     commitAuthSession();
-    const nextKey = makeWorkspaceSessionKey(nextUser);
     setString(USER_ID_KEY, nextUser.user_id);
     setUser(nextUser);
     setToken(nextToken);
     setActiveWorkspaceId(nextUser.workspaceId);
     setPendingAuth(null);
-    setWorkspaceSessionKey(nextKey);
     if (Platform.OS === 'android') {
       void clearPersistentDownloads();
     }
-    void logger.setEmailId(nextUser.email);
+    logger.setUserId(nextUser.user_id);
     applyStructuredLogIdentity(nextUser);
     updateCachedAuthSnapshot(nextUser, nextToken);
     return true;
@@ -1380,56 +1502,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       }
     }
   };
-
-  /**
-   * Starts email sign-up. Returns the message to show above the code entry field.
-   *
-   * The pending community selection is forwarded as `workspaceId` so the backend scopes the
-   * registration to it; `confirmEmailSignUp` then completes the join.
-   */
-  const signUpWithEmail = async (input: {
-    email: string;
-    password: string;
-    name: string;
-  }): Promise<string> => {
-    setIsLoading(true);
-    try {
-      logger.info(Event.LOTUS_AUTH_CHECK, { stage: 'signup_start', provider: 'email' });
-      const pendingCommunity = getPendingCommunityWorkspace();
-      return await registerWithEmail({
-        ...input,
-        ...(pendingCommunity ? { workspaceId: pendingCommunity.id } : {}),
-      });
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_registration_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  /**
-   * Completes email sign-up with the emailed code.
-   *
-   * Verification leaves a pending-auth cookie behind, so this reuses `applyAuthenticationResult` —
-   * the same path as every other provider — which picks up any pending community selection and
-   * finishes the join without a second sign-in.
-   */
-  const confirmEmailSignUp = async (email: string, code: string): Promise<void> => {
-    setIsLoading(true);
-    try {
-      setGoogleUser(null);
-      const authResponse = await verifyEmailRegistration({ email, code });
-      await applyAuthenticationResult('email', authResponse);
-    } catch (error: unknown) {
-      logger.error(Event.LOTUS_LOGIN_FAILED, { reason: 'email_verification_failed', error });
-      throw error;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const resendSignUpCode = async (email: string): Promise<string> => resendRegistrationCode(email);
 
   const selectWorkspace = async (workspaceId: string): Promise<void> => {
     const operation = beginAuthOperation();
@@ -1737,6 +1809,15 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     });
   };
 
+  // A sign-out the server never confirmed is sent again while nobody is signed in: after the
+  // sign-out itself and at every start. A sign-in moves the auth scope on, which stops it.
+  useEffect(() => {
+    if (isLoading || user) return undefined;
+    const generation = getAuthSessionGeneration();
+    const operation = getAuthOperation();
+    return finishPendingSignOut(() => isAuthScopeCurrent(generation, operation));
+  }, [isLoading, user]);
+
   const signOut = async (): Promise<void> => {
     const userId = user?.user_id;
     const sessionToken = token;
@@ -1745,7 +1826,23 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
     let operation = getAuthOperation();
     let remoteRevocationConfirmed = false;
     let preRemoteStages: CleanupStageResult[] = [];
+    setString(SIGN_OUT_UNFINISHED_KEY, 'true');
     invalidateCachedAuthSnapshot();
+    // Saved first, so a sign-out the server does not hear of is sent again even if the app closes.
+    if (user && sessionToken) {
+      try {
+        const refreshToken = await readSessionRefreshToken();
+        await savePendingSignOut({
+          userId: user.user_id,
+          workspaceId: user.workspaceId,
+          accessToken: sessionToken,
+          ...(refreshToken ? { refreshToken } : {}),
+          savedAt: Date.now(),
+        });
+      } catch (error) {
+        logger.warn(Event.LOTUS_AUTH_CHECK, { stage: 'pending_signout_save_failed', error });
+      }
+    }
     try {
       logger.info(Event.LOTUS_LOGOUT_SUCCESS, { stage: 'signout_start', userId });
 
@@ -1773,7 +1870,13 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
           },
           {
             stage: 'clear_shared_auth_identity_before_remote_logout',
-            run: (): void => deleteKeys([USER_ID_KEY, USER_CACHE_KEY, ATTACHMENT_CACHE_NONCE_KEY]),
+            run: (): void =>
+              deleteKeys([
+                USER_ID_KEY,
+                USER_CACHE_KEY,
+                ATTACHMENT_CACHE_NONCE_KEY,
+                SEEN_CHANNELS_KEY,
+              ]),
           },
           {
             stage: 'delete_protected_auth_token_before_remote_logout',
@@ -1798,6 +1901,7 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       if (userId) {
         const remoteLogout = await signOutUser(userId);
         remoteRevocationConfirmed = remoteLogout.confirmed;
+        if (remoteLogout.confirmed) await clearPendingSignOut();
         if (!remoteLogout.confirmed) {
           // Local invalidation remains non-blocking, but remote revocation must
           // be observable instead of being mistaken for a confirmed logout.
@@ -1825,7 +1929,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       }
 
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });
@@ -1836,6 +1939,14 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       );
       if (!isAuthSessionCurrent(generation) || !isAuthOperationCurrent(operation)) {
         return;
+      }
+      if (user && sessionToken && !remoteRevocationConfirmed) {
+        toast.show({
+          title: 'Signed out on this phone',
+          description:
+            "The server couldn't be reached, so your session there is still open. It will be closed once you're back online.",
+          tone: 'warning',
+        });
       }
       recordUserLogout();
 
@@ -1848,7 +1959,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
       generation = beginAuthSession();
       operation = getAuthOperation();
       const storedStages = await clearStoredAuth({
-        dropUserDatabases: true,
         generation,
         operation,
       });
@@ -1884,9 +1994,6 @@ export function AuthProvider({ children }: AuthProviderProps): React.JSX.Element
         signIn,
         signInWithMicrosoft,
         signInWithEmail,
-        signUpWithEmail,
-        confirmEmailSignUp,
-        resendSignUpCode,
         selectWorkspace,
         switchWorkspace,
         createWorkspace,

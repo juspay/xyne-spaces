@@ -89,6 +89,9 @@ export function retryPendingMessageFromV2(
   pending: PendingMessage,
   surface: ChatPendingRetrySurface,
 ): void {
+  // It would be sent as whoever is signed in now, not as the person who wrote it.
+  if (pending.senderId !== zero.userID) return;
+
   const retryStartedAt = Date.now();
   const trace: PendingRetryTrace = {
     retryAttemptId: createRetryAttemptId(),

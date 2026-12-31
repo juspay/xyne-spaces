@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type RefObject } from 'react';
-import type { View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -11,7 +11,7 @@ import { sameWindowRect, type WindowRect } from '../model/window-rect';
  * card subscribes, so the bar itself never re-renders for a new position.
  */
 export type BarAnchor = Readonly<{
-  ref: RefObject<View | null>;
+  ref: RefObject<ViewInstance | null>;
   /** Re-reads the bar's window rect; a no-op while nothing is subscribed. */
   measure: () => void;
   subscribe: (listener: () => void) => () => void;
@@ -19,7 +19,7 @@ export type BarAnchor = Readonly<{
 }>;
 
 function createBarAnchor(): BarAnchor {
-  const ref: RefObject<View | null> = { current: null };
+  const ref: RefObject<ViewInstance | null> = { current: null };
   const listeners = new Set<() => void>();
   let rect: WindowRect | null = null;
 

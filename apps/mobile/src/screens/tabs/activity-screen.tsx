@@ -1,13 +1,4 @@
-import {
-  ReactElement,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { useValue } from '@legendapp/state/react';
+import { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUniwind } from 'uniwind';
 import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { LegendListRef } from '@legendapp/list/react-native';
@@ -16,13 +7,11 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   View,
-  InteractionManager,
   Platform,
 } from 'react-native';
 import {
-  ActivityFiltersFloatingButton,
-  ActivityFiltersSheet,
   ActivityLoadingSkeleton,
+  ActivityUnreadsFloatingButton,
   ActivityV2,
 } from '@/src/components/activity';
 import { useActivities } from '@/src/hooks/useActivities';
@@ -30,9 +19,6 @@ import { ActivityWithRelated, ActivityTab, TABS, actionableValues } from '@/src/
 import { ChatFilterTabs, type ChatFilterTabOption } from '@/src/components/chat/chat-filter-tabs';
 import { ListEmptyState, EMPTY_STATE_BOTTOM_INSET } from '@/src/components/ui/empty-state';
 import { getActivityEmptyContent } from '@/src/features/activity/presentation/activityEmptyContent';
-import { getActorFilterKey } from '@/src/features/activity/domain/activityActorFilter';
-import { actorFilterFrom } from '@/src/features/activity/model/preferences';
-import { appliedActivityPreferences$ } from '@/src/features/activity/state/preferences-store';
 import { mentionedYouColors } from '@/src/features/activity/model/mentioned-you-colors';
 import { MentionPaletteOverrideContext } from '@/src/components/conversation-composer/rich-inline-text';
 import { useHeaderHeight } from '@/src/hooks/useHeaderHeight';
@@ -42,6 +28,7 @@ import { useTabPageIsFocused } from '@/src/hooks/useTabPageFocus';
 import { useTabBarHeight } from '@/src/hooks/useTabBarHeight';
 import { beginCriticalWindow, endCriticalWindow } from '@/src/utils/interactionCriticalWindow';
 import { useReportTabReady } from '@/src/observability/logging/hooks/navigation/useReportTabReady';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const IMMEDIATE_ACTIVITY_AVATAR_ROW_COUNT = 8;
 const ACTIVITY_DEFAULT_ESTIMATED_ROW_SIZE = 132;
@@ -152,20 +139,6 @@ const ActivityScreen = (): ReactElement => {
   const scrollToTop = useCallback(() => scrollListToTop(true), [scrollListToTop]);
   useRegisterTabScrollToTop('activity', scrollToTop);
 
-  // The filters sheet edits a draft; the feed follows what has been applied —
-  // the same stores the Spaces design's filter tray uses.
-  const unreadOnly = useValue(appliedActivityPreferences$.unreadOnly);
-  const actorKind = useValue(appliedActivityPreferences$.actorKind);
-  const actorUserId = useValue(appliedActivityPreferences$.actorUserId);
-  const actionable = useValue(appliedActivityPreferences$.actionable);
-  const actor = useMemo(
-    () => actorFilterFrom({ actorKind, actorUserId }),
-    [actorKind, actorUserId],
-  );
-  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
-  const openFilters = useCallback(() => setIsFiltersOpen(true), []);
-  const closeFilters = useCallback(() => setIsFiltersOpen(false), []);
-
   const {
     activities,
     isLoading,
@@ -177,32 +150,21 @@ const ActivityScreen = (): ReactElement => {
     showUnreadOnly,
     setShowUnreadOnly,
     activityCounts,
-    markAsRead,
-  } = useActivities({ screenReady: hasFirstLayout && isFocused, actor });
+  } = useActivities({ screenReady: hasFirstLayout && isFocused });
 
   useReportTabReady('activity', !isLoading);
 
-  // Layout timing, so the model asks for the narrowed slice before the frame
-  // that would show the old one.
-  useLayoutEffect(() => {
-    setShowUnreadOnly(unreadOnly);
-  }, [setShowUnreadOnly, unreadOnly]);
-
-  // Actionable swaps the chips; a chip that is not in the new set falls back to All.
-  useLayoutEffect(() => {
-    if (activeTab !== 'all' && actionableValues.has(activeTab) !== actionable) {
-      setActiveTab('all');
-    }
-  }, [actionable, activeTab, setActiveTab]);
-
-  // A narrower or wider feed starts from its top.
-  const filtersKey = `${unreadOnly}:${actionable}:${getActorFilterKey(actor)}`;
-  const appliedFiltersKey = useRef(filtersKey);
-  useEffect(() => {
-    if (appliedFiltersKey.current === filtersKey) return;
-    appliedFiltersKey.current = filtersKey;
+  // The classic screen keeps its own unread toggle (the floating button), not
+  // the new design's filters: no actor filter, and the non-actionable chips.
+  const handleActivateUnreadsFilter = useCallback(() => {
+    setShowUnreadOnly(true);
     scrollListToTop(false);
-  }, [filtersKey, scrollListToTop]);
+  }, [scrollListToTop, setShowUnreadOnly]);
+
+  const handleDeactivateUnreadsFilter = useCallback(() => {
+    setShowUnreadOnly(false);
+    scrollListToTop(false);
+  }, [scrollListToTop, setShowUnreadOnly]);
 
   const handleTabChange = useCallback(
     (tab: ActivityTab) => {
@@ -305,7 +267,7 @@ const ActivityScreen = (): ReactElement => {
       return;
     }
 
-    const task = InteractionManager.runAfterInteractions(() => {
+    const task = deferToNextTask(() => {
       setShouldLoadRemoteAvatars(true);
     });
 
@@ -361,14 +323,12 @@ const ActivityScreen = (): ReactElement => {
 
   const activityFilterTabs: ChatFilterTabOption<ActivityTab>[] = useMemo(
     () =>
-      TABS.filter(tab => tab.value === 'all' || actionableValues.has(tab.value) === actionable).map(
-        tab => ({
-          value: tab.value,
-          label: tab.label,
-          ...(tab.value === 'all' ? { count: activityCounts.all } : {}),
-        }),
-      ),
-    [actionable, activityCounts],
+      TABS.filter(tab => tab.value === 'all' || !actionableValues.has(tab.value)).map(tab => ({
+        value: tab.value,
+        label: tab.label,
+        ...(tab.value === 'all' ? { count: activityCounts.all } : {}),
+      })),
+    [activityCounts],
   );
 
   const activityToolbar = useMemo(
@@ -454,11 +414,11 @@ const ActivityScreen = (): ReactElement => {
         </View>
       </MentionPaletteOverrideContext.Provider>
 
-      <ActivityFiltersFloatingButton onPress={openFilters} />
-      <ActivityFiltersSheet
-        isOpen={isFiltersOpen}
-        onClose={closeFilters}
-        onMarkAsRead={markAsRead}
+      <ActivityUnreadsFloatingButton
+        isActive={showUnreadOnly}
+        count={activityCounts.all}
+        onActivate={handleActivateUnreadsFilter}
+        onDeactivate={handleDeactivateUnreadsFilter}
       />
     </View>
   );

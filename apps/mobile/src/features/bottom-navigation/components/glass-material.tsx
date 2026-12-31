@@ -4,6 +4,7 @@ import Animated, { type SharedValue, useAnimatedStyle } from 'react-native-reani
 
 import { RADIUS } from '@/src/design-system';
 import { ChromeBlur } from '@/src/ui/chrome-blur';
+import { useGlassColors } from '@/src/ui/glass-button';
 import { GlassRim } from '@/src/ui/glass-rim';
 
 import { useTabBarPalette } from '../constants';
@@ -18,9 +19,8 @@ function isSharedRadius(value: number | SharedValue<number>): value is SharedVal
   return typeof value === 'object' && 'get' in value;
 }
 
-/** The bar's edge is finer than other glass's: it spans the screen's width. */
-const RIM_TOP_SHIFT = 0.5;
-const RIM_BOTTOM_SHIFT = 0.25;
+/** The bar's hairline: the reference app's tab bar's 0.4dp, top and bottom. */
+const RIM_WIDTH = 0.4;
 
 /**
  * The bar's surface — the pill, the menu panel it opens into, and the search
@@ -28,7 +28,8 @@ const RIM_BOTTOM_SHIFT = 0.25;
  * elsewhere: the screen behind it shows through under the bar's own colour.
  * The glass follows the surface's corner radius, animated or not.
  *
- * Edged with the glass rim, finer than elsewhere, plus the theme's glass shadow.
+ * Edged and shadowed as the reference app's tab bar is, so it stands off the
+ * rows under it rather than merging into them (`bar` glass).
  */
 export function GlassMaterial({
   children,
@@ -36,6 +37,7 @@ export function GlassMaterial({
   borderRadius = RADIUS.xl,
 }: GlassMaterialProps): ReactElement {
   const palette = useTabBarPalette();
+  const { shadow } = useGlassColors('bar');
   const animated = isSharedRadius(borderRadius);
   const staticRadius = animated ? undefined : borderRadius;
 
@@ -47,8 +49,7 @@ export function GlassMaterial({
   return (
     <Animated.View
       collapsable={false}
-      className='shadow-spaces-glass'
-      style={[{ borderRadius: staticRadius }, radiusStyle, style]}
+      style={[{ borderRadius: staticRadius, boxShadow: shadow }, radiusStyle, style]}
     >
       <Animated.View
         pointerEvents='box-none'
@@ -56,7 +57,7 @@ export function GlassMaterial({
       >
         <ChromeBlur variant='bar' color={palette.background} cornerRadius={borderRadius} />
         {/* Part of the glass: under the tabs, over the blur. */}
-        <GlassRim radius={borderRadius} topShift={RIM_TOP_SHIFT} bottomShift={RIM_BOTTOM_SHIFT} />
+        <GlassRim radius={borderRadius} kind='bar' topShift={RIM_WIDTH} bottomShift={RIM_WIDTH} />
         {children}
       </Animated.View>
     </Animated.View>

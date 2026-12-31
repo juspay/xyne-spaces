@@ -80,7 +80,7 @@ describe('toRouteTargetFromMessage', () => {
     assert.deepEqual(target, { channelId: 'c1', messageId: 'm1', scopeType: 'DM' });
   });
 
-  it('copies FCM metadata and server notification identity for header-resolve logs', () => {
+  it('copies the server notification identity but not the raw metadata, which holds names', () => {
     const metadata =
       '{"channelId":"c1","conversationId":"conv1","messageId":"m1","senderName":"Ada","channelTitle":"ms_testing"}';
     const target = toRouteTargetFromMessage(
@@ -100,7 +100,6 @@ describe('toRouteTargetFromMessage', () => {
       channelId: 'c1',
       notificationId: 'notif-server-1',
       notificationType: 'THREAD_REPLY',
-      metadata,
     });
   });
 

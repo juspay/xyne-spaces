@@ -1,7 +1,7 @@
 import { useValue } from '@legendapp/state/react';
 import { Lock } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { SECTION_NAME_MAX_LENGTH } from '@/src/components/chat/channel-list/section-sheet-parts';
@@ -39,7 +39,7 @@ export function NameInput({
   focusOnArrive = false,
 }: NameInputProps): ReactElement {
   const placeholderColor = useCSSVariable('--color-spaces-muted') as string;
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   // A tray mounts a view only while it is showing, so mounting is arriving.
   // One frame later rather than `autoFocus` on the input: the card is still

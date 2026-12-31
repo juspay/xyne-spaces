@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router';
 import { useDeferredValue, useState, type ReactElement, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -24,6 +25,18 @@ function serverTab(tab: SearchTab): FilterTab | null {
   return tab === 'messages' || tab === 'files' || tab === 'tickets' ? tab : null;
 }
 
+/** Set by a conversation's info screen, to search only in it. */
+type RouteParams = { sourceSurface?: string; scopeChannelId?: string; scopeLabel?: string };
+
+function initialFilters({ sourceSurface, scopeChannelId, scopeLabel }: RouteParams): SearchFilters {
+  if (!scopeChannelId || !scopeLabel) return NO_FILTERS;
+  const isDm = sourceSurface === 'dms';
+  return {
+    ...NO_FILTERS,
+    in: [{ id: scopeChannelId, label: scopeLabel, isPrivate: isDm, isDm }],
+  };
+}
+
 /**
  * The redesigned search screen, built a piece at a time behind `ui.search`.
  *
@@ -44,7 +57,9 @@ export function SearchScreen(): ReactElement {
     const server = serverTab(next);
     if (server) setFilters(current => forTab(current, server));
   };
-  const [filters, setFilters] = useState<SearchFilters>(NO_FILTERS);
+  const params = useLocalSearchParams<RouteParams>();
+  // Opened from a conversation it starts filtered to it, with the chip that says so.
+  const [filters, setFilters] = useState(() => initialFilters(params));
   const [filtersOpen, setFiltersOpen] = useState(false);
   const activeFilters = filterCount(filters);
   // The chips show, and the filters apply, only where the server searches.

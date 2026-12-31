@@ -16,7 +16,7 @@ import {
   Text,
   View,
   useWindowDimensions,
-  type View as ViewType,
+  type ViewInstance,
   type ViewStyle,
 } from 'react-native';
 import Animated, {
@@ -77,7 +77,7 @@ export function DmListItemContextMenu({
   onMarkAsRead,
   onArchive,
 }: DmListItemContextMenuProps): ReactElement {
-  const rowRef = useRef<ViewType>(null);
+  const rowRef = useRef<ViewInstance>(null);
   const [anchorRect, setAnchorRect] = useState<AnchorRect | null>(null);
   const isOpen = anchorRect !== null;
   const isMounted = useOverlayPresence(isOpen, CLOSE_DURATION);

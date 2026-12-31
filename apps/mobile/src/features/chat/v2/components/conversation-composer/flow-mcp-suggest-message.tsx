@@ -29,6 +29,8 @@ import { FlowCardBody } from './flow-card';
 
 type FlowMcpSuggestMessageProps = {
   component: FlowComponentLike;
+  /** False when the sender is not an app: then the card is someone's look-alike. */
+  canPressButtons: boolean;
   containerStyle?: StyleProp<ViewStyle>;
 };
 
@@ -151,6 +153,7 @@ const BrowseFooter = ({
 
 const FlowMcpSuggestMessageComponent = ({
   component,
+  canPressButtons,
   containerStyle,
 }: FlowMcpSuggestMessageProps): ReactElement | null => {
   const borderColor = useCSSVariable('--color-border') as string;
@@ -222,7 +225,7 @@ const FlowMcpSuggestMessageComponent = ({
                   key={connector.serverType}
                   connector={connector}
                   isConnected={isConnected}
-                  canConnect={Boolean(server && userId)}
+                  canConnect={Boolean(canPressButtons && server && userId)}
                   borderColor={borderColor}
                   muted={muted}
                   onOpen={() =>

@@ -13,7 +13,6 @@ import { ListEmpty } from './list-empty';
 import { LetterTile } from './letter-tile';
 import { groupByMonth, MonthSections } from './month-sections';
 import type { ListPageProps } from './use-page-limit';
-import { LinkGlyph } from '@/src/ui/icons';
 
 type LinkRow = QueryResultType<ReturnType<typeof queries.channelLinks>>[number];
 
@@ -33,7 +32,7 @@ function hostOf(url: string): string {
 
 /**
  * The conversation's links, newest first, in cards by month.
- * Each is its letter or icon, its title, what it says about itself, and the
+ * Each is its letter, its title, what it says about itself, and the
  * address to tap.
  */
 export function LinksList({ channelId }: ListPageProps): ReactElement {
@@ -44,7 +43,7 @@ export function LinksList({ channelId }: ListPageProps): ReactElement {
   if (sections.length === 0) {
     return (
       <ListEmpty
-        icon={LinkGlyph}
+        illustration='links'
         title='No links yet'
         body='Links shared in this conversation will appear here.'
       />
@@ -79,7 +78,7 @@ const LinkLine = memo(function LinkLine({
         : 'Shared with you';
   return (
     <ListLine
-      leading={<LetterTile text={title} imageUri={link.favicon} recyclingKey={link.id} />}
+      leading={<LetterTile text={title} />}
       title={title}
       strong
       alignTop

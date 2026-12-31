@@ -1,4 +1,5 @@
 import { Alert } from 'react-native';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -7,6 +8,7 @@ import type { DraftAttachmentUploadResult } from '@/src/hooks/useDraftAttachment
 import { getAttachmentRejectionReason } from './attachmentPolicy';
 import { applyUploadResultsToAttachments, getFirstUploadFailure } from './attachments';
 import { assertAttachmentCountWithinLimit } from './attachmentPolicy';
+import { PASTED_IMAGE_DIRECTORY } from './composer-attachments-picker';
 
 type PastedImageLike = {
   uri: string;
@@ -38,9 +40,41 @@ const mergeAttachmentsById = (
   return merged;
 };
 
+/** Deletes the text input's copy of a pasted picture, also for a box that takes no pictures. */
+const deletePastedImage = ({ uri }: Pick<PastedImageLike, 'uri'>): void => {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // The system clears its temporary folder in the end.
+  }
+};
+
+/**
+ * The text input saves a pasted picture in the system's temporary folder, which sign-out does not
+ * clear. Moved into a folder of the app's own that it does (clearPickedFiles); when that fails the
+ * copy is deleted and the picture skipped, so none is left behind.
+ */
+const keepPastedImage = (uri: string): string | null => {
+  const file = new File(uri);
+  try {
+    const directory = new Directory(Paths.cache, PASTED_IMAGE_DIRECTORY);
+    directory.create({ intermediates: true, idempotent: true });
+    const destination = new File(directory, file.name);
+    file.moveSync(destination, { overwrite: true });
+    return destination.uri;
+  } catch {
+    deletePastedImage({ uri });
+    return null;
+  }
+};
+
 const pastedImageToComposerAttachment = async (
-  image: PastedImageLike,
+  pasted: PastedImageLike,
 ): Promise<ComposerAttachment | null> => {
+  const uri = keepPastedImage(pasted.uri);
+  if (!uri) return null;
+  const image = { ...pasted, uri };
   const mimetype = image.type?.startsWith('image/') ? image.type : 'image/jpeg';
   const fileInfo = await FileSystem.getInfoAsync(image.uri);
   if (!fileInfo.exists || !('size' in fileInfo) || !fileInfo.size) return null;
@@ -116,5 +150,10 @@ const ingestComposerAttachments = async ({
   }
 };
 
-export { ingestComposerAttachments, mergeAttachmentsById, pastedImagesToComposerAttachments };
+export {
+  deletePastedImage,
+  ingestComposerAttachments,
+  mergeAttachmentsById,
+  pastedImagesToComposerAttachments,
+};
 export type { PastedImageLike };

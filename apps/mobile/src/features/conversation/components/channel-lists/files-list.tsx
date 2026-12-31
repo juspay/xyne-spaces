@@ -16,7 +16,7 @@ import {
   white,
 } from '@/src/design-system';
 import { withAlpha } from '@/src/utils/color';
-import { useMtlsImage } from '@/src/hooks/useMtlsImage';
+import { useListImage } from '@/src/hooks/useMtlsImage';
 import { useMtlsThumbnail } from '@/src/hooks/useMtlsThumbnail';
 import { useQuery } from '@/src/hooks/useQuery';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
@@ -27,7 +27,6 @@ import { ChannelInfoGroup } from '../channel-info/channel-info-group';
 import { LIST_LINE_LEADING, LIST_LINE_TEXT_INSET, ListLine, ListLineDetail } from './list-line';
 import { ListEmpty } from './list-empty';
 import { usePageLimit, type ListPageProps } from './use-page-limit';
-import { FileGlyph } from '@/src/ui/icons';
 
 const BATCH = 30;
 
@@ -99,7 +98,7 @@ export function FilesList({ channelId, endToken }: ListPageProps): ReactElement 
   if (files.length === 0) {
     return (
       <ListEmpty
-        icon={FileGlyph}
+        illustration='files'
         title='No files yet'
         body='Pictures, videos and files shared here will appear here.'
       />
@@ -211,7 +210,7 @@ function Picture({ uri, id }: { uri: string; id: string }): ReactElement {
 }
 
 function ImageThumb({ file }: { file: Attachment }): ReactElement {
-  const { uri } = useMtlsImage(file.id);
+  const { uri } = useListImage(file.id, file.size);
   return uri ? <Picture uri={uri} id={file.id} /> : <TypeTile file={file} />;
 }
 

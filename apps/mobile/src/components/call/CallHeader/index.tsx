@@ -2,7 +2,7 @@ import React, { memo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { ChevronDown, ChevronRight, SwitchCamera, UserPlus } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, LockOpen, SwitchCamera, UserPlus } from 'lucide-react-native';
 
 import { GlassIconButton } from '../GlassIconButton';
 import { haptics } from '@/src/utils/haptics';
@@ -46,6 +46,11 @@ interface CallHeaderProps {
   onAddParticipant?: (() => void) | undefined;
   /** Provided only while the camera is on. */
   onFlipCamera?: (() => void) | undefined;
+  /**
+   * The call came with no key, so its audio and video are not end-to-end encrypted.
+   * Said on screen so nobody takes it for a private call.
+   */
+  unencrypted?: boolean | undefined;
 }
 
 export const CallHeader = memo(function CallHeader({
@@ -59,6 +64,7 @@ export const CallHeader = memo(function CallHeader({
   onOpenParticipants,
   onAddParticipant,
   onFlipCamera,
+  unencrypted = false,
 }: CallHeaderProps): React.ReactElement {
   const showTimer = status.showTimer && timerStartMs !== null;
   const peopleLabel = participantCount > 2 ? `${participantCount} people` : '';
@@ -143,12 +149,43 @@ export const CallHeader = memo(function CallHeader({
           ) : null}
         </View>
       </View>
+      {unencrypted ? (
+        <View style={styles.unencryptedRow} pointerEvents='none'>
+          <View
+            style={styles.unencryptedPill}
+            accessible
+            accessibilityLabel='This call is not end-to-end encrypted'
+          >
+            <LockOpen size={13} color={callColors.warning} />
+            <Text style={styles.unencryptedText} maxFontSizeMultiplier={1.15}>
+              Not end-to-end encrypted
+            </Text>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
   root: {},
+  unencryptedRow: {
+    alignItems: 'center',
+  },
+  unencryptedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(245,165,36,0.14)',
+  },
+  unencryptedText: {
+    color: callColors.warning,
+    fontSize: 12,
+    fontWeight: '600',
+  },
   row: {
     height: callLayout.headerHeight,
     paddingHorizontal: 14,

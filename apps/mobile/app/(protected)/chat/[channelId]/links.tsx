@@ -1,6 +1,5 @@
 import { ReactElement, useMemo, lazy, Suspense } from 'react';
 import { Alert, Linking, Pressable, Text, View } from 'react-native';
-import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { LegendList } from '@legendapp/list/react-native';
 import { Globe, Link as LinkIcon, Lock } from 'lucide-react-native';
@@ -71,17 +70,7 @@ const LinkCard = ({
       className='items-center justify-center overflow-hidden rounded'
       style={{ width: 24, height: 24, marginTop: 2 }}
     >
-      {link.favicon ? (
-        <Image
-          source={{ uri: link.favicon }}
-          style={{ width: 16, height: 16 }}
-          cachePolicy='memory-disk'
-          recyclingKey={link.id}
-          contentFit='contain'
-        />
-      ) : (
-        <LinkIcon size={16} color={mutedForeground} strokeWidth={1.5} />
-      )}
+      <LinkIcon size={16} color={mutedForeground} strokeWidth={1.5} />
     </View>
     <View className='min-w-0 flex-1'>
       <View className='flex-row items-center gap-2'>

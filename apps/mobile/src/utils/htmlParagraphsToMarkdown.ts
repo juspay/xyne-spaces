@@ -15,7 +15,7 @@ export function isBlankParagraphInnerHtml(inner: string): boolean {
  * Empty paragraphs (TipTap blank lines) → `\n\n`; content paragraphs → `\n`.
  */
 export function convertParagraphsAndBreaksToMarkdown(html: string): string {
-  let md = html.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (_match, inner: string) => {
+  let md = html.replace(/<p\b[^>]*>([^<]*(?:<(?!\/p>)[^<]*)*)<\/p>/gi, (_match, inner: string) => {
     if (isBlankParagraphInnerHtml(inner)) {
       return '\n\n';
     }

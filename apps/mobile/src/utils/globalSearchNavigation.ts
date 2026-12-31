@@ -91,8 +91,6 @@ export async function navigateToGlobalSearchResult(result: DisplaySearchResult):
     logSearchNavigation('result_clicked', {
       resultType: result.type,
       resultId: result.id,
-      title: result.title,
-      subtitle: result.subtitle,
       relevanceScore: result.relevanceScore,
       metadataTimestamp: result.metadata?.timestamp,
       contextChannelId: context?.channelId,
@@ -195,7 +193,6 @@ export async function navigateToGlobalSearchResult(result: DisplaySearchResult):
           subApp,
           ticketId: context?.ticketId,
           attachmentId: context?.attachmentId,
-          fileName: context?.fileName,
         });
 
         if (channelId && subApp === 'CANVAS') {

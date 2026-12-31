@@ -1,6 +1,6 @@
 import { AtSign, CaseSensitive, Link2 } from 'lucide-react-native';
 import { useCallback, useRef, type ReactElement } from 'react';
-import { View } from 'react-native';
+import { View, type ViewInstance } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
 import { useChatInputActions, useChatInputHandlers } from '@/src/components/input-composer';
@@ -34,7 +34,7 @@ export function ComposerTools({
   // The caret is read on press, so moving it doesn't re-render the tools.
   const { inputRef, getSelection } = useChatInputHandlers();
   const color = colorOf(useCSSVariable('--color-spaces-muted'));
-  const formattingRef = useRef<View>(null);
+  const formattingRef = useRef<ViewInstance>(null);
   useMountAccessibilityFocus(formattingRef, focusFormatting, TYPING_BAR_TOOLS_SWAP_MS);
 
   const showFormatting = useCallback(

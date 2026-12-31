@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Platform } from '
 import { crashReporter } from '@/src/utils/crashReporter';
 import { haptics } from '@/src/utils/haptics';
 import { logger, Event } from '@/src/utils/logger';
+import { toReportableError } from '@/src/observability/logging/redactLogFields';
 
 interface Props {
   children: ReactNode;
@@ -39,6 +40,7 @@ export class CrashErrorBoundary extends Component<Props, State> {
 
   override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     const boundaryName = this.props.name || 'CrashErrorBoundary';
+    const reportable = toReportableError(error);
 
     // Report to crash reporter
     crashReporter.reportComponentError(error);
@@ -46,9 +48,9 @@ export class CrashErrorBoundary extends Component<Props, State> {
     // Additional context logging
     logger.error(Event.LOTUS_ERROR_BOUNDARY_CAUGHT, {
       boundaryName,
-      errorMessage: error.message,
-      errorName: error.name,
-      errorStack: error.stack,
+      errorMessage: reportable.message,
+      errorName: reportable.name,
+      errorStack: reportable.stack,
       componentStack: errorInfo.componentStack,
     });
 

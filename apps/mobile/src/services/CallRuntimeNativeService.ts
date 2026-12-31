@@ -65,6 +65,9 @@ function readCameraFacing(track: LocalVideoTrack | undefined): CameraFacing | nu
   }
 }
 
+/** Why a join stopped: the call was left, or replaced, before it got there. */
+export const CALL_ENDED_BEFORE_CONNECT = 'Call ended before it connected';
+
 class CallRuntimeNativeService {
   private activeCall: ActiveNativeCall | null = null;
   private room: Room | null = null;
@@ -75,6 +78,14 @@ class CallRuntimeNativeService {
   private goBackCallback: GoBackCallback | null = null;
   private cameraFacing: CameraFacing = 'user';
   private cameraFacingListeners = new Set<CameraFacingListener>();
+  /**
+   * Which join is the live one. Every `connect` takes the next number; leaving
+   * takes one too, so a join still on its way notices at its next step that it
+   * was abandoned and stops before it reaches the room or the microphone.
+   */
+  private joinAttempt = 0;
+  /** The attempt number leaving took last; equal to `joinAttempt` until a new join starts. */
+  private leftAttempt = 0;
 
   constructor() {
     // When user taps "End Call" in the notification, disconnect the call
@@ -152,6 +163,10 @@ class CallRuntimeNativeService {
         : {}),
     });
 
+    this.joinAttempt += 1;
+    const attempt = this.joinAttempt;
+    const abandoned = (): boolean => this.joinAttempt !== attempt;
+
     const initialMediaSettings = await this.resolveMediaPermissions(requestedMediaSettings);
     logCallAction('join_media', {
       callId: params.callId,
@@ -160,6 +175,8 @@ class CallRuntimeNativeService {
       resolved: initialMediaSettings,
     });
     await this.cleanupRoom();
+    // Left while the permission prompt was up: whoever left has cleaned up.
+    if (abandoned()) throw new Error(CALL_ENDED_BEFORE_CONNECT);
 
     this.activeCall = {
       callId: params.callId,
@@ -202,12 +219,23 @@ class CallRuntimeNativeService {
           throw audioSessionError;
         }
       }
+      if (abandoned()) throw new Error(CALL_ENDED_BEFORE_CONNECT);
       await this.startCallService('join');
+      if (abandoned()) throw new Error(CALL_ENDED_BEFORE_CONNECT);
       // The key must be in the provider before the first frame goes out or comes in.
       if (params.encryption) {
-        await applyRoomEncryption(room, params.encryption);
+        await applyRoomEncryption(room, params.encryption, params.callId);
+        // Opening the key can wait for the transit key: don't join a call left meanwhile.
+        if (abandoned()) throw new Error(CALL_ENDED_BEFORE_CONNECT);
       }
       await room.connect(params.serverUrl, params.token, { autoSubscribe: true });
+      // Left while the room was connecting: leave it again, with nothing switched on.
+      if (abandoned()) {
+        await room.disconnect().catch(() => {
+          // already gone
+        });
+        throw new Error(CALL_ENDED_BEFORE_CONNECT);
+      }
       // eslint-disable-next-line no-console
       console.log('[XCALL][RT] LiveKit connected', {
         callId: params.callId,
@@ -219,6 +247,20 @@ class CallRuntimeNativeService {
       this.notify();
       void this.enableLocalTracks(room, initialMediaSettings);
     } catch (error) {
+      if (abandoned()) {
+        // Left, with no call started since: the call service or audio session this join was
+        // still starting may have come up after leaving stopped them, so stop them again.
+        // Replaced by another call instead: that call owns them now, so touch nothing.
+        if (this.joinAttempt === this.leftAttempt) {
+          await voipForegroundServiceModule.stop();
+          await AudioSession.stopAudioSession().catch(() => {
+            // never started
+          });
+        }
+        throw error;
+      }
+      // Replaced by another call: whoever did that has cleaned up, so touch nothing.
+      if (this.room !== room) throw error;
       this.connectionState = 'error';
       this.error = error instanceof Error ? error.message : 'Connection failed';
       // eslint-disable-next-line no-console
@@ -298,6 +340,8 @@ class CallRuntimeNativeService {
     // eslint-disable-next-line no-console
     console.log('[XCALL][RT] disconnect()', { callId: this.activeCall?.callId });
     logCallAction('disconnect', { callId: this.activeCall?.callId });
+    this.joinAttempt += 1;
+    this.leftAttempt = this.joinAttempt;
     await this.cleanupRoom();
     this.activeCall = null;
     this.connectionState = 'disconnected';
@@ -483,6 +527,8 @@ class CallRuntimeNativeService {
   }
 
   async markDisconnected(): Promise<void> {
+    this.joinAttempt += 1;
+    this.leftAttempt = this.joinAttempt;
     await this.cleanupRoom();
     this.activeCall = null;
     this.connectionState = 'disconnected';

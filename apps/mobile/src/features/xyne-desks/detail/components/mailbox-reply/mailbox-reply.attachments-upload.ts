@@ -1,6 +1,7 @@
 import type { ComposerAttachment } from '@/src/components/input-composer/input-composer.types';
 import { API_BASE_URL } from '@/src/config';
 import { buildAuthenticatedHeaders } from '@/src/services/authToken';
+import { ServerWordedError } from '@/src/services/http/request-errors';
 import { mtlsFetch } from '@/src/utils/mtlsHttpClient';
 import { mtlsMultipartUpload } from '@/src/utils/mtlsFileUpload';
 
@@ -51,7 +52,10 @@ export async function uploadMailboxEmailAttachments(params: {
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(parseEmailAttachmentUploadError(response.statusCode, response.body));
+    throw new ServerWordedError(
+      parseEmailAttachmentUploadError(response.statusCode, response.body),
+      response.statusCode,
+    );
   }
 
   return requireCompleteEmailAttachmentUpload(

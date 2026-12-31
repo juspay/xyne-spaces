@@ -6,6 +6,7 @@ import { HttpRequestTimeoutError } from '../http/HttpRequestTimeoutError';
 import { RemoteLogDeliveryError } from '../RemoteLogDeliveryError';
 import {
   calculateRetryDelayMs,
+  isPermanentRefusal,
   isRetryableRemoteLogError,
   validateRemoteLogRetryPolicy,
   type RemoteLogRetryPolicy,
@@ -37,6 +38,18 @@ describe('RemoteLogRetryPolicy', () => {
     }
 
     assert.equal(isRetryableRemoteLogError(new Error('Programming failure')), false);
+  });
+
+  it('gives up on a batch only for a refusal that cannot change', () => {
+    for (const statusCode of [400, 403, 404, 413]) {
+      assert.equal(isPermanentRefusal(new RemoteLogDeliveryError(statusCode)), true);
+    }
+
+    for (const statusCode of [401, 408, 425, 429, 500, 501, 503]) {
+      assert.equal(isPermanentRefusal(new RemoteLogDeliveryError(statusCode)), false);
+    }
+
+    assert.equal(isPermanentRefusal(new HttpRequestError(new Error('offline'))), false);
   });
 
   it('calculates capped exponential delays with full jitter', () => {

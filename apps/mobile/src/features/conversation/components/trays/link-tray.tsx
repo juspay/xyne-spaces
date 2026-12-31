@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, type ReactElement } from 'react';
-import { Platform, type TextInput } from 'react-native';
+import { Platform, type TextInputInstance } from 'react-native';
 
-import {
-  useChatInputActions,
-  useChatInputHandlers,
-  useChatInputPanelState,
-} from '@/src/components/input-composer';
+import { useChatInputActions, useChatInputPanelState } from '@/src/components/input-composer';
 import { normalizeHref } from '@/src/components/input-composer/input-composer-link-modal';
 
 import { FIND_ANDROID_FOCUS_DELAY_MS } from '../../constants/conversation';
@@ -24,12 +20,11 @@ export function LinkTray(): ReactElement | null {
  * "+" tray's card. Add sets the link over the selection, as the modal's Apply does.
  */
 function LinkTrayCard(): ReactElement {
-  const { inputRef } = useChatInputHandlers();
   const { linkModal } = useChatInputPanelState();
-  const { closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
+  const { applyLink, closeLinkModal, setLinkModalText, setLinkModalUrl } = useChatInputActions();
   const { motion, dismiss } = useTrayClose(closeLinkModal, { hidesKeyboard: true });
-  const textRef = useRef<TextInput>(null);
-  const urlRef = useRef<TextInput>(null);
+  const textRef = useRef<TextInputInstance>(null);
+  const urlRef = useRef<TextInputInstance>(null);
   const href = normalizeHref(linkModal.url);
   const canAdd = href.length > 0 && (linkModal.text.trim().length > 0 || !!linkModal.selection);
 
@@ -49,18 +44,9 @@ function LinkTrayCard(): ReactElement {
   const add = useCallback((): void => {
     const text = linkModal.text.trim() || href;
     if (!href || !text) return;
-    const start = linkModal.selection?.start ?? 0;
-    const end = linkModal.selection?.end ?? start;
-    inputRef.current?.setLink(start, end, text, href);
+    applyLink(text, href);
     dismiss();
-  }, [
-    dismiss,
-    href,
-    inputRef,
-    linkModal.selection?.end,
-    linkModal.selection?.start,
-    linkModal.text,
-  ]);
+  }, [applyLink, dismiss, href, linkModal.text]);
 
   return (
     <TrayCard

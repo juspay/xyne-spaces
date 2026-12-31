@@ -227,6 +227,18 @@ export type EditTarget = {
   applyToSeries: boolean;
 };
 
+/**
+ * Why an edit can't be saved as asked. Changing the whole series needs a repeat: with
+ * "Does not repeat" (or a saved rule the form can't read) there is none, and saving only
+ * this call instead would leave the change, a removed guest say, off every other call.
+ */
+export function editProblem(form: ScheduleForm, target: EditTarget): string | null {
+  if (target.applyToSeries && target.seriesId && !form.repeat) {
+    return 'Choose how the series repeats, or apply this to only this call';
+  }
+  return null;
+}
+
 /** What saving an edit sends: to one call, or to its series. */
 export type EditSubmission =
   | { kind: 'call'; id: string; request: UpdateScheduleCallRequest }
@@ -256,7 +268,9 @@ export function editRequest(
     ringNotification: form.ring ? null : CallRingNotification.DISABLED,
   };
 
-  if (target.applyToSeries && target.seriesId && form.repeat) {
+  if (target.applyToSeries && target.seriesId) {
+    // `editProblem` stops this first; never fall back to saving only this call.
+    if (!form.repeat) throw new Error('A series edit needs a repeat');
     return {
       kind: 'series',
       id: target.seriesId,

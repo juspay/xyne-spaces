@@ -12,12 +12,18 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
+ * A `.` or `..` in the path, plain or encoded: an id put in the path can then pick another route.
+ * A character below a space, or spaces at the end, can hide one, as URL parsers drop them.
+ */
+const DOT_SEGMENT = /[^ -\uffff]|[\\/](?:\.|%2e){1,2}(?=[\\/ ]|$)/i;
+
+/**
  * Returns true only for destinations that are allowed to receive app transport
  * credentials and/or the device client certificate.
  *
- * The API origin is compared as an exact origin (scheme, host and port). Local
- * development may use an arbitrary loopback port, but never a non-loopback
- * cleartext host. Paths, queries and fragments do not change the decision.
+ * The API origin is compared as an exact origin (scheme, host and port). Any
+ * loopback port is allowed too, but only while the API itself is on loopback
+ * (local development); never a non-loopback cleartext host. Queries and fragments do not change the decision.
  */
 export function isApprovedTransportDestination(url: string, expectedApiOrigin: string): boolean {
   const parsedUrl = parseUrl(url);
@@ -25,12 +31,17 @@ export function isApprovedTransportDestination(url: string, expectedApiOrigin: s
     return false;
   }
 
-  if (isLoopbackHost(parsedUrl.hostname)) {
-    return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+  if (DOT_SEGMENT.test(url.split(/[?#]/, 1)[0] ?? '')) {
+    return false;
   }
 
   const apiOrigin = parseUrl(expectedApiOrigin);
-  return apiOrigin !== null && parsedUrl.origin === apiOrigin.origin;
+  if (!apiOrigin) return false;
+  if (isLoopbackHost(parsedUrl.hostname) && isLoopbackHost(apiOrigin.hostname)) {
+    return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+  }
+
+  return parsedUrl.origin === apiOrigin.origin;
 }
 
 /**
@@ -43,16 +54,13 @@ export function isApprovedWebSocketDestination(url: string, expectedApiOrigin: s
     return false;
   }
 
-  if (isLoopbackHost(parsedUrl.hostname)) {
+  const apiOrigin = parseUrl(expectedApiOrigin);
+  if (!apiOrigin) return false;
+  if (isLoopbackHost(parsedUrl.hostname) && isLoopbackHost(apiOrigin.hostname)) {
     return parsedUrl.protocol === 'ws:' || parsedUrl.protocol === 'wss:';
   }
 
-  if (parsedUrl.protocol !== 'wss:') {
-    return false;
-  }
-
-  const apiOrigin = parseUrl(expectedApiOrigin);
-  if (!apiOrigin || apiOrigin.protocol !== 'https:') {
+  if (parsedUrl.protocol !== 'wss:' || apiOrigin.protocol !== 'https:') {
     return false;
   }
 

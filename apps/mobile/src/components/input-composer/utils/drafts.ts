@@ -1,4 +1,5 @@
 import { stateMachineActor } from '@xyne/shared/machines';
+import { getSyncStorage } from '@xyne/shared/platform';
 import { stripHtmlTags } from '@/src/utils/htmlText';
 
 /**
@@ -12,7 +13,7 @@ import { stripHtmlTags } from '@/src/utils/htmlText';
  *
  * The exported API (getDraft / setDraft / clearDraft) is intentionally
  * unchanged so callers (`useComposerDraft`, `input-composer-root`,
- * `useComposerEditBaseline`, `ChatChannelScreen`, `useDmListSwipeActions`)
+ * `useComposerEditBaseline`, `ChatChannelScreen`)
  * need no edits.
  */
 type DraftPayload = {
@@ -39,6 +40,48 @@ export const unmarkDraftCleared = (id: string): void => {
   clearedDraftLookupIds.delete(id);
 };
 
+/**
+ * What is known of a composer's local draft, stored so it outlives the app like the draft does:
+ * - `edited`: changed, cleared or sent here, and not saved since. Only these may change the synced
+ *   draft on leaving: any other text may be older than another device's.
+ * - `synced`: the server had this text, so once its draft is gone it was sent or deleted elsewhere.
+ * - nothing: never saved, or no answer from the server yet.
+ */
+const draftSyncKey = (id: string): string => `xyne-draft-sync:${id}`;
+
+const getDraftSync = (id: string): string | null => getSyncStorage().getItem(draftSyncKey(id));
+
+export const isDraftEdited = (id: string): boolean => getDraftSync(id) === 'edited';
+
+export const isDraftSynced = (id: string): boolean => getDraftSync(id) === 'synced';
+
+export const markDraftEdited = (id: string): void => {
+  if (!isDraftEdited(id)) getSyncStorage().setItem(draftSyncKey(id), 'edited');
+};
+
+/** Does nothing to a draft edited since: that text is not what the server has. */
+export const markDraftSynced = (id: string): void => {
+  if (!isDraftEdited(id)) getSyncStorage().setItem(draftSyncKey(id), 'synced');
+};
+
+export const unmarkDraftSync = (id: string): void => {
+  getSyncStorage().removeItem(draftSyncKey(id));
+};
+
+/**
+ * Whether a composer's draft had files when last seen. They live only in the synced draft, so while
+ * that has not loaded, as when the app opens offline, this is all that says they exist.
+ */
+const draftFilesKey = (id: string): string => `xyne-draft-files:${id}`;
+
+export const hasDraftFiles = (id: string): boolean =>
+  getSyncStorage().getItem(draftFilesKey(id)) !== null;
+
+export const setDraftHasFiles = (id: string, hasFiles: boolean): void => {
+  if (hasFiles) getSyncStorage().setItem(draftFilesKey(id), '1');
+  else getSyncStorage().removeItem(draftFilesKey(id));
+};
+
 /** Drop cached composer text when Zero has no draft and the user has not typed this visit. */
 export const shouldClearLocalDraftForRemoteDelete = ({
   remoteQueryComplete,
@@ -51,7 +94,7 @@ export const shouldClearLocalDraftForRemoteDelete = ({
   hasRemoteDraft: boolean;
   composerDirty: boolean;
   localEmpty: boolean;
-  /** False on a fresh mount — local MMKV drafts must survive app kill before Zero flush. */
+  /** False for text the server never had: local MMKV drafts must survive app kill before Zero flush. */
   hasAppliedRemoteDraft: boolean;
 }): boolean =>
   remoteQueryComplete && !hasRemoteDraft && !composerDirty && !localEmpty && hasAppliedRemoteDraft;
@@ -133,6 +176,54 @@ export const setDraft = (id: string, draft: DraftPayload): void => {
 export const clearDraft = (id: string): void => {
   clearedDraftLookupIds.add(id);
   stateMachineActor.send({ type: 'REMOVE_DRAFT', lookupId: id });
+};
+
+/** Puts one person's drafts in place of another's. */
+export const replaceDrafts = (drafts: Record<string, DraftPayload>): void => {
+  Object.keys(stateMachineActor.getSnapshot().context.drafts).forEach(clearDraft);
+  clearedDraftLookupIds.clear();
+  Object.entries(drafts).forEach(([id, draft]) => setDraft(id, draft));
+};
+
+/** Drops a draft with what is noted about it, not as "cleared by the user" (clearDraft). */
+export const discardDraft = (id: string): void => {
+  stateMachineActor.send({ type: 'REMOVE_DRAFT', lookupId: id });
+  unmarkDraftSync(id);
+  setDraftHasFiles(id, false);
+};
+
+/**
+ * The new-DM drawer's box saves under a one-off id (a UUID) that nothing opens again, as there is no
+ * chat yet. Every other box's id is a chat's or thread's (cuid, with `:threadId`), never a UUID.
+ */
+const NEW_DM_DRAFT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const isNewDmDraftId = (id: string): boolean => NEW_DM_DRAFT_ID.test(id);
+
+/** Text typed in a new DM and never sent, left by a drawer the app closed without its own cleanup. */
+export const discardNewDmDrafts = (): void => {
+  Object.keys(stateMachineActor.getSnapshot().context.drafts)
+    .filter(isNewDmDraftId)
+    .forEach(discardDraft);
+};
+
+/** Text typed here that the server does not have yet. */
+export const hasUnsavedDraft = (id: string): boolean =>
+  isDraftEdited(id) && !isDraftEmpty(getDraft(id));
+
+/** Takes over a draft the server has, unless newer text typed here still waits to be saved. */
+export const adoptSyncedDraft = (id: string, draft: DraftPayload): void => {
+  if (hasUnsavedDraft(id)) return;
+  unmarkDraftSync(id);
+  setDraft(id, draft);
+  markDraftSynced(id);
+};
+
+/** Drops a draft that was sent or deleted outside its composer, so the next one to sync in shows. */
+export const forgetDraft = (id: string): void => {
+  clearDraft(id);
+  unmarkDraftCleared(id);
+  unmarkDraftSync(id);
 };
 
 /** Production `draftMessages.delete` only accepts origin `user` or null. Twin throws. */

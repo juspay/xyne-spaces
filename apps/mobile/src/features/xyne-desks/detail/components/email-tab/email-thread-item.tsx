@@ -151,7 +151,7 @@ export const EmailThreadItem = memo(function EmailThreadItem({
 
       {/* Body starts at the left card edge — no avatar column indent */}
       <View className='px-3 pb-4'>
-        <EmailBody body={email.body} />
+        <EmailBody body={email.body} type={email.type} />
         <EmailAttachmentsRow
           attachments={email.attachments ?? []}
           body={email.body}

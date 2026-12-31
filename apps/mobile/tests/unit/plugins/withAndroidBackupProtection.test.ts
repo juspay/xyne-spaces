@@ -40,11 +40,13 @@ describe('Android backup protection config plugin', () => {
       assert.match(rules, /domain="sharedpref" path="SecureStore\.xml"/);
       assert.match(rules, /domain="sharedpref" path="XyneAuthContext\.xml"/);
       assert.match(rules, /domain="sharedpref" path="CallNotificationData\.xml"/);
-      assert.doesNotMatch(rules, /MMKV|AsyncStorage|mtls_enrollment_prefs/);
+      for (const domain of ['root', 'file', 'database', 'sharedpref', 'external']) {
+        assert.ok(rules.includes(`<exclude domain="${domain}" path="."/>`));
+      }
     }
     assert.equal(await plugin.countActiveSharedPrefExcludes(legacyRules, 'SecureStore.xml'), 1);
     assert.equal(await plugin.countActiveSharedPrefExcludes(extractionRules, 'SecureStore.xml'), 2);
-    assert.equal((extractionRules.match(/<exclude /g) ?? []).length, 6);
+    assert.equal((extractionRules.match(/<exclude /g) ?? []).length, 16);
   });
 
   it('preserves allowBackup and writes both platform rule references', () => {
@@ -96,6 +98,7 @@ describe('Android backup protection config plugin', () => {
     assert.equal(await plugin.countActiveSharedPrefExcludes(merged, 'XyneAuthContext.xml'), 1);
     assert.equal(await plugin.countActiveSharedPrefExcludes(merged, 'SecureStore.xml'), 1);
     assert.equal(await plugin.countActiveSharedPrefExcludes(merged, 'CallNotificationData.xml'), 1);
+    assert.match(merged, /<exclude domain="file" path="\."\s*\/>/);
     assert.equal(await plugin.mergeLegacyBackupRules(null), plugin.buildLegacyBackupRules());
   });
 

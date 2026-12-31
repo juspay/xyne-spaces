@@ -30,13 +30,14 @@ const StatusTag = ({
   enabled: boolean;
   risk: BuiltinBrowseItem['risk'];
 }): ReactElement => {
-  const fg = enabled || risk === 'read' ? '#34D399' : risk === 'write' ? '#FBBF24' : '#F87171';
+  const fg =
+    enabled || risk === 'read' ? '#34D399' : risk === 'destructive' ? '#F87171' : '#FBBF24';
   const bg =
     enabled || risk === 'read'
       ? 'rgba(16, 185, 129, 0.16)'
-      : risk === 'write'
-        ? 'rgba(245, 158, 11, 0.16)'
-        : 'rgba(239, 68, 68, 0.16)';
+      : risk === 'destructive'
+        ? 'rgba(239, 68, 68, 0.16)'
+        : 'rgba(245, 158, 11, 0.16)';
   return (
     <View className='rounded-full px-1.5 py-0.5' style={{ backgroundColor: bg }}>
       <Text className='text-[11px] font-medium' style={{ color: fg }}>

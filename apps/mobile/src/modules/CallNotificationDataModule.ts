@@ -4,6 +4,8 @@ interface NativeCallNotificationDataModule {
   getCallData?: () => Promise<CallNotificationData | null>;
   clearCallData?: () => Promise<void>;
   returnToKeyguardIfLockedAnsweredCall?: () => Promise<boolean>;
+  unlockForCallAction?: () => Promise<boolean>;
+  releaseLockScreenCover?: () => void;
   cacheCallerAvatars?: (filePathsByUserId: Record<string, string>) => void;
 }
 
@@ -69,6 +71,36 @@ export default {
     if (Platform.OS !== 'android' || !CallNotificationDataModule) return false;
     try {
       return (await CallNotificationDataModule.returnToKeyguardIfLockedAnsweredCall?.()) ?? false;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Android only: once the call screen is showing, takes down the cover that hid the app's last
+   * screen while a call answered from the lock screen was opening over it.
+   */
+  releaseLockScreenCover: (): void => {
+    if (Platform.OS !== 'android') return;
+    try {
+      CallNotificationDataModule?.releaseLockScreenCover?.();
+    } catch {
+      // A cover left up comes down at the next unlock.
+    }
+  },
+
+  /**
+   * Before a call screen action that reaches past the call itself (add people, participants,
+   * share link, chat): true at once when the phone is unlocked, else true only once the user
+   * unlocked it. Android only: an iPhone answers a locked call in its own call screen, and the
+   * app opens from there only after an unlock. Any failure is false, so the action stays shut.
+   */
+  unlockForCallAction: async (): Promise<boolean> => {
+    if (Platform.OS !== 'android') return true;
+    const unlock = CallNotificationDataModule?.unlockForCallAction;
+    if (!unlock) return true;
+    try {
+      return await unlock();
     } catch {
       return false;
     }

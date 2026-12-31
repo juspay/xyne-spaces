@@ -30,6 +30,7 @@ import { MentionIcon, TicketBadgeIcon, TurnUpLeftIcon } from '@/src/components/i
 import { ReactionEmojiDisplay } from '@/src/components/chat/message/reactions/reaction-emoji-display';
 import { navigateToMessage } from '@/src/components/activity/activity-v2-nav';
 import { shouldOpenActivityThread } from '@/src/components/activity/activity-v2-navigation-logic';
+import { linkRemoteImages } from '@/src/utils/markdownNativePreparation';
 import { isSafeExternalUrl } from '@/src/utils/webViewSecurity';
 import {
   createChatOpenIntent,
@@ -414,7 +415,7 @@ const ActivityItem = ({ activity }: ActivityItemProps) => {
                 </Text>
               ) : (
                 <EnrichedMarkdownText
-                  markdown={truncateMarkdown(markdown, 2)}
+                  markdown={linkRemoteImages(truncateMarkdown(markdown, 2))}
                   markdownStyle={activityItemMarkdownStyle({ isUnread, theme: markdownTheme })}
                   containerStyle={{ maxWidth: '100%' }}
                   md4cFlags={{ underline: true, latexMath: false }}

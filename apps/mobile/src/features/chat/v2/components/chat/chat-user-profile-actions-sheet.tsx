@@ -13,15 +13,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useRouter } from 'expo-router';
-import {
-  Alert,
-  BackHandler,
-  InteractionManager,
-  Platform,
-  Pressable,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, BackHandler, Platform, Pressable, Text, View } from 'react-native';
 import { BottomSheetView } from '@gorhom/bottom-sheet';
 import { Info, MessageSquare, Phone } from 'lucide-react-native';
 import { useCSSVariable, useUniwind } from 'uniwind';
@@ -37,6 +29,7 @@ import { useZero } from '@/src/hooks/useZero';
 import { ChannelService } from '@/src/services/ChannelService';
 import { cn } from '@/src/utils/cn';
 import { useBubbleAccent } from '@/src/theme/useBubbleAccent';
+import { deferToNextTask, type DeferredTask } from '@/src/utils/deferToNextTask';
 
 type ChatUserProfileActionsTarget = {
   userId: string;
@@ -218,9 +211,7 @@ const MountedChatUserProfileActionsSheet = ({
 const ChatUserProfileActionsSheetHost = memo(
   forwardRef<SheetHostRef>(function ChatUserProfileActionsSheetHost(_, ref): ReactElement | null {
     const [target, setTarget] = useState<ChatUserProfileActionsTarget | null>(null);
-    const pendingOpenRef = useRef<ReturnType<
-      typeof InteractionManager.runAfterInteractions
-    > | null>(null);
+    const pendingOpenRef = useRef<DeferredTask | null>(null);
 
     const closeSheet = useCallback((): void => {
       pendingOpenRef.current?.cancel();
@@ -250,7 +241,7 @@ const ChatUserProfileActionsSheetHost = memo(
         open: (nextTarget: ChatUserProfileActionsTarget): void => {
           if (!nextTarget.userId) return;
           pendingOpenRef.current?.cancel();
-          pendingOpenRef.current = InteractionManager.runAfterInteractions(() => {
+          pendingOpenRef.current = deferToNextTask(() => {
             pendingOpenRef.current = null;
             setTarget(nextTarget);
           });

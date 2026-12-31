@@ -1,9 +1,10 @@
-import { type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { StyleSheet, View, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
+import { ErrorState } from '@/src/components/attachments-viewer/pages/file-page';
 import { useMtlsImage } from '@/src/hooks/useMtlsImage';
 import type { AttachmentsViewerItem } from '@/src/machines/attachmentsMachine';
 
@@ -17,7 +18,8 @@ const MAX_SCALE = 5;
 const DOUBLE_TAP_SCALE = 2.5;
 
 const ImagePage = ({ attachment }: ImagePageProps): ReactElement => {
-  const { uri, isLoading } = useMtlsImage(attachment.id);
+  const { uri, isLoading, error, refetch } = useMtlsImage(attachment.id);
+  const [isUnreadable, setIsUnreadable] = useState(false);
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
 
   const scale = useSharedValue(1);
@@ -150,6 +152,13 @@ const ImagePage = ({ attachment }: ImagePageProps): ReactElement => {
     ],
   }));
 
+  if (isUnreadable) {
+    return (
+      <ErrorState message='This picture can’t be shown here. Use the download button to save it.' />
+    );
+  }
+  if (error && !uri) return <ErrorState message={error.message} onRetry={refetch} />;
+
   return (
     <GestureDetector gesture={composedGesture}>
       <Animated.View
@@ -164,6 +173,7 @@ const ImagePage = ({ attachment }: ImagePageProps): ReactElement => {
             contentFit='contain'
             cachePolicy='memory-disk'
             recyclingKey={attachment.id}
+            onError={() => setIsUnreadable(true)}
           />
         )}
         {isLoading && (

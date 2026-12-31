@@ -2,6 +2,8 @@ package net.juspay.xynespaces.webview
 
 import android.util.Log
 import android.webkit.ClientCertRequest
+import android.webkit.WebStorage
+import android.webkit.WebView
 import com.facebook.react.bridge.*
 import com.facebook.react.module.annotations.ReactModule
 import com.reactnativecommunity.webview.RNCWebChromeClient
@@ -117,6 +119,23 @@ class MtlsWebViewModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun isMtlsEnabled(promise: Promise) {
         promise.resolve(isConfigured)
+    }
+
+    /** What the dashboard's pages saved on the phone. Cookies are cleared separately. */
+    @ReactMethod
+    fun clearWebsiteData(promise: Promise) {
+        UiThreadUtil.runOnUiThread {
+            try {
+                WebStorage.getInstance().deleteAllData()
+                WebView(reactApplicationContext).apply {
+                    clearCache(true)
+                    destroy()
+                }
+                promise.resolve(null)
+            } catch (e: Exception) {
+                promise.reject("CLEAR_WEBSITE_DATA_ERROR", e)
+            }
+        }
     }
 }
 

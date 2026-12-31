@@ -8,6 +8,7 @@ import { betaFlags } from '@/src/features/beta-flags';
 import {
   FLAGS,
   applyFlagChanges,
+  isHiddenFlag,
   parentFlag,
   setFlag,
   storedFlag,
@@ -15,7 +16,7 @@ import {
 } from '@/src/flags';
 import { haptics } from '@/src/utils/haptics';
 
-const flags = betaFlags();
+const flags = betaFlags().filter(flag => !isHiddenFlag(flag.key));
 
 export default function BetaSettingsScreen(): ReactElement {
   const sectionBg = useCSSVariable('--color-settings-section-bg') as string;
@@ -42,8 +43,8 @@ export default function BetaSettingsScreen(): ReactElement {
   return (
     <SettingsScreen title='Beta'>
       <Text className='px-1 pb-2 pt-6 text-[13px]' style={{ color: description }}>
-        Unfinished work, off by default. Changing {FLAGS['ui.shell'].label} restarts the app screen;
-        the others apply in place.
+        Turn off {FLAGS['ui.shell'].label} to go back to the old design. This restarts the app
+        screen; the others apply in place.
       </Text>
 
       {flags.length === 0 ? (

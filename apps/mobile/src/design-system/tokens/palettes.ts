@@ -65,6 +65,14 @@ const DEFAULT: Palette = {
       'syntax-string': green[700],
       'syntax-function': blue[550],
       'syntax-type': orange[700],
+      'illustration-outline': neutral[350],
+      'illustration-detail': neutral[300],
+      'illustration-grain': neutral[300],
+      'illustration-face': neutral[0],
+      'illustration-wall': neutral[50],
+      'illustration-recess': neutral[100],
+      /** Unused: the light page draws no halo. */
+      'illustration-glow': neutral[0],
     },
     shadows: {
       surface: '0px 1px 2px 0px rgba(0, 0, 0, 0.06), 0px 1px 1px 0px rgba(0, 0, 0, 0.04)',
@@ -117,6 +125,13 @@ const DEFAULT: Palette = {
       'syntax-string': green[300],
       'syntax-function': blue[300],
       'syntax-type': orange[300],
+      'illustration-outline': neutral[450],
+      'illustration-detail': neutral[650],
+      'illustration-grain': neutral[600],
+      'illustration-face': neutral[925],
+      'illustration-wall': neutral[950],
+      'illustration-recess': neutral[950],
+      'illustration-glow': neutral[350],
     },
     shadows: {
       // A drop shadow barely shows on a dark page; a faint light edge does the job.

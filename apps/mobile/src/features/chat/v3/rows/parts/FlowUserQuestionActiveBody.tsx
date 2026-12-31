@@ -1,5 +1,5 @@
 import { type ReactElement, type RefObject } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View, type TextInputInstance } from 'react-native';
 
 import type { FlowCardQuestionOptionColors } from './FlowCard';
 import {
@@ -19,8 +19,8 @@ type FlowUserQuestionActiveBodyProps = {
   isSubmitting: boolean;
   showSomethingElse: boolean;
   colors: FlowCardQuestionOptionColors;
-  somethingElseInputRef: RefObject<TextInput | null>;
-  openEndedInputRef: RefObject<TextInput | null>;
+  somethingElseInputRef: RefObject<TextInputInstance | null>;
+  openEndedInputRef: RefObject<TextInputInstance | null>;
   onPrepareFocus: () => void;
   onAnswersChange: (answers: Record<string, string | string[]>) => void;
   onNotesChange: (notes: Record<string, string>) => void;

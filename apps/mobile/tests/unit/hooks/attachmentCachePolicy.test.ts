@@ -5,14 +5,27 @@ import {
   buildAttachmentCacheRelativePath,
   buildAttachmentInflightKey,
   buildAttachmentResourceUrl,
+  buildPictureCacheRelativePath,
   createAttachmentCacheScope,
   encodeCachePathSegment,
+  isLargeImage,
   isSameAttachmentCacheScope,
   isValidAttachmentId,
 } from '@/src/hooks/attachmentCachePolicy';
 
 const NONCE_A = '11111111-1111-4111-8111-111111111111';
 const NONCE_B = '22222222-2222-4222-8222-222222222222';
+
+describe('pictures that wait for a tap', () => {
+  it('holds back only a picture known to be over the limit', () => {
+    const limit = 25 * 1024 * 1024;
+    assert.equal(isLargeImage(limit), false);
+    assert.equal(isLargeImage(limit + 1), true);
+    assert.equal(isLargeImage(0), false);
+    assert.equal(isLargeImage(undefined), false);
+    assert.equal(isLargeImage(null), false);
+  });
+});
 
 describe('attachment cache session isolation', () => {
   it('refuses a cache scope without user, workspace, nonce, or a valid generation', () => {
@@ -100,6 +113,21 @@ describe('attachment cache session isolation', () => {
     assert.notEqual(inflightA, buildAttachmentInflightKey(collidingUser, 'att-1', 'invoice.pdf'));
     assert.notEqual(inflightA, buildAttachmentInflightKey(userB, 'att-1', 'invoice.pdf'));
     assert.equal(JSON.parse(inflightA)[4], 'att-1');
+  });
+
+  it('keeps pictures by member and workspace, and across sessions', () => {
+    const pathOf = (userId: string, workspaceId: string, generation: number): string | null =>
+      buildPictureCacheRelativePath(
+        createAttachmentCacheScope(userId, workspaceId, generation, NONCE_A)!,
+        'images',
+        'att-1',
+      );
+    assert.equal(pathOf('user-a', 'ws-1', 3), `user-a/ws-1/${NONCE_A}/images/att-1.jpg`);
+    assert.equal(pathOf('user-a', 'ws-1', 0), pathOf('user-a', 'ws-1', 3));
+    assert.notEqual(pathOf('user-b', 'ws-1', 3), pathOf('user-a', 'ws-1', 3));
+    assert.notEqual(pathOf('user-a', 'ws-2', 3), pathOf('user-a', 'ws-1', 3));
+    const scope = createAttachmentCacheScope('user-a', 'ws-1', 0, NONCE_A)!;
+    assert.equal(buildPictureCacheRelativePath(scope, 'images', '../secret'), null);
   });
 
   it('treats a replaced account as a different cache scope', () => {

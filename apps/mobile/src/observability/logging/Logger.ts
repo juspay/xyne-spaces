@@ -6,7 +6,6 @@ import { meetsMinimumLevel } from './logLevels';
 import { normalizeLogFields } from './normalizeLogFields';
 import { redactLogFields } from './redactLogFields';
 import type { LogContextStore } from './context/LogContextStore';
-import { attachRemoteOnlyLogFields } from './remote/remoteOnlyLogFields';
 
 type LogEventName<TEventMap extends LogEventMap> = Extract<keyof TEventMap, string>;
 
@@ -22,8 +21,6 @@ export type LoggerOptions = Readonly<{
   minimumLevel: LogLevel;
   context?: LogFields;
   contextStore?: LogContextStore;
-  /** Keep email out of LogEntry.fields and attach it only in the remote serializer. */
-  includeEmailInRemoteRecords?: boolean;
 }>;
 
 export class Logger<TEventMap extends LogEventMap> {
@@ -32,7 +29,6 @@ export class Logger<TEventMap extends LogEventMap> {
   private readonly minimumLevel: LogLevel;
   private readonly context: NormalizedLogFields;
   private readonly contextStore: LogContextStore | undefined;
-  private readonly includeEmailInRemoteRecords: boolean;
 
   constructor(options: LoggerOptions) {
     this.transports = [...options.transports];
@@ -40,7 +36,6 @@ export class Logger<TEventMap extends LogEventMap> {
     this.minimumLevel = options.minimumLevel;
     this.context = normalizeLogFields(options.context ?? {});
     this.contextStore = options.contextStore;
-    this.includeEmailInRemoteRecords = options.includeEmailInRemoteRecords ?? false;
   }
 
   withContext(context: LogFields): Logger<TEventMap> {
@@ -55,7 +50,6 @@ export class Logger<TEventMap extends LogEventMap> {
         ...normalizedContext,
       },
       ...(this.contextStore !== undefined ? { contextStore: this.contextStore } : {}),
-      includeEmailInRemoteRecords: this.includeEmailInRemoteRecords,
     });
   }
 
@@ -106,11 +100,6 @@ export class Logger<TEventMap extends LogEventMap> {
     const redactedFields = redactLogFields(combinedFields);
 
     const entry = createLogEntry(level, event, redactedFields, occurredAt);
-    const email = contextSnapshot['email'];
-    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
-    if (this.includeEmailInRemoteRecords && normalizedEmail.length > 0) {
-      attachRemoteOnlyLogFields(entry, { email: normalizedEmail });
-    }
 
     for (const transport of this.transports) {
       try {

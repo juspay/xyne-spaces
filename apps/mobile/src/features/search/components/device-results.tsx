@@ -8,20 +8,21 @@ import { cssVar } from '@/src/design-system';
 import { ListEmpty } from '@/src/features/conversation/components/channel-lists/list-empty';
 import { PersonFace } from '@/src/features/conversation/components/person-face';
 import type { SearchNavigation } from '@/src/features/global-search/hooks/use-search-navigation';
-import type { SearchPersonItem } from '@/src/features/global-search/types';
-import { HashGlyph, LockGlyph, SearchGlyph } from '@/src/ui/icons';
+import type { SearchGroupDmItem, SearchPersonItem } from '@/src/features/global-search/types';
+import { Avatar } from '@/src/ui';
+import { HashGlyph, LockGlyph } from '@/src/ui/icons';
 import { DM_BADGE_PADDING_X, DM_BADGE_SIZE } from '@/src/features/dms/constants';
 
 import type { DeviceChannel, DeviceResults } from '../hooks/use-device-search';
 
 import { LineDetail, SEARCH_LINE, SearchLine } from './search-line';
-import { EmptyRoom } from './server-results';
 
 const FACE_SIZE = SEARCH_LINE.picture;
 const TILE_ICON_SIZE = 24;
 
 type Row =
   | { kind: 'person'; key: string; person: SearchPersonItem }
+  | { kind: 'group'; key: string; group: SearchGroupDmItem }
   | { kind: 'channel'; key: string; channel: DeviceChannel };
 
 export type DeviceResultsMode = 'people' | 'channels';
@@ -36,12 +37,23 @@ type DeviceResultsListProps = {
 
 function toRows(results: DeviceResults, mode: DeviceResultsMode): Row[] {
   return mode === 'people'
-    ? results.people.map(person => ({ kind: 'person', key: `person:${person.id}`, person }))
+    ? [
+        ...results.people.map((person): Row => ({
+          kind: 'person',
+          key: `person:${person.id}`,
+          person,
+        })),
+        ...results.groupDms.map((group): Row => ({
+          kind: 'group',
+          key: `group:${group.id}`,
+          group,
+        })),
+      ]
     : results.channels.map(channel => ({ kind: 'channel', key: `channel:${channel.id}`, channel }));
 }
 
 /**
- * People or channels found on the device: everyone, or every channel, until
+ * People and their groups, or channels, found on the device: everyone, or every channel, until
  * something is typed. The list scrolls under the floating top row and tabs.
  */
 export function DeviceResultsList({
@@ -54,26 +66,26 @@ export function DeviceResultsList({
   const { bottom } = useSafeAreaInsets();
   const rows = useMemo(() => toRows(results, mode), [mode, results]);
 
-  const { openPerson, openChannel } = navigation;
+  const { openPerson, openGroupDm, openChannel } = navigation;
   const renderItem = useCallback(
     ({ item }: { item: Row }): ReactElement =>
       item.kind === 'person' ? (
         <PersonRow person={item.person} onOpen={openPerson} />
+      ) : item.kind === 'group' ? (
+        <GroupRow group={item.group} onOpen={openGroupDm} />
       ) : (
         <ChannelRow channel={item.channel} onOpen={openChannel} />
       ),
-    [openChannel, openPerson],
+    [openChannel, openGroupDm, openPerson],
   );
 
   const empty =
     query.trim() === '' ? null : (
-      <EmptyRoom>
-        <ListEmpty
-          icon={SearchGlyph}
-          title={mode === 'people' ? 'No people' : 'No channels'}
-          body={`Nothing on this device matches "${query.trim()}".`}
-        />
-      </EmptyRoom>
+      <ListEmpty
+        illustration='searchNone'
+        title={mode === 'people' ? 'No people or groups' : 'No channels'}
+        body={`Nothing on this device matches "${query.trim()}".`}
+      />
     );
 
   return (
@@ -119,6 +131,30 @@ const PersonRow = memo(function PersonRow({
       onPress={() => onOpen(person)}
     >
       {person.subtitle ? <LineDetail>{person.subtitle}</LineDetail> : null}
+    </SearchLine>
+  );
+});
+
+const GroupRow = memo(function GroupRow({
+  group,
+  onOpen,
+}: {
+  group: SearchGroupDmItem;
+  onOpen: (group: SearchGroupDmItem) => void;
+}): ReactElement {
+  return (
+    <SearchLine
+      picture={
+        <Avatar
+          userIds={group.avatarUserIds}
+          memberCount={group.avatarUserIds.length + 1}
+          size={FACE_SIZE}
+        />
+      }
+      title={group.title}
+      onPress={() => onOpen(group)}
+    >
+      <LineDetail>Group</LineDetail>
     </SearchLine>
   );
 });

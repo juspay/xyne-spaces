@@ -1,13 +1,19 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { Directory, File, Paths } from 'expo-file-system';
 
 import { API_BASE_URL } from '@/src/config';
 import {
   cacheMtlsRemoteFile,
+  deleteCacheDirectory,
   discardCachedFile,
   isPermanentDownloadMiss,
 } from '@/src/utils/mtlsDiskCache';
 import { buildAttachmentResourceUrl, isValidAttachmentId } from '@/src/hooks/attachmentCachePolicy';
+import {
+  AttachmentSessionUnavailableError,
+  PICTURE_CACHE_DIRECTORY,
+  deleteOpenedAttachment,
+  pictureCacheFile,
+} from '@/src/hooks/useMtlsAttachmentFile';
 import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
 
 export type MediaPreviewKind = 'image' | 'video';
@@ -47,12 +53,6 @@ let nextRequestId = 0;
 
 const getPreviewKey = (attachmentId: string, kind: MediaPreviewKind): string =>
   `${kind}:${attachmentId}`;
-
-/** Each session gets its own folder, so a late write can never land in the next session's cache. */
-const getPreviewFile = (attachmentId: string, kind: MediaPreviewKind, generation: number): File => {
-  const directory = kind === 'video' ? 'thumbnails' : 'images';
-  return new File(Paths.cache, `${directory}/g${generation}/${attachmentId}.jpg`);
-};
 
 // Match dashboard MessageAttachment: images use /download (there is no server thumb).
 // Videos use /thumbnail only when the backend actually has one.
@@ -96,8 +96,8 @@ export const invalidateMediaPreview = (
 };
 
 /**
- * Clear the in-memory media-preview snapshots and queue state, and delete the on-disk
- * thumbnail/image cache directories. Call on sign-out so one user's media doesn't persist
+ * Clear the in-memory media-preview snapshots and queue state, and delete every saved picture and
+ * thumbnail. Call on sign-out and on a workspace switch so one user's media doesn't persist
  * (RAM + FS) into the next session. Module-level Maps otherwise grow for the process lifetime.
  */
 export const clearMediaPreviewCache = async (): Promise<void> => {
@@ -107,15 +107,23 @@ export const clearMediaPreviewCache = async (): Promise<void> => {
   inflightRequestIds.clear();
   queue.length = 0;
   activeRequestIds.clear();
-  for (const name of ['thumbnails', 'images'] as const) {
-    const dir = new Directory(Paths.cache, name);
-    if (!dir.exists) continue;
-    try {
-      dir.delete();
-    } catch {
-      // Best-effort sign-out cleanup.
-    }
+  deleteCacheDirectory(PICTURE_CACHE_DIRECTORY);
+};
+
+/** Deletes every saved file of an attachment that no longer exists. */
+export const forgetAttachmentFiles = (attachmentId: string): void => {
+  for (const kind of ['image', 'video'] as const) {
+    const key = getPreviewKey(attachmentId, kind);
+    // A download still running no longer owns its result.
+    inflightRequestIds.delete(key);
+    snapshotGenerations.delete(key);
+    if (snapshots.delete(key)) emit(key);
   }
+  for (const kind of ['images', 'thumbnails'] as const) {
+    const file = pictureCacheFile(kind, attachmentId);
+    if (file) discardCachedFile(file.uri);
+  }
+  deleteOpenedAttachment(attachmentId);
 };
 
 const fetchPreview = async (
@@ -128,8 +136,13 @@ const fetchPreview = async (
   if (getAuthSessionGeneration() !== generation) {
     throw new Error('Attachment download is no longer valid for this session.');
   }
-  const localPath = getPreviewFile(attachmentId, kind, generation).uri;
-  const uri = await cacheMtlsRemoteFile({ url: getPreviewUrl(attachmentId, kind), localPath });
+  // The same file the photo viewer opens, so a picture seen in the chat isn't downloaded again.
+  const file = pictureCacheFile(kind === 'video' ? 'thumbnails' : 'images', attachmentId);
+  if (!file) throw new AttachmentSessionUnavailableError();
+  const uri = await cacheMtlsRemoteFile({
+    url: getPreviewUrl(attachmentId, kind),
+    localPath: file.uri,
+  });
   if (getAuthSessionGeneration() !== generation) {
     discardCachedFile(uri);
     throw new Error('Attachment download is no longer valid for this session.');

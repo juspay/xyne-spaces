@@ -1,5 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputInstance,
+} from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -167,7 +175,7 @@ export const TicketsAssigneeFilterOverlay = memo(function TicketsAssigneeFilterO
   onClose,
   onApply,
 }: TicketsAssigneeFilterOverlayProps) {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const insets = useSafeAreaInsets();
   const { topSafeHeight, headerHeight } = useHeaderHeight();
   const { accentBg: saveBg, accentFg: saveFg } = useBubbleAccent();

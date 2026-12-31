@@ -15,8 +15,9 @@
 //
 //  Which kind is decided by whether the device has an Enclave, never by a failure: an Enclave key
 //  that cannot be made or used fails the call loudly (and is retried), it is never replaced by a
-//  Keychain key. All are Keychain items in an access group of their own (not the one the
-//  notification extension shares), usable after the first unlock since boot, never in backups
+//  Keychain key. All are Keychain items in an access group of their own, shared only with the
+//  notification extension, which reads them to open message previews (TransitPreview.swift).
+//  They are usable after the first unlock since boot, never in backups
 //  and never moved to another phone; the Enclave keys themselves are usable on the same terms. A
 //  public key changes only when its key is broken or cleared. Only public keys and ECDH results
 //  leave this module.
@@ -136,6 +137,142 @@ class TransitKeyModule: NSObject {
       } catch {
         Self.fail(reject, error)
       }
+    }
+  }
+
+  /// Decrypts a downloaded file container (@xyne/shared file-container.ts) into `destinationPath`,
+  /// replacing what is there only once every chunk is verified. JS reads the header; this gets
+  /// its length, the chunk size and the base64 AES key.
+  @objc
+  func decryptFile(
+    _ containerPath: String,
+    destinationPath: String,
+    key: String,
+    headerLength: Double,
+    chunkSize: Double,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try Self.decryptContainer(
+          at: URL(fileURLWithPath: containerPath),
+          to: URL(fileURLWithPath: destinationPath),
+          key: SymmetricKey(data: Data(base64Encoded: key) ?? Data()),
+          headerLength: Int(headerLength),
+          chunkSize: Int(chunkSize)
+        )
+        resolve(nil)
+      } catch {
+        reject("FILE_DECRYPT_ERROR", "Could not decrypt the file: \(error)", error)
+      }
+    }
+  }
+
+  /// Encrypts a file for upload into a file container at `destinationPath`. JS makes the header
+  /// (base64) and deletes the container.
+  @objc
+  func encryptFile(
+    _ sourcePath: String,
+    destinationPath: String,
+    key: String,
+    header: String,
+    chunkSize: Double,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        try Self.encryptContainer(
+          from: URL(fileURLWithPath: sourcePath),
+          to: URL(fileURLWithPath: destinationPath),
+          key: SymmetricKey(data: Data(base64Encoded: key) ?? Data()),
+          header: Data(base64Encoded: header) ?? Data(),
+          chunkSize: Int(chunkSize)
+        )
+        resolve(nil)
+      } catch {
+        reject("FILE_ENCRYPT_ERROR", "Could not encrypt the file: \(error)", error)
+      }
+    }
+  }
+
+  // MARK: - Files
+
+  /// header | index u32 BE | last u8
+  private static func chunkAAD(_ header: Data, index: UInt32, last: Bool) -> Data {
+    var aad = header
+    withUnsafeBytes(of: index.bigEndian) { aad.append(contentsOf: $0) }
+    aad.append(last ? 1 : 0)
+    return aad
+  }
+
+  /// One chunk in memory at a time. An empty file is one empty chunk.
+  private static func encryptContainer(
+    from source: URL, to destination: URL, key: SymmetricKey, header: Data, chunkSize: Int
+  ) throws {
+    let input = try FileHandle(forReadingFrom: source)
+    defer { try? input.close() }
+    var remaining = Int(try input.seekToEnd())
+    try input.seek(toOffset: 0)
+
+    FileManager.default.createFile(atPath: destination.path, contents: nil)
+    let output = try FileHandle(forWritingTo: destination)
+    defer { try? output.close() }
+    try output.write(contentsOf: header)
+
+    var index: UInt32 = 0
+    repeat {
+      try autoreleasepool {
+        let length = min(remaining, chunkSize)
+        let plain = length == 0 ? Data() : try input.read(upToCount: length) ?? Data()
+        guard plain.count == length else { throw CocoaError(.fileReadCorruptFile) }
+        remaining -= length
+        let aad = chunkAAD(header, index: index, last: remaining == 0)
+        let box = try AES.GCM.seal(plain, using: key, authenticating: aad)
+        // iv (12) | ciphertext | tag (16)
+        try output.write(contentsOf: box.nonce + box.ciphertext + box.tag)
+      }
+      index += 1
+    } while remaining > 0
+    try output.close()
+  }
+
+  /// One chunk in memory at a time, so a long recording does not have to fit.
+  private static func decryptContainer(
+    at source: URL, to destination: URL, key: SymmetricKey, headerLength: Int, chunkSize: Int
+  ) throws {
+    let files = FileManager.default
+    let input = try FileHandle(forReadingFrom: source)
+    defer { try? input.close() }
+    var remaining = Int(try input.seekToEnd()) - headerLength
+    try input.seek(toOffset: 0)
+    let header = try input.read(upToCount: headerLength) ?? Data()
+
+    let part = destination.appendingPathExtension("part")
+    files.createFile(atPath: part.path, contents: nil)
+    defer { try? files.removeItem(at: part) }
+    let output = try FileHandle(forWritingTo: part)
+    defer { try? output.close() }
+
+    var index: UInt32 = 0
+    repeat {
+      try autoreleasepool {
+        // iv (12) | ciphertext | tag (16)
+        let record = try input.read(upToCount: min(remaining, chunkSize + 28)) ?? Data()
+        remaining -= record.count
+        let aad = chunkAAD(header, index: index, last: remaining == 0)
+        let box = try AES.GCM.SealedBox(combined: record)
+        try output.write(contentsOf: AES.GCM.open(box, using: key, authenticating: aad))
+      }
+      index += 1
+    } while remaining > 0
+    try output.close()
+
+    if files.fileExists(atPath: destination.path) {
+      _ = try files.replaceItemAt(destination, withItemAt: part)
+    } else {
+      try files.moveItem(at: part, to: destination)
     }
   }
 

@@ -20,12 +20,12 @@ export type TwinReplyDraftView = {
   clawCitations?: Array<{ toolCallId: string; citations: unknown[] }>;
   clawCitationIcons?: Record<string, string>;
   destinationKind: TwinDestinationKind;
-  destinationChannelName?: string;
-  destinationUserName?: string;
+  destinationChannelId?: string;
+  destinationUserId?: string;
   destinationReason?: string;
   sourceMessageId?: string;
+  senderId?: string;
   senderName?: string;
-  channelName?: string;
   agentSlug?: string;
   sessionId?: string;
   createdAt: number;
@@ -34,6 +34,7 @@ export type TwinReplyDraftView = {
 type TwinMetadata = Partial<Omit<TwinReplyDraftView, 'id' | 'channelId' | 'createdAt'>> & {
   createdAt?: number;
   conversationId?: string;
+  destinationConversationId?: string;
 };
 
 const TWIN_ACTIONS = new Set<string>(['react', 'reply', 'react_and_reply']);
@@ -67,6 +68,20 @@ const parseMetadata = (raw: unknown): TwinMetadata | null => {
   return null;
 };
 
+/** The backend (`targetOf` in twinReplyDelivery.ts) sends to the source chat when an id is missing. */
+const destinationKindOf = (meta: TwinMetadata): TwinDestinationKind => {
+  const {
+    destinationKind = 'origin_thread',
+    destinationChannelId,
+    destinationConversationId,
+  } = meta;
+  if (destinationKind === 'channel' && !destinationChannelId) return 'origin_channel';
+  if (destinationKind === 'thread' && !(destinationChannelId && destinationConversationId)) {
+    return 'origin_thread';
+  }
+  return destinationKind;
+};
+
 export const rowToTwinReplyDraftView = (row: DraftMessageRow): TwinReplyDraftView | null => {
   if (!isTwinDraftRow(row)) return null;
   const meta = parseMetadata(row.metadata);
@@ -95,17 +110,15 @@ export const rowToTwinReplyDraftView = (row: DraftMessageRow): TwinReplyDraftVie
     ...(meta.reasoning !== undefined ? { reasoning: meta.reasoning } : {}),
     ...(meta.clawCitations !== undefined ? { clawCitations: meta.clawCitations } : {}),
     ...(meta.clawCitationIcons !== undefined ? { clawCitationIcons: meta.clawCitationIcons } : {}),
-    destinationKind: meta.destinationKind ?? 'origin_thread',
-    ...(meta.destinationChannelName !== undefined
-      ? { destinationChannelName: meta.destinationChannelName }
+    destinationKind: destinationKindOf(meta),
+    ...(meta.destinationChannelId !== undefined
+      ? { destinationChannelId: meta.destinationChannelId }
       : {}),
-    ...(meta.destinationUserName !== undefined
-      ? { destinationUserName: meta.destinationUserName }
-      : {}),
+    ...(meta.destinationUserId !== undefined ? { destinationUserId: meta.destinationUserId } : {}),
     ...(meta.destinationReason !== undefined ? { destinationReason: meta.destinationReason } : {}),
     ...(sourceMessageId !== undefined ? { sourceMessageId } : {}),
+    ...(meta.senderId !== undefined ? { senderId: meta.senderId } : {}),
     ...(meta.senderName !== undefined ? { senderName: meta.senderName } : {}),
-    ...(meta.channelName !== undefined ? { channelName: meta.channelName } : {}),
     ...(meta.agentSlug !== undefined ? { agentSlug: meta.agentSlug } : {}),
     ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
     createdAt: typeof meta.createdAt === 'number' ? meta.createdAt : row.createdAt,
@@ -135,24 +148,59 @@ export const listTwinDraftViews = (rows: readonly DraftMessageRow[]): TwinReplyD
     .filter((view): view is TwinReplyDraftView => view !== null)
     .sort(compareTwinDrafts);
 
-export const formatTwinDestinationLabel = (view: TwinReplyDraftView): string => {
+type Named = { id: string; name?: string };
+
+/**
+ * The channel or person the reply goes to, looked up by the id the server sends to. The
+ * draft's own names are the agent's words and can name another place.
+ */
+export const twinDestinationName = (
+  view: TwinReplyDraftView,
+  places: {
+    users: readonly Named[];
+    allChannels: readonly (Named & { scopeType: string })[];
+    visibleChannels: readonly (Named & { scopeType: string })[];
+  },
+): string | undefined => {
+  if (view.destinationKind === 'dm' || view.destinationKind === 'dm_sender') {
+    const id = view.destinationKind === 'dm' ? view.destinationUserId : view.senderId;
+    return places.users.find(user => user.id === id)?.name;
+  }
+  if (!view.destinationChannelId) return undefined;
+  const isDestination = (channel: Named): boolean => channel.id === view.destinationChannelId;
+  const channel =
+    places.allChannels.find(isDestination) ?? places.visibleChannels.find(isDestination);
+  return channel?.scopeType === 'DEFAULT' ? `#${channel.name}` : undefined;
+};
+
+/**
+ * Where approving the draft sends its reply. `source` names the draft's own chat, for
+ * places outside it; `destination` is its `twinDestinationName`; `isSent` words the label as done.
+ * A reaction sent with the reply comes first, where a long label is not cut.
+ */
+export const formatTwinDestinationLabel = (
+  view: TwinReplyDraftView,
+  options: { source?: string; destination?: string | undefined; isSent?: boolean } = {},
+): string => {
+  const { source, destination, isSent = false } = options;
+  if (view.action === 'react_and_reply' && view.emoji) {
+    const replyLabel = formatTwinDestinationLabel({ ...view, action: 'reply' }, options);
+    return `${isSent ? 'Reacted' : 'React'} ${view.emoji} · ${replyLabel}`;
+  }
+  const [post, send, reply] = isSent ? ['Posted', 'Sent', 'Replied'] : ['Post', 'Send', 'Reply'];
   switch (view.destinationKind) {
     case 'origin_channel':
-      return view.channelName ? `Post to #${view.channelName}` : 'Post to channel';
+      return `${post} to ${source ?? 'this channel'}`;
     case 'channel':
-      return view.destinationChannelName
-        ? `Post to #${view.destinationChannelName}`
-        : 'Post to channel';
+      return `${post} to ${destination ?? 'another chat'}`;
     case 'thread':
-      return view.destinationChannelName
-        ? `Post to a thread in #${view.destinationChannelName}`
-        : 'Post to a thread';
+      return `${post} to a thread in ${destination ?? 'another chat'}`;
     case 'dm_sender':
-      return view.senderName ? `Send as DM to ${view.senderName}` : 'Send as DM to sender';
+      return `${send} as DM to ${destination ?? 'the sender'}`;
     case 'dm':
-      return view.destinationUserName ? `Send as DM to ${view.destinationUserName}` : 'Send as DM';
+      return `${send} as DM to ${destination ?? 'someone else'}`;
     case 'origin_thread':
     default:
-      return 'Reply in this thread';
+      return `${reply} in ${source ?? 'this thread'}`;
   }
 };

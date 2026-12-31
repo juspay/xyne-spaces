@@ -58,7 +58,7 @@ it('does not build search indexes while disabled and can activate without changi
 });
 
 it('preserves numeric result limits for search consumers', () => {
-  const searchChannels = jest.fn(() => []);
+  const searchChannels = jest.fn<(query: string, limit: number) => never[]>(() => []);
   jest.mocked(createNameSearch).mockReturnValueOnce(searchChannels);
   renderHook(() => useChannelsSearch('test', 7));
   expect(searchChannels).toHaveBeenCalledWith('test', 7);

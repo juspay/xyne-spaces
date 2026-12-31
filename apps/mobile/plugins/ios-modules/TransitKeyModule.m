@@ -30,4 +30,20 @@ RCT_EXTERN_METHOD(deriveScopedSharedSecret:(NSString *)scope
 RCT_EXTERN_METHOD(clearScopedKeys:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(decryptFile:(NSString *)containerPath
+                  destinationPath:(NSString *)destinationPath
+                  key:(NSString *)key
+                  headerLength:(double)headerLength
+                  chunkSize:(double)chunkSize
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(encryptFile:(NSString *)sourcePath
+                  destinationPath:(NSString *)destinationPath
+                  key:(NSString *)key
+                  header:(NSString *)header
+                  chunkSize:(double)chunkSize
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 @end

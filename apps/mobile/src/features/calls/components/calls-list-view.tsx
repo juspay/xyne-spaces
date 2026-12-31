@@ -2,12 +2,19 @@ import { AnimatedLegendList } from '@legendapp/list/reanimated';
 import { type LegendListRef } from '@legendapp/list/react-native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
-import { useSharedValue } from 'react-native-reanimated';
+import {
+  ActivityIndicator,
+  Text,
+  View,
+  useWindowDimensions,
+  type ViewInstance,
+} from 'react-native';
+import { type SharedValue } from 'react-native-reanimated';
 import { useUniwind } from 'uniwind';
 
 import { ListEmptyState } from '@/src/components/ui/empty-state';
 import { ScrollToTopButton } from '@/src/components/ui/scroll-to-top-button';
+import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
 import { useFabClearance } from '@/src/features/quick-actions';
 import { useScreenHeaderHeight } from '@/src/features/screen-header';
 import { useCalls } from '@/src/hooks/useCalls';
@@ -36,7 +43,7 @@ const getItemType = (item: CallsListItem): string => item.type;
 
 const EMPTY_CONTENT = {
   all: {
-    illustration: 'calls',
+    illustration: 'callsAll',
     title: 'No calls yet',
     subtitle: 'Start a conversation by making your first call.',
   },
@@ -46,18 +53,63 @@ const EMPTY_CONTENT = {
     subtitle: "You haven't missed any calls. All caught up!",
   },
   recorded: {
-    illustration: 'calls',
+    illustration: 'callsRecorded',
     title: 'No recorded calls',
     subtitle: 'Calls you record show up here, with their notes.',
   },
 } as const;
 
 /**
+ * The empty state, centred in the room left between the filter above it and
+ * the tab bar: a list row has no height of its own to centre in, so it takes
+ * what is left of the window below where it starts. Where it starts is read in
+ * the list's content, not the window (the window position moves with the
+ * scroll), and read again whenever the rows above it change (`above`), which
+ * moves it without resizing it. The list pads its end by the tab bar while
+ * this shows, so the two add up to the window and nothing scrolls.
+ */
+function CallsEmpty({
+  filter,
+  above,
+  scrollOffset,
+}: {
+  filter: CallsFilter;
+  above: string;
+  scrollOffset: SharedValue<number>;
+}): ReactElement {
+  const { height } = useWindowDimensions();
+  const tabBarHeight = useSpacesTabBarHeight();
+  const ref = useRef<ViewInstance>(null);
+  const [top, setTop] = useState<number | null>(null);
+  const measure = useCallback(
+    () => ref.current?.measureInWindow((_x, y) => setTop(y + scrollOffset.get())),
+    [scrollOffset],
+  );
+  useEffect(() => {
+    const frame = requestAnimationFrame(measure);
+    return (): void => cancelAnimationFrame(frame);
+  }, [above, measure]);
+  return (
+    <View
+      ref={ref}
+      onLayout={measure}
+      style={top === null ? undefined : { minHeight: height - tabBarHeight - top }}
+    >
+      <ListEmptyState {...EMPTY_CONTENT[filter]} />
+    </View>
+  );
+}
+
+/**
  * The Calls list: live calls, the next scheduled one, then earlier calls by
  * day. Loads like the classic screen does, after first layout, through
  * `useCalls` on its All tab, and filters earlier calls itself.
  */
-export function CallsListView(): ReactElement {
+export function CallsListView({
+  scrollOffset,
+}: {
+  scrollOffset: SharedValue<number>;
+}): ReactElement {
   const router = useRouter();
   const zero = useZero();
   const { theme } = useUniwind();
@@ -98,6 +150,18 @@ export function CallsListView(): ReactElement {
     [calls, upcomingCalls, filter, now],
   );
 
+  /** The rows over the empty state, if one shows: when they change, it has moved. */
+  const isEmpty = items.some(item => item.type === 'empty');
+  const rowsAbove = useMemo(
+    () =>
+      items
+        .filter(item => item.type !== 'empty')
+        .map(item => item.key)
+        .join('|'),
+    [items],
+  );
+  const tabBarHeight = useSpacesTabBarHeight();
+
   const [selectedCall, setSelectedCall] = useState<CallDisplayData | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const openNewCall = useCallback(() => {
@@ -122,7 +186,6 @@ export function CallsListView(): ReactElement {
   );
 
   const listRef = useRef<LegendListRef>(null);
-  const scrollOffset = useSharedValue(0);
   const sharedValues = useMemo(() => ({ scrollOffset }), [scrollOffset]);
   const scrollToTop = useCallback(() => {
     listRef.current?.scrollToOffset?.({ offset: 0, animated: true });
@@ -191,9 +254,7 @@ export function CallsListView(): ReactElement {
               <ActivityIndicator size='large' />
             </View>
           ) : (
-            <View className='py-6'>
-              <ListEmptyState {...EMPTY_CONTENT[item.filter]} />
-            </View>
+            <CallsEmpty filter={item.filter} above={rowsAbove} scrollOffset={scrollOffset} />
           );
       }
     },
@@ -207,6 +268,8 @@ export function CallsListView(): ReactElement {
       openCall,
       openNewCall,
       openSchedule,
+      rowsAbove,
+      scrollOffset,
     ],
   );
 
@@ -240,7 +303,10 @@ export function CallsListView(): ReactElement {
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: bottomInset }}
+        contentContainerStyle={{
+          paddingTop: headerHeight,
+          paddingBottom: isEmpty ? tabBarHeight : bottomInset,
+        }}
       />
       <ScrollToTopButton offset={scrollOffset} onPress={scrollToTop} topInset={headerHeight} />
 

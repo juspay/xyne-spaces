@@ -1,6 +1,12 @@
 import { useBottomSheetInternal } from '@gorhom/bottom-sheet';
 import { useCallback, useEffect, type RefObject } from 'react';
-import { findNodeHandle, TextInput, type BlurEvent, type FocusEvent } from 'react-native';
+import {
+  findNodeHandle,
+  TextInput,
+  type BlurEvent,
+  type FocusEvent,
+  type TextInputInstance,
+} from 'react-native';
 
 /**
  * Parameters for the bottom-sheet-aware handlers hook
@@ -13,7 +19,7 @@ interface UseBottomSheetAwareHandlersParams {
   /** Whether automatic bottom sheet keyboard handling is enabled */
   isBottomSheetAware?: boolean;
   /** Ref to the rendered TextInput so it can be registered with Gorhom. */
-  inputRef?: RefObject<TextInput | null>;
+  inputRef?: RefObject<TextInputInstance | null>;
 }
 
 /**
@@ -94,7 +100,7 @@ export const useBottomSheetAwareHandlers = ({
       if (isActive && bottomSheetContext) {
         const keyboardState = bottomSheetContext.animatedKeyboardState.get();
         const currentFocusedInput = findNodeHandle(
-          TextInput.State.currentlyFocusedInput() as TextInput | null,
+          TextInput.State.currentlyFocusedInput() as TextInputInstance | null,
         );
         const shouldRemoveCurrentTarget = keyboardState.target === e.nativeEvent.target;
         const shouldIgnoreBlurEvent =

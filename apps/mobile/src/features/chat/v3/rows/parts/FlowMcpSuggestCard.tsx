@@ -16,9 +16,12 @@ import { BrowseFooter, ConnectorRow } from './FlowMcpSuggestRows';
 
 export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
   component,
+  canPressButtons,
   containerStyle,
 }: {
   component: FlowComponentLike;
+  /** False when the sender is not an app: then the card is someone's look-alike. */
+  canPressButtons: boolean;
   containerStyle?: StyleProp<ViewStyle>;
 }): ReactElement | null {
   const tokens = useChatRenderTokens();
@@ -89,7 +92,7 @@ export const FlowMcpSuggestCard = memo(function FlowMcpSuggestCard({
                   key={connector.serverType}
                   connector={connector}
                   isConnected={isConnected}
-                  canConnect={Boolean(server && userId)}
+                  canConnect={Boolean(canPressButtons && server && userId)}
                   borderColor={tokens.borderColor}
                   mutedColor={tokens.foreground}
                   onOpen={() =>

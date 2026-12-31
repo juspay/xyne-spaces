@@ -1,5 +1,5 @@
 import { useGlobalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
-import { Pause, Play } from 'lucide-react-native';
+import { LockOpen, Pause, Play } from 'lucide-react-native';
 import { useCallback, type ReactElement } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useCSSVariable } from 'uniwind';
@@ -55,6 +55,7 @@ export function RecordingBanner(): ReactElement {
   const isMicMuted = useRecordingStore(s => s.isMicMuted);
   const startTime = useRecordingStore(s => s.startTime);
   const startedIn = useRecordingStore(s => s.startedIn);
+  const unencrypted = useRecordingStore(s => s.unencrypted);
   const elapsed = useElapsedMs(startTime);
   const place = useRecordingPlace(startedIn, userID, true).label;
   const accent = colorOf(useCSSVariable(cssVar('accent')));
@@ -66,6 +67,8 @@ export function RecordingBanner(): ReactElement {
   const color = paused ? subtle : accent;
   const lead = paused ? 'Paused' : startedIn ? 'Taking notes' : 'Recording';
   const label = startedIn ? `${lead} · ${place}` : lead;
+  // No key came with it: say so, so nobody takes it for a private recording.
+  const privacy = unencrypted ? ', not end-to-end encrypted' : '';
   const clock = formatElapsedTime(elapsed);
   const PauseIcon = paused ? Play : Pause;
 
@@ -125,16 +128,17 @@ export function RecordingBanner(): ReactElement {
         <Pressable
           onPress={open}
           accessibilityRole='button'
-          accessibilityLabel={`${label}, ${clock}`}
+          accessibilityLabel={`${label}, ${clock}${privacy}`}
           accessibilityHint={startedIn ? 'Opens the thread' : 'Opens Recordings'}
           className='h-11 min-w-0 flex-1 flex-row items-center justify-center gap-2 active:opacity-pressed'
         >
+          {unencrypted ? <LockOpen size={ICON_SIZE.sm} color={onFill} /> : null}
           <Waveform bars={5} active={canControl && !paused} height={ICON_SIZE.sm} onAccent />
           <Text
             numberOfLines={1}
             className='shrink text-body-sm font-spaces-semibold text-spaces-accent-foreground'
           >
-            {label}
+            {unencrypted ? `${label} · Not encrypted` : label}
           </Text>
           <Text className='shrink-0 text-body-sm font-spaces-semibold tabular-nums text-spaces-accent-foreground'>
             {`· ${clock}`}

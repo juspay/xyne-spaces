@@ -46,7 +46,7 @@ const iosPluginSource = readFileSync(
   'utf8',
 );
 const webViewPatchSource = readFileSync(
-  resolve(process.cwd(), 'patches/react-native-webview+13.16.1.patch'),
+  resolve(process.cwd(), 'patches/react-native-webview+14.0.1.patch'),
   'utf8',
 );
 const webViewModuleSource = readFileSync(
@@ -86,6 +86,17 @@ describe('native transport destination policy', () => {
       ),
       false,
     );
+  });
+
+  it('allows a loopback socket only while the API is on loopback', () => {
+    const url = 'ws://localhost:4848/sync';
+    assert.equal(isApprovedWebSocketDestination(url, 'http://localhost:3001'), true);
+    assert.equal(isApprovedWebSocketDestination(url, 'https://app.example.org'), false);
+    assert.match(
+      androidPolicySource,
+      /configuredApiOrigin\?\.let \{ isLoopbackHost\(it\.host\) \}/,
+    );
+    assert.match(iosPolicySource, /isLoopbackHost\(configuredApiOrigin\.host\)/);
   });
 
   it('applies the policy before native HTTP bridges send requests', () => {

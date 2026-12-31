@@ -1,5 +1,9 @@
 import { BookmarkEntityType } from '@xyne/shared';
+import { useSelector } from '@xstate/react';
 import { useMemo, useRef } from 'react';
+
+import { useAuth } from '@/src/contexts/AuthContext';
+import { stateMachineActor } from '@/src/machines/stateMachine';
 
 import { conversationsForRows } from '../data/conversationsForRows';
 import { injectParentTicket } from '../data/injectParentTicket';
@@ -33,6 +37,7 @@ import type { WarmWindow } from '../warm/warmWindow.types';
  *     when bookmark data changes, so bookmark toggles still repaint.
  *   - channel kind, current user, thread id, and the frozen unread divider
  *     from the list-tap hint (not a landing — we always pack at the last message).
+ *   - `users` — a person's name in a mention comes from there.
  * `previous` is a ref (stable) and is intentionally excluded from deps.
  */
 export const useChatRows = (
@@ -45,13 +50,15 @@ export const useChatRows = (
 ): ChatRow[] => {
   const { channel, self, bookmarks } = useChatSubscriptions(intent.surface.channelId);
   const previous = useRef<readonly ChatRow[]>([]);
-  const currentUserId = self?.id ?? '';
+  const { user } = useAuth();
+  const currentUserId = self?.id ?? user?.user_id ?? '';
   const channelId = intent.surface.channelId;
   const threadId = intent.surface.kind === 'channel' ? undefined : intent.surface.threadId;
   const scopeType = channel?.scopeType;
   const unreadBoundaryAt = intent.hint.unreadBoundaryAt;
   const unreadBoundaryConversationId = intent.hint.unreadBoundaryConversationId;
   const { isEntityBookmarked } = bookmarks;
+  const users = useSelector(stateMachineActor, state => state.context.users);
   const conversations = injectParentTicket(
     conversationsForRows(window, warm, target),
     parentTicketMd,
@@ -83,6 +90,8 @@ export const useChatRows = (
     );
     previous.current = rows;
     return rows;
+    // `buildRows` reads `users` itself, for the names of mentioned people.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     conversations,
     channelId,
@@ -92,5 +101,6 @@ export const useChatRows = (
     unreadBoundaryAt,
     unreadBoundaryConversationId,
     isEntityBookmarked,
+    users,
   ]);
 };

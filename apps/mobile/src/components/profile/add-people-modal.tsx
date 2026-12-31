@@ -2,13 +2,13 @@ import { useState, useMemo, useCallback, useRef, useEffect, memo } from 'react';
 import {
   View,
   Text,
-  TextInput,
   Pressable,
   Keyboard,
   Platform,
   ScrollView,
   StyleSheet,
   BackHandler,
+  type TextInputInstance,
 } from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { X, Check, Search } from 'lucide-react-native';
@@ -321,7 +321,7 @@ const AddPeopleModalSheet = ({
   const [selectedUsers, setSelectedUsers] = useState<SelectedUser[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const [participants] = useQuery(queries.channelParticipants({ channelId }));
 

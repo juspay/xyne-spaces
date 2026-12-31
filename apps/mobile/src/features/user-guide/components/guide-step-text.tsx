@@ -13,6 +13,8 @@ type GuideStepTextProps = {
   color: string;
   fontSize?: number;
   lineHeight?: number;
+  /** Classes for the text, such as a font. */
+  className?: string;
 };
 
 /**
@@ -25,13 +27,18 @@ export const GuideStepText = memo(function GuideStepText({
   color,
   fontSize = 15,
   lineHeight = 22,
+  className,
 }: GuideStepTextProps): ReactElement {
   const boxBg = useCSSVariable('--color-settings-bg') as string;
   const boxBorder = useCSSVariable('--color-settings-row-divider') as string;
   const segments = parseStepTokens(text);
 
   return (
-    <Text style={{ color, fontSize, lineHeight }} accessibilityLabel={stripStepTokens(text)}>
+    <Text
+      {...(className ? { className } : {})}
+      style={{ color, fontSize, lineHeight }}
+      accessibilityLabel={stripStepTokens(text)}
+    >
       {segments.map((segment, index) => {
         if (segment.type === 'icon' && isGuideIconKey(segment.value)) {
           return (

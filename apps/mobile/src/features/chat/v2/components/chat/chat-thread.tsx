@@ -13,7 +13,6 @@ import {
 import {
   Alert,
   BackHandler,
-  InteractionManager,
   Keyboard,
   Pressable,
   Text,
@@ -46,6 +45,7 @@ import {
   messageItemToActionsTarget,
   useMessageActions,
 } from '@/src/features/chat/v2/components/message-actions-sheet';
+import { useChatCurrentUser } from '@/src/features/chat/v2/hooks/use-chat-current-user';
 import { JoinChannelCard } from '@/src/components/chat/join-channel-card';
 import {
   ConversationInput,
@@ -54,13 +54,20 @@ import {
   type ChatInputSendPayload,
 } from '@/src/components/input-composer';
 import { findZeroDraftForComposer } from '@/src/components/input-composer/utils/drafts';
-import { getZeroDraftFlushContent } from '@/src/components/input-composer/utils/flushComposerDraft';
+import {
+  getLeaveDraftContent,
+  settleSavedDraft,
+} from '@/src/components/input-composer/utils/flushComposerDraft';
 import { useLatestRef } from '@/src/components/input-composer/utils/use-latest-ref';
 import { composerDraftLookupId } from '@/src/features/drafts-sent/drafts-sent-utils';
 import type { MessageItem } from '@/src/components/message-composer';
-import { isChannelQueryMember, useJoinableChannel } from '@/src/hooks/useJoinableChannel';
-import { useSelf } from '@/src/hooks/useUsers';
+import {
+  isChannelQueryMember,
+  useIsThreadUnreadable,
+  useJoinableChannel,
+} from '@/src/hooks/useJoinableChannel';
 import { useZero } from '@/src/hooks/useZero';
+import { forgetSavedThread } from '@/src/machines/queryCacheMachine';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 import { mutators } from '@/src/zero/mutators';
 import { subscribeMutationRestore } from '@/src/zero/awaitMutation';
@@ -114,7 +121,10 @@ import {
   ConversationSkeleton,
   type ConversationItem,
 } from '@/src/features/chat/v2/components/conversation-composer';
-import { buildChatPaintRows } from '@/src/features/chat/v2/paint/buildChatPaintRows';
+import {
+  buildChatPaintRowsIncremental,
+  type IncrementalChatPaintRowsState,
+} from '@/src/features/chat/v2/paint/buildChatPaintRows';
 import type { ChatPaintRow } from '@/src/features/chat/v2/paint/chatPaint.types';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
 import { retryPendingMessageFromV2 } from '@/src/features/chat/v2/pendingRetryTelemetry';
@@ -150,6 +160,7 @@ import {
   CHAT_OPEN_SYNC_TIMEOUT_MS,
   deriveChatOpenCase,
   getChatPaintMessageItemType,
+  isMessageForMember,
   shouldConcealChatListForOpenIdentity,
   shouldHoldWarmChatPlacement,
   shouldKeepSeededTailWindow,
@@ -189,6 +200,7 @@ import {
 } from '@/src/observability/logging/chat/emitChatDateSeparatorObserved';
 import { BlurTarget } from '@/src/ui/chrome-blur';
 import { HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
+import { deferToNextTask, type DeferredTask } from '@/src/utils/deferToNextTask';
 
 const ANCHOR_TOP_GAP = 12;
 const TAP_DISMISS_MOVE_THRESHOLD = 8;
@@ -436,15 +448,19 @@ function ChatThreadInner({
   const [datePillLabel, setDatePillLabel] = useState<string | null>(null);
   const [datePillCreatedAt, setDatePillCreatedAt] = useState<number | null>(null);
   const [isScrolledUp, setIsScrolledUp] = useState(false);
-  const currentUser = useSelf();
+  const currentUser = useChatCurrentUser();
+  const currentUserId = currentUser?.id;
   const usersForIdentityRefresh = useSelector(stateMachineActor, state => state.context.users);
   const zero = useZero();
   const zeroRef = useRef(zero);
   zeroRef.current = zero;
-  const [zeroDrafts] = useQuery(queries.userDrafts());
-  const existingZeroDraftContentRef = useRef('');
-  existingZeroDraftContentRef.current =
-    findZeroDraftForComposer(zeroDrafts ?? [], channelId ?? '', threadId)?.content ?? '';
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
+  const [zeroDrafts, zeroDraftsDetails] = useQuery(queries.userDrafts());
+  const zeroDraftsRef = useRef(zeroDrafts);
+  zeroDraftsRef.current = zeroDrafts;
+  const draftsLoadedRef = useRef(false);
+  draftsLoadedRef.current = zeroDraftsDetails.type === 'complete';
   const { channel, channelUserStatus, shouldShowJoinChannel } = useJoinableChannel(channelId);
   const isChannelMember = isChannelQueryMember(channel, channelUserStatus);
   const composerHeightResetKey = `${channelId}:${threadId}:${hideHeader ? 'embedded' : 'full'}:${composerInsetMode}`;
@@ -467,24 +483,39 @@ function ChatThreadInner({
   useEffect(() => {
     if (!channelId || !threadId) return;
     return (): void => {
-      void zeroRef.current.mutate(
-        mutators.activities.markThreadActivitiesAsReadV2({
-          conversationId: threadId,
-          timestamp: Date.now(),
-          draftMessageId: uuidv4(),
-          draftMessage: getZeroDraftFlushContent(
-            composerDraftLookupId(channelId, threadId),
-            existingZeroDraftContentRef.current,
-          ),
-          participantId: uuidv4(),
-        }),
-      );
+      const leftAt = Date.now();
+      const lookupId = composerDraftLookupId(channelId, threadId);
+      // Looked up for the thread being left: the screen may already show another one.
+      const saved =
+        findZeroDraftForComposer(zeroDraftsRef.current ?? [], channelId, threadId)?.content ?? '';
+      const draftMessage = getLeaveDraftContent(lookupId, saved);
+      const leave = (content: string): ReturnType<typeof zeroRef.current.mutate> =>
+        zeroRef.current.mutate(
+          mutators.activities.markThreadActivitiesAsReadV2({
+            conversationId: threadId,
+            timestamp: leftAt,
+            draftMessageId: uuidv4(),
+            draftMessage: content,
+            participantId: uuidv4(),
+          }),
+        );
+      if (draftMessage !== undefined) {
+        settleSavedDraft(lookupId, draftMessage, leave(draftMessage));
+        return;
+      }
+      if (draftsLoadedRef.current) {
+        void leave(saved);
+        return;
+      }
+      // An empty draft deletes the synced one, so it has to be known before it can be kept.
+      void zeroRef.current
+        .run(queries.userDrafts(), { type: 'complete' })
+        .then(rows => leave(findZeroDraftForComposer(rows, channelId, threadId)?.content ?? ''))
+        .catch(() => undefined);
     };
   }, [channelId, threadId]);
   const postPaintTaskRef = useRef<{ cancel: () => void } | null>(null);
-  const richHydrationInteractionRef = useRef<ReturnType<
-    typeof InteractionManager.runAfterInteractions
-  > | null>(null);
+  const richHydrationInteractionRef = useRef<DeferredTask | null>(null);
   const richHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapDismissTouchRef = useRef({ pageX: 0, pageY: 0, moved: false });
@@ -694,7 +725,7 @@ function ChatThreadInner({
   // Second call gives us the fetch-status tag. Zero's useQuery dedupes by
   // (query, args) so this doesn't add a real subscription — the two share the
   // same IVM pipeline.
-  const [, messagesDetails] = useQuery(
+  const [liveThread, messagesDetails] = useQuery(
     queries.threadConversationV2({
       conversationId: threadId ?? '',
       channelId,
@@ -702,6 +733,13 @@ function ChatThreadInner({
     }),
     { enabled: Boolean(threadId) },
   );
+  const isThreadUnreadable = useIsThreadUnreadable(
+    threadId ?? '',
+    !liveThread && messagesDetails.type === 'complete',
+  );
+  useEffect(() => {
+    if (threadId && isThreadUnreadable) forgetSavedThread(threadId);
+  }, [isThreadUnreadable, threadId]);
   const messages = useMemo(
     () => dedupeAndSortThreadMessages((thread?.messages ?? []) as MessageItem[], threadId ?? ''),
     [thread, threadId],
@@ -715,15 +753,20 @@ function ChatThreadInner({
     }) && messagesDetails.type !== 'complete';
   const messagesForRender = useMemo(() => {
     const merged = mergeOpeningThreadMessages({
-      openingMessages: openingThreadMessages,
+      openingMessages: isThreadUnreadable ? EMPTY_THREAD_MESSAGES : openingThreadMessages,
       liveMessages: messages,
       messageId,
       liveQueryComplete: messagesDetails.type === 'complete',
       threadId: threadId ?? '',
       preserveOpeningWindow: shouldKeepOpeningThreadWindow,
     });
-    return merged;
+    // The first message stays: the thread hangs on it, and its text is not drawn for anyone else.
+    return merged.filter(
+      (message, index) => index === 0 || isMessageForMember(message, currentUserId),
+    );
   }, [
+    currentUserId,
+    isThreadUnreadable,
     messageId,
     messages,
     messagesDetails.type,
@@ -808,23 +851,30 @@ function ChatThreadInner({
     [channelId, data, threadId],
   );
 
-  const paintRows = useMemo(() => {
-    void usersForIdentityRefresh;
-    void data;
-    return buildChatPaintRows({
-      channelId: channelId ?? '',
-      channelType: channel?.scopeType,
-      conversations: threadConversations,
-      currentUser,
-    }).map(row => withoutThreadReplyChrome(row));
-  }, [
-    channel?.scopeType,
-    channelId,
-    currentUser,
-    data,
-    threadConversations,
-    usersForIdentityRefresh,
-  ]);
+  // Only messages that changed build a new row: building all of them on every reply froze long
+  // threads. Rows hold people's names, so a change to the directory builds them all again.
+  const paintStateRef = useRef<{
+    users: typeof usersForIdentityRefresh;
+    state: IncrementalChatPaintRowsState;
+  } | null>(null);
+  const paintState = useMemo(
+    () =>
+      buildChatPaintRowsIncremental({
+        channelId: channelId ?? '',
+        channelType: channel?.scopeType,
+        conversations: threadConversations,
+        currentUser,
+        previousState:
+          paintStateRef.current?.users === usersForIdentityRefresh
+            ? paintStateRef.current.state
+            : null,
+      }),
+    [channel?.scopeType, channelId, currentUser, threadConversations, usersForIdentityRefresh],
+  );
+  useLayoutEffect(() => {
+    paintStateRef.current = { users: usersForIdentityRefresh, state: paintState };
+  }, [paintState, usersForIdentityRefresh]);
+  const paintRows = useMemo(() => paintState.rows.map(withoutThreadReplyChrome), [paintState]);
 
   const paintItems = useMemo<ThreadPaintItem[]>(
     () =>
@@ -1636,7 +1686,7 @@ function ChatThreadInner({
       mediaHydrationTimerRef.current = null;
     }
 
-    richHydrationInteractionRef.current = InteractionManager.runAfterInteractions(() => {
+    richHydrationInteractionRef.current = deferToNextTask(() => {
       richHydrationTimerRef.current = setTimeout(() => {
         if (cancelled) return;
         setRichHydrationReady(true);
@@ -1761,14 +1811,14 @@ function ChatThreadInner({
     }
   }, [dismissKeyboard]);
 
-  const formatThreadDate = renderers?.formatThreadDate ?? formatDateLabel;
-  const showThreadRootDate = renderers?.showThreadRootDate ?? true;
+  const threadRootPost = renderers?.threadRootPost === true;
 
   const updateDatePillLabel = useCallback(() => {
     const state = listRef.current?.getState?.();
     if (!state) return;
 
-    if (data.length === 0) {
+    // Every message of a post thread carries its own day, so none floats.
+    if (threadRootPost || data.length === 0) {
       setDatePillLabel(null);
       setDatePillCreatedAt(null);
       return;
@@ -1790,7 +1840,7 @@ function ChatThreadInner({
       if (!current) continue;
       const prev = i > 0 ? data[i - 1] : undefined;
       if (!prev || !isSameDay(prev.createdAt, current.createdAt)) {
-        label = formatThreadDate(current.createdAt);
+        label = formatDateLabel(current.createdAt);
         labelCreatedAt = current.createdAt;
         break;
       }
@@ -1798,7 +1848,7 @@ function ChatThreadInner({
 
     setDatePillLabel(prev => (prev === label ? prev : label));
     setDatePillCreatedAt(prev => (prev === labelCreatedAt ? prev : labelCreatedAt));
-  }, [data, formatThreadDate]);
+  }, [data, threadRootPost]);
 
   const checkScrollPosition = useCallback(() => {
     const state = listRef.current?.getState?.();
@@ -2075,10 +2125,13 @@ function ChatThreadInner({
       const parentTicketPress =
         isParentTicketRow && onParentTicketPress ? handleParentTicketPress : undefined;
       const previousMessage = index > 0 ? data[index - 1] : undefined;
-      const showDateDivider = previousMessage
-        ? !isSameDay(previousMessage.createdAt, item.createdAt)
-        : showThreadRootDate;
-      const dateText = showDateDivider ? formatThreadDate(item.createdAt) : null;
+      // In a post thread the days live in the messages' times instead.
+      const showDateDivider = threadRootPost
+        ? false
+        : previousMessage
+          ? !isSameDay(previousMessage.createdAt, item.createdAt)
+          : true;
+      const dateText = showDateDivider ? formatDateLabel(item.createdAt) : null;
       const previousPaintItem =
         index > 0 ? getPaintItemForMessage(data[index - 1] as MessageItem, index - 1) : undefined;
       const nextPaintItem =
@@ -2126,6 +2179,7 @@ function ChatThreadInner({
         onPress: handleThreadMessagePress,
         ...(!shouldShowJoinChannel ? { onLongPress: handleLongPress } : {}),
         ...(parentTicketPress ? { onTicketPress: parentTicketPress } : {}),
+        ...(threadRootPost && index === 0 ? { threadRoot: { replyCount } } : {}),
       };
       const ThreadMessageRowComponent = renderers?.ThreadMessageRow;
       const content = ThreadMessageRowComponent ? (
@@ -2180,37 +2234,39 @@ function ChatThreadInner({
         ) : null;
 
       const messageContent = (
-        <View>{animateEntrance ? <ChatRowEntrance>{content}</ChatRowEntrance> : content}</View>
+        <View>
+          {animateEntrance ? (
+            <ChatRowEntrance clips={!ThreadMessageRowComponent}>{content}</ChatRowEntrance>
+          ) : (
+            content
+          )}
+        </View>
       );
       const replyDivider =
-        index === 0 && replyCount > 0 ? (
-          renderers?.ReplyDivider ? (
-            <renderers.ReplyDivider replyCount={replyCount} />
-          ) : (
-            <View
-              className='flex-row items-center pr-1'
+        index === 0 && replyCount > 0 && !threadRootPost ? (
+          <View
+            className='flex-row items-center pr-1'
+            style={{
+              minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
+              marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
+              marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
+              paddingTop: 8,
+              paddingBottom: 10,
+            }}
+          >
+            <Text
+              className='text-xs text-secondary-foreground'
+              numberOfLines={1}
               style={{
-                minHeight: THREAD_REPLY_DIVIDER_HEIGHT,
-                marginLeft: THREAD_REPLY_DIVIDER_GUTTER,
-                marginTop: THREAD_REPLY_DIVIDER_TOP_GAP,
-                paddingTop: 8,
-                paddingBottom: 10,
+                flexShrink: 0,
+                lineHeight: 18,
+                minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
               }}
             >
-              <Text
-                className='text-xs text-secondary-foreground'
-                numberOfLines={1}
-                style={{
-                  flexShrink: 0,
-                  lineHeight: 18,
-                  minWidth: THREAD_REPLY_DIVIDER_LABEL_MIN_WIDTH,
-                }}
-              >
-                {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-              </Text>
-              <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
-            </View>
-          )
+              {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+            </Text>
+            <View className='h-px flex-1 bg-border opacity-70' style={{ marginLeft: 8 }} />
+          </View>
         ) : null;
 
       // A list's own highlight (the conversation's lit row) fills the message
@@ -2251,7 +2307,6 @@ function ChatThreadInner({
       data,
       editingMessageId,
       expandedConversationIds,
-      formatThreadDate,
       getPaintItemForMessage,
       handleLongPress,
       handleParentTicketPress,
@@ -2271,7 +2326,6 @@ function ChatThreadInner({
       rowEntranceController,
       rowEntranceTick,
       shouldShowJoinChannel,
-      showThreadRootDate,
       threadId,
       threadOpenIdentityKey,
     ],
@@ -2328,6 +2382,13 @@ function ChatThreadInner({
       if (editingTarget) {
         const transformedHtml = buildComposerContentForSend(text, html);
         if (!transformedHtml) return;
+        // While Zero is still reconnecting it takes the edit into memory only, where
+        // closing the app loses it, so the edit stays open as when Zero refuses it.
+        if (zero.connection.state.current.name !== 'connected') {
+          Alert.alert('Failed to update message', "You're offline.");
+          restore();
+          return;
+        }
         const editingMessageId = editingTarget.messageId;
         setEditingTarget(null);
         subscribeMutationRestore(
@@ -2337,9 +2398,13 @@ function ChatThreadInner({
               content: transformedHtml,
             }),
           ),
-          () => {
-            Alert.alert('Failed to update message', 'Please try again.');
-            restore();
+          hint => {
+            Alert.alert('Failed to update message', hint);
+            // Reopening the edit remounts the composer, so the text goes back as
+            // the edit's own content. Another edit begun meanwhile stays as it is, and
+            // an edit never reopens in a thread it was not made in.
+            if (threadIdRef.current !== threadId) return;
+            setEditingTarget(current => current ?? { ...editingTarget, content: transformedHtml });
           },
         );
         // Editing re-emits the thread and collapses the composer (editing
@@ -2448,7 +2513,8 @@ function ChatThreadInner({
           position: 'absolute',
           right: 0,
           top: 0,
-          justifyContent: 'flex-end',
+          // Where the rows will land, so they replace it in place.
+          justifyContent: threadRootPost ? 'flex-start' : 'flex-end',
           overflow: 'hidden',
         },
         threadComposerSlotOverlayStyle,
@@ -2540,7 +2606,9 @@ function ChatThreadInner({
                     {/* The keyboard wrapper owns keyboard movement and the composer inset. */}
                     <KeyboardAwareLegendList
                       ref={listRef}
-                      alignItemsAtEnd={!startsAtTop}
+                      // A post thread reads down from its parent, so one shorter than the
+                      // screen sits at the top; a taller one fills it either way.
+                      alignItemsAtEnd={!startsAtTop && !threadRootPost}
                       applyWorkaroundForContentInsetHitTestBug
                       automaticallyAdjustContentInsets={false}
                       data={listData}

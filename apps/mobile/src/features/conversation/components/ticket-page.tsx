@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { FormFieldType } from '@xyne/shared';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronRight, Hash, Link } from 'lucide-react-native';
@@ -776,7 +776,7 @@ function InlineEditField({
   onSave: () => void;
 }): ReactElement {
   const placeholderColor = colorOf(useCSSVariable('--color-spaces-subtle'));
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   // A frame after mounting rather than `autoFocus` (jsx-a11y/no-autofocus).
   useEffect(() => {

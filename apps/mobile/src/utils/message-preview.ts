@@ -8,14 +8,25 @@ import type { Conversation } from '@xyne/shared/machines';
 import type { DmConversation } from '@/src/hooks/useDmsPaginatedMessagesV2';
 import type { LastMessagePreview } from '@/src/types/dm-list-item';
 import { stripHtmlTags } from '@/src/utils/htmlText';
+import { directoryUserName } from '@/src/utils/mentionNames';
 import { parseInitialMessageMdCached } from '@/src/features/chat/v2/paint/initialMessageCache';
+import { previewableMessage, withUndecryptableMessage } from '@/src/utils/undecryptableMessage';
 
 type ConversationWithAttachments = DmConversation & {
   initialMessageAttachments?: Conversation['initialMessageAttachments'];
 };
 
+/** A user mention, up to its closing tag or the next mention. */
+const USER_MENTION =
+  /<span\b(?=[^<>]*>)[^<>]*\bdata-user-id=["']([^"']*)["'][^<>]*>[^]*?(?=<\/span>|<span\b[^<>]*\bdata-user-id=|$)/gi;
+
+/** A mention shows the person's own name, not the one the sender typed. */
 function stripHtml(html: string): string {
-  return stripHtmlTags(html.replace(/<br\s*\/?>/gi, ' '))
+  const named = html.replace(USER_MENTION, (mention, userId: string) => {
+    const name = directoryUserName(userId);
+    return name ? `@${name}` : mention;
+  });
+  return stripHtmlTags(named.replace(/<br\s*\/?>/gi, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -24,7 +35,9 @@ function getInitialMessageFromConversation(
   conversation: { initial_message_md?: string | null },
   userId?: string,
 ) {
-  const summary = parseInitialMessageMdCached(conversation.initial_message_md);
+  const summary = parseInitialMessageMdCached(
+    withUndecryptableMessage(conversation).initial_message_md,
+  );
   if (!summary) return null;
   if (userId && summary.visibleTo && summary.visibleTo !== userId) return null;
   return summary;
@@ -64,7 +77,7 @@ export function buildLastMessagePreviewFromSummary(
 
   // Attachment-only messages can contain empty rich-text markup, such as <p></p>.
   // Choose the fallback after stripping HTML so the sender prefix is never left alone.
-  const plain = stripHtml(summary.content ?? '');
+  const plain = stripHtml(previewableMessage(summary.content));
   const text = plain || (summary.hasAttachment ? 'Sent an attachment' : 'Message');
 
   const prefix =

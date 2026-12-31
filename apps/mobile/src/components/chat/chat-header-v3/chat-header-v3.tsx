@@ -1,6 +1,6 @@
 import { GroupCallConfirmationSheet } from '@/src/components/call/GroupCallConfirmationSheet';
 import React, { useCallback } from 'react';
-import { InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { EffectBlurView } from '@/src/ui/chrome-blur';
 import { useUniwind } from 'uniwind';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -32,6 +32,7 @@ import {
 import { Event, logger } from '../../../utils/logger';
 import { SUPPORTS_LIQUID_GLASS } from '@/src/utils/platform';
 import { tabRoute } from '@/src/navigation/routes';
+import { deferToNextTask } from '@/src/utils/deferToNextTask';
 
 const ROOT_SIZE = HEADER_ICON_BUTTON_SIZE;
 const GAP_SIZE = 8;
@@ -111,7 +112,7 @@ const ChatHeaderV3: React.FC<ChatHeaderV3Props> = ({
     };
 
     const logAfterPaint = (): void => {
-      InteractionManager.runAfterInteractions(() => {
+      deferToNextTask(() => {
         requestAnimationFrame(() => {
           requestAnimationFrame(logLatency);
         });

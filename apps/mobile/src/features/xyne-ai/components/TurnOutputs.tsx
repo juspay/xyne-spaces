@@ -10,7 +10,8 @@ import { ListRow, ListRowDivider, SectionCard } from '@/src/components/ui/settin
 import { API_BASE_URL, DASHBOARD_ORIGIN } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import type { BriefCitation } from '@/src/features/morning-brief/api/dailyBriefApi';
-import { cacheMtlsRemoteFile } from '@/src/utils/mtlsDiskCache';
+import { getAuthSessionGeneration } from '@/src/services/authSessionLifecycle';
+import { cacheMtlsRemoteFile, discardCachedFile } from '@/src/utils/mtlsDiskCache';
 
 import type { TurnAttachment } from '../api/xyneAIEvents';
 import type { AssistantTurn } from '../model/assistantTurn';
@@ -27,17 +28,24 @@ const cacheKey = ({ id, data, filename }: FileSource): string =>
 // Stored files are fetched by id; a just-streamed one arrives as base64 and is written once.
 async function localUri(attachment: FileSource): Promise<string> {
   const { id, data, filename } = attachment;
+  const generation = getAuthSessionGeneration();
   const directory = `${CACHE_ROOT}/${encodeURIComponent(cacheKey(attachment))}`;
   const path = `${directory}/${filename.replace(/[\\/]/g, '_')}`;
+  let uri = path;
   if (id) {
     const url = `${API_BASE_URL}/xyne-ai/v2/attachments/${encodeURIComponent(id)}/download`;
-    return cacheMtlsRemoteFile({ url, localPath: path });
+    uri = await cacheMtlsRemoteFile({ url, localPath: path });
+  } else {
+    await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+    await FileSystem.writeAsStringAsync(path, data ?? '', {
+      encoding: FileSystem.EncodingType.Base64,
+    });
   }
-  await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
-  await FileSystem.writeAsStringAsync(path, data ?? '', {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  return path;
+  if (getAuthSessionGeneration() !== generation) {
+    discardCachedFile(uri);
+    throw new Error('Signed out while the file was loading');
+  }
+  return uri;
 }
 
 export const Thumbnail = ({

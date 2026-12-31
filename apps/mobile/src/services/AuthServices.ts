@@ -1,4 +1,3 @@
-import { CryptoDigestAlgorithm, CryptoEncoding, digestStringAsync } from 'expo-crypto';
 import { apiGet, apiPost, isMtlsRequestError } from './apiClient';
 import {
   setSessionEndedHandler,
@@ -16,6 +15,7 @@ import {
   XYNE_LAST_WORKSPACE_COOKIE,
 } from '@/src/utils/apiCookieHeader';
 import { getActiveWorkspaceId } from '../utils/activeWorkspace';
+import { ServerWordedError } from './http/request-errors';
 import { isSessionEndedRefusal } from './sessionTokenPolicy';
 import { CommunityJoinResultStatus } from './CommunityServices';
 import {
@@ -257,23 +257,6 @@ interface PasswordActionResponse {
   error?: string;
 }
 
-/** `POST /v2/auth/email/register` — the code is emailed, never returned in the body. */
-interface EmailRegisterResponse {
-  success: boolean;
-  email?: string;
-  message?: string;
-  error?: string;
-}
-
-/**
- * `POST /v2/auth/email/verify`.
- *
- * Shares the shape of `EmailLoginResponse` because the backend deliberately returns the same
- * payload as the OAuth callback — an empty `workspaces` array when a `workspaceId` was supplied,
- * so the client falls through to the join flow.
- */
-type EmailVerifyResponse = EmailLoginResponse;
-
 interface WorkspaceCompletionResponse {
   success: boolean;
   workspaceId?: string;
@@ -411,8 +394,7 @@ async function postAuthJson<T>(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   const data = parseResponseJson<T>(response);
@@ -474,7 +456,10 @@ export async function authenticateWithGoogle(
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
     const parsed = parseResponseJson<{ message?: string }>(response);
-    throw new Error(parsed?.message || `Authentication failed: ${response.statusCode}`);
+    throw new ServerWordedError(
+      parsed?.message || `Authentication failed: ${response.statusCode}`,
+      response.statusCode,
+    );
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -492,7 +477,7 @@ export async function authenticateWithGoogle(
   }
 
   if (!data.success) {
-    throw new Error(data.message || 'Backend authentication failed');
+    throw new ServerWordedError(data.message || 'Backend authentication failed');
   }
 
   return resolveMobileAuthExchangeResult(data, userInfo, generation, operation);
@@ -718,7 +703,7 @@ export async function authenticateWithMicrosoft(
   );
 
   if (!data.success) {
-    throw new Error(data.message || 'Microsoft authentication failed');
+    throw new ServerWordedError(data.message || 'Microsoft authentication failed');
   }
 
   await injectCookiesFromResponse(API_ORIGIN, headers, {
@@ -763,7 +748,7 @@ export async function authenticateWithEmail(
   });
 
   if (!data.success) {
-    throw new Error(data.message || data.error || 'Email login failed');
+    throw new ServerWordedError(data.message || data.error || 'Email login failed');
   }
 
   if (data.invitationPending) {
@@ -847,138 +832,6 @@ export async function authenticateWithEmail(
   };
 }
 
-/**
- * Client-side password digest for registration.
- *
- * `POST /v2/auth/email/register` requires `hashedPassword` and rejects anything that is not a
- * lowercase SHA-256 hex string (`isClientPasswordHash` in the backend's `passwordUtils.ts`).
- * This mirrors the dashboard's `hashPasswordForAuth` exactly so both clients produce the same
- * credential for the same password.
- *
- * Note the asymmetry: only *register* takes a hash. `email/login` and `email/reset-password`
- * take the plaintext password and hash it server-side — do not pass this value to those.
- */
-async function hashPasswordForAuth(password: string): Promise<string> {
-  return (
-    await digestStringAsync(CryptoDigestAlgorithm.SHA256, password, {
-      encoding: CryptoEncoding.HEX,
-    })
-  ).toLowerCase();
-}
-
-/**
- * Starts email registration: emails a 6-digit code and stores the pending credential server-side.
- *
- * The backend answers 200 with the same generic message whether or not the address is already
- * registered, so this deliberately cannot be used to probe for existing accounts. Completion
- * happens in `verifyEmailRegistration`.
- *
- * `workspaceId` scopes the registration to a community; when supplied, `verify` returns an empty
- * `workspaces` array so the caller falls through to the join flow.
- *
- * Rate-limited server-side to one request per email per 60s (429).
- */
-export async function registerWithEmail(input: {
-  email: string;
-  password: string;
-  name: string;
-  workspaceId?: string;
-}): Promise<string> {
-  const email = input.email.trim().toLowerCase();
-  const name = input.name.trim();
-
-  if (!email || !input.password || !name) {
-    throw new Error('Name, email, and password are required');
-  }
-
-  const { data } = await postAuthJson<EmailRegisterResponse>('/v2/auth/email/register', {
-    email,
-    name,
-    hashedPassword: await hashPasswordForAuth(input.password),
-    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-  });
-
-  if (!data.success) {
-    throw new Error(data.message || data.error || 'Registration failed');
-  }
-
-  return data.message || 'Enter the verification code we sent to your email.';
-}
-
-/** Re-sends the registration code. Subject to the same 60s server-side rate limit (429). */
-export async function resendRegistrationCode(email: string): Promise<string> {
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail) {
-    throw new Error('Email is required');
-  }
-
-  const { data } = await postAuthJson<PasswordActionResponse>('/v2/auth/email/resend-code', {
-    email: normalizedEmail,
-  });
-
-  return data.message || 'A new verification code has been sent.';
-}
-
-/**
- * Completes registration with the emailed code.
- *
- * On success the backend sets the `xyne_pending_auth` pending-auth cookie — the same cookie the
- * OAuth callback issues — which is what lets `joinCommunityWorkspace()` authenticate immediately
- * afterwards without a separate sign-in. That cookie is short-lived (10 minutes, single-use), so
- * the caller should complete the join promptly.
- *
- * The response mirrors the OAuth callback, so it is resolved through the shared
- * `resolveMobileAuthExchangeResult` and can be handed straight to `applyAuthenticationResult`.
- */
-export async function verifyEmailRegistration(input: {
-  email: string;
-  code: string;
-}): Promise<EmailAuthResult> {
-  const email = input.email.trim().toLowerCase();
-  const code = input.code.trim();
-
-  if (!email || !code) {
-    throw new Error('Email and verification code are required');
-  }
-
-  const { data, headers } = await postAuthJson<EmailVerifyResponse>('/v2/auth/email/verify', {
-    email,
-    code,
-  });
-
-  if (!data.success) {
-    throw new Error(data.message || data.error || 'Verification failed');
-  }
-
-  await injectCookiesFromResponse(API_ORIGIN, headers);
-
-  return resolveMobileAuthExchangeResult(
-    {
-      success: data.success,
-      ...(data.user ? { user: data.user } : {}),
-      ...(data.workspaces ? { workspaces: data.workspaces } : {}),
-      ...(data.userExistsButRemoved !== undefined
-        ? { userExistsButRemoved: data.userExistsButRemoved }
-        : {}),
-      // Registration verification is the one email endpoint that reports a domain conflict — the
-      // backend runs the same org-domain check the OAuth callback does when no workspaceId was sent.
-      ...(data.domainConflictError ? { domainConflictError: data.domainConflictError } : {}),
-      ...(data.publicEmailDomainError
-        ? { publicEmailDomainError: data.publicEmailDomainError }
-        : {}),
-      ...(data.enterpriseJoinOrgName ? { enterpriseJoinOrgName: data.enterpriseJoinOrgName } : {}),
-      ...(data.enterpriseJoinWorkspaces
-        ? { enterpriseJoinWorkspaces: data.enterpriseJoinWorkspaces }
-        : {}),
-    },
-    {
-      email: data.pendingUserData?.email || email,
-      name: data.pendingUserData?.name || email.split('@')[0] || email,
-      ...(data.pendingUserData?.picture ? { photo: data.pendingUserData.picture } : {}),
-    },
-  );
-}
-
 export async function requestPasswordResetCode(email: string): Promise<string> {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail) {
@@ -1056,8 +909,7 @@ export async function loginToWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1109,8 +961,7 @@ export async function joinCommunityWorkspace(workspaceId: string): Promise<Commu
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1172,7 +1023,7 @@ export async function requestEnterpriseWorkspaceJoin(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(extractErrorMessage(response, response.statusCode));
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1211,7 +1062,7 @@ export async function createWorkspaceInExistingOrg(workspaceName: string): Promi
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    throw new Error(extractErrorMessage(response, response.statusCode));
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers);
@@ -1252,8 +1103,7 @@ export async function switchToWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1309,8 +1159,7 @@ export async function createWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
-    throw new Error(message);
+    throw toRefusalError(response);
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1347,7 +1196,7 @@ export async function createWorkspace(
  * the backend's conflict body reports `existingOrg` only — it does **not** list that org's
  * workspaces, so `enterpriseJoinTarget.workspaces` cannot be recovered from this path.
  */
-export class OrganizationDomainConflictError extends Error {
+export class OrganizationDomainConflictError extends ServerWordedError {
   readonly orgName: string | null;
   readonly domain: string | null;
 
@@ -1360,7 +1209,7 @@ export class OrganizationDomainConflictError extends Error {
 }
 
 /** `POST /auth/create-org` refused because the address is a personal/public email domain. */
-export class PublicEmailDomainError extends Error {
+export class PublicEmailDomainError extends ServerWordedError {
   constructor(message: string) {
     super(message);
     this.name = 'PublicEmailDomainError';
@@ -1391,7 +1240,8 @@ export async function createOrganizationAndWorkspace(
   });
 
   if (response.statusCode < 200 || response.statusCode >= 300) {
-    const message = extractErrorMessage(response, response.statusCode);
+    const refusal = toRefusalError(response);
+    const { message } = refusal;
     const details = parseResponseJson<CreateOrgErrorResponse>(response);
     const lowerMessage = message.toLowerCase();
 
@@ -1407,7 +1257,7 @@ export async function createOrganizationAndWorkspace(
     if (lowerMessage.includes('public email domains')) {
       throw new PublicEmailDomainError(message);
     }
-    throw new Error(message);
+    throw refusal;
   }
 
   await injectCookiesFromResponse(API_ORIGIN, response.headers, {
@@ -1494,15 +1344,12 @@ function parseResponseJson<T>(response: MtlsResponse): T | null {
   }
 }
 
-function extractErrorMessage(response: MtlsResponse, statusCode: number): string {
+function toRefusalError(response: MtlsResponse): ServerWordedError {
   const parsed = parseResponseJson<{ message?: string; error?: string }>(response);
-  if (parsed?.message) {
-    return parsed.message;
-  }
-  if (parsed?.error) {
-    return parsed.error;
-  }
-  return `Request failed: ${statusCode}`;
+  return new ServerWordedError(
+    parsed?.message || parsed?.error || `Request failed: ${response.statusCode}`,
+    response.statusCode,
+  );
 }
 
 /** Goes through `refreshAuthSession` so it shares the in-flight request. */
@@ -1557,7 +1404,13 @@ export async function signOutUser(userId: string): Promise<RemoteLogoutOutcome> 
       }, SIGN_OUT_REQUEST_TIMEOUT_MS);
     });
     const response = await Promise.race([
-      apiPost<{ success: boolean }>('/v2/auth/logout', { userId, signOut: true }),
+      // Without asking for JSON the server answers with a redirect to the website, which reads
+      // as a failed sign-out even when the session was ended.
+      apiPost<{ success: boolean }>(
+        '/v2/auth/logout',
+        { userId, signOut: true },
+        { headers: { Accept: 'application/json' } },
+      ),
       timeout,
     ]);
     return classifyRemoteLogoutResponse(response);
@@ -1654,6 +1507,19 @@ function joinOrStartRefresh(generation: number, operation: number): Promise<Refr
   return request;
 }
 
+/**
+ * Refreshes still on the wire. The native client saves a reply's cookies as it lands, before any
+ * check here, so one landing after sign-out would put the session back: sign-out cancels them
+ * before it clears the cookies (abortSessionRefreshes).
+ */
+const refreshesOnTheWire = new Set<AbortController>();
+
+/** For sign-out, before the cookies are cleared: a cancelled refresh writes no cookies. */
+export function abortSessionRefreshes(): void {
+  refreshesOnTheWire.forEach(controller => controller.abort());
+  refreshesOnTheWire.clear();
+}
+
 async function performRefreshAuthSession(
   generation: number,
   operation: number,
@@ -1672,6 +1538,8 @@ async function performRefreshAuthSession(
 
   // No local check for the refresh cookie: `xs` is httpOnly and path-scoped, so only the
   // backend can say whether it is there. A missing one comes back as 401 REFRESH_INVALID.
+  const controller = new AbortController();
+  refreshesOnTheWire.add(controller);
   try {
     const response = await mtlsFetch(REFRESH_SESSION_URL, {
       method: 'GET',
@@ -1679,7 +1547,8 @@ async function performRefreshAuthSession(
         Accept: 'application/json',
       },
       skipSessionRefresh: true,
-    });
+      signal: controller.signal,
+    }).finally(() => refreshesOnTheWire.delete(controller));
 
     if (!isAuthScopeCurrent(generation, operation)) {
       return { ok: false, kind: 'transient' };

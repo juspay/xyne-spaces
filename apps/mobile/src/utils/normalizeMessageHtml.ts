@@ -8,7 +8,7 @@
 import { hasCustomEmojiInComposerHtml } from '@/src/utils/customEmoji';
 import { stripHtmlTags } from './htmlText';
 
-const PARAGRAPH_TAG_REGEX = /<p(\s[^>]*)?>([\s\S]*?)<\/p>/gi;
+const PARAGRAPH_TAG_REGEX = /<p(\s[^>]*)?>([^<]*(?:<(?!\/p>)[^<]*)*)<\/p>/gi;
 const BR_BETWEEN_PARAGRAPHS_REGEX = /<\/p>(\s*(?:<br\s*\/?>\s*)+)(<p[^>]*>)/gi;
 const BLOCK_CLOSE_TAG = 'p|ul|ol|blockquote|pre|codeblock|h[1-6]|div';
 const BR_BETWEEN_BLOCKS_REGEX = new RegExp(
@@ -24,7 +24,8 @@ const LEADING_TRAILING_BR_REGEX = /^(\s*(?:<br\s*\/?>\s*)+)|(\s*(?:<br\s*\/?>\s*
 const BLOCKQUOTE_BR_ONLY_REGEX = /<blockquote(\s[^>]*)?>(\s*(?:<br\s*\/?>\s*)+)<\/blockquote>/gi;
 
 /** Whitespace between two tags; captures both tag names (the next one is only looked at). */
-const WHITESPACE_BETWEEN_TAGS_REGEX = /(<\/?([a-z][\w-]*)[^>]*>)\s+(?=<\/?([a-z][\w-]*))/gi;
+const WHITESPACE_BETWEEN_TAGS_REGEX =
+  /(<\/?([a-z][\w-]*)(?![\w-])[^>]*>)\s+(?=<\/?([a-z][\w-]*))/gi;
 const BLOCK_TAG_REGEX =
   /^(?:p|div|ul|ol|li|blockquote|pre|codeblock|h[1-6]|br|hr|html|body|table|thead|tbody|tr|td|th)$/i;
 

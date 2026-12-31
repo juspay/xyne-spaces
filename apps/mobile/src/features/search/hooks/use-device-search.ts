@@ -2,8 +2,11 @@ import { useSelector } from '@xstate/react';
 import { useMemo } from 'react';
 import { ChannelScopeType, ChannelType, ChannelVisibility, isDeskChannelType } from '@xyne/shared';
 
-import { usePeopleSearch } from '@/src/features/global-search/hooks/use-directory-search';
-import type { SearchPersonItem } from '@/src/features/global-search/types';
+import {
+  useGroupDmsSearch,
+  usePeopleSearch,
+} from '@/src/features/global-search/hooks/use-directory-search';
+import type { SearchGroupDmItem, SearchPersonItem } from '@/src/features/global-search/types';
 import { createNameSearch } from '@/src/features/global-search/utils/directory-search';
 import { useAllChannels } from '@/src/hooks/useChannels';
 import { useHydrateWorkspaceChannels } from '@/src/hooks/useHydrateWorkspaceChannels';
@@ -30,6 +33,7 @@ export type DeviceChannel = {
 
 export type DeviceResults = {
   people: readonly SearchPersonItem[];
+  groupDms: readonly SearchGroupDmItem[];
   channels: readonly DeviceChannel[];
 };
 
@@ -51,7 +55,7 @@ const selectStatuses = (state: {
 }): ChannelStatus[] => state.context.userChannelStatuses;
 
 /**
- * People and channels matching `query`, searched on the device from synced
+ * People, group DMs and channels matching `query`, searched on the device from synced
  * state; with no query, all of them. The indexes hold names only, so a message arriving (an
  * unread count changing) never rebuilds them; unread, starred and closed are
  * looked up for the rows returned.
@@ -63,6 +67,7 @@ export function useDeviceSearch(query: string): DeviceResults {
   useHydrateWorkspaceChannels(true);
 
   const people = usePeopleSearch(query, LIMIT);
+  const groupDms = useGroupDmsSearch(query);
 
   const channelIndex = useMemo(() => {
     const byId = new Map<string, IndexedChannel>();
@@ -127,5 +132,5 @@ export function useDeviceSearch(query: string): DeviceResults {
       .map(withStatus);
   }, [channelIndex, query, statusById]);
 
-  return { people, channels };
+  return { people, groupDms, channels };
 }

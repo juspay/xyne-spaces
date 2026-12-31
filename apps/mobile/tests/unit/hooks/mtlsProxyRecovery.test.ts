@@ -189,9 +189,9 @@ describe('proxy recovery wiring (source contracts)', () => {
     assert.match(swiftModule, /@objc\(restart:resolve:reject:\)/);
   });
 
-  it('binds the health probe to the current capability', () => {
+  it('counts the proxy as healthy only when it saw the nonce of the probe', () => {
     assert.match(swiftServer, /static let healthProbePath = "\/proxy-health"/);
-    assert.match(swiftServer, /constantTimeEquals\(probeCapability, session\.capability\)/);
+    assert.match(swiftServer, /takeProbeNonce\(nonce\) else/);
   });
 
   it('restarts on an ephemeral port and keeps the auth token', () => {

@@ -60,28 +60,23 @@ function buildUrl(path: string): string {
   return `${API_BASE_URL}${normalizedPath}`;
 }
 
-function toResponseMessage(statusCode: number, responseBody: string): string {
+function toResponseMessage(statusCode: number): string {
   if (statusCode === 0) {
     return 'mTLS request failed before receiving an HTTP response';
   }
-  if (!responseBody) {
-    return `mTLS request failed with status ${statusCode}`;
-  }
-  return `mTLS request failed with status ${statusCode}: ${responseBody}`;
+  return `mTLS request failed with status ${statusCode}`;
 }
 
 function parseJson<T>(response: MtlsResponse, url: string): T {
   try {
     return getResponseJson<T>(response);
   } catch {
-    // Debug: log the actual response (truncated) and include in error for diagnosis
+    // The body can hold a member's data, and the query can hold a token: neither goes in the text.
     const bodyText = getResponseText(response);
-    const preview = bodyText.length > 200 ? bodyText.substring(0, 200) + '...' : bodyText;
     const contentTypeHint = bodyText.trimStart().startsWith('<') ? ' (likely HTML)' : '';
-    console.warn('[mTLS] Non-JSON response:', { url, bodyLength: bodyText.length, preview });
     throw new Error(
-      `[mTLS] Expected JSON response from ${url}, but received non-JSON body${contentTypeHint}. ` +
-        `Body preview: ${preview || '(empty)'}`,
+      `[mTLS] Expected JSON response from ${url.split('?', 1)[0]}, but received ` +
+        `${bodyText.length} characters of non-JSON body${contentTypeHint}`,
     );
   }
 }
@@ -187,7 +182,7 @@ export async function mtlsRequestJson<T>(path: string, options?: MtlsRequestOpti
   if (response.statusCode < 200 || response.statusCode >= 300) {
     const responseBody = getResponseText(response);
     throw new MtlsRequestError(
-      toResponseMessage(response.statusCode, responseBody),
+      toResponseMessage(response.statusCode),
       response.statusCode,
       responseBody,
     );
@@ -219,7 +214,7 @@ export async function mtlsRequestText(
   if (response.statusCode < 200 || response.statusCode >= 300) {
     const responseBody = getResponseText(response);
     throw new MtlsRequestError(
-      toResponseMessage(response.statusCode, responseBody),
+      toResponseMessage(response.statusCode),
       response.statusCode,
       responseBody,
     );

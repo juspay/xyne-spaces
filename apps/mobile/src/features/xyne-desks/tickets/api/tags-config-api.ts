@@ -18,7 +18,7 @@ export {
 export const tagsConfigApi = {
   getAllGeneratedTags: async (channelId: string): Promise<ChannelGeneratedTagItem[]> => {
     const res = await apiGet<{ tags: ChannelGeneratedTagItem[] }>(
-      `/channels/${channelId}/tags-config/all-generated-tags`,
+      `/channels/${encodeURIComponent(channelId)}/tags-config/all-generated-tags`,
     );
     return res.tags ?? [];
   },
@@ -27,7 +27,7 @@ export const tagsConfigApi = {
     const params = new URLSearchParams();
     for (const tag of tags) params.append('tags', tag);
     const res = await apiGet<{ conversationIds: string[] }>(
-      `/channels/${channelId}/tags-config/conversations-by-tags?${params.toString()}`,
+      `/channels/${encodeURIComponent(channelId)}/tags-config/conversations-by-tags?${params.toString()}`,
     );
     return res.conversationIds ?? [];
   },

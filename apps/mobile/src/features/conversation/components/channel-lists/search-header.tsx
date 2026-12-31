@@ -8,6 +8,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -65,7 +66,7 @@ export function SearchHeader({
   const glass = useGlassColors();
   const muted = useCSSVariable(cssVar('muted')) as string;
   const { width } = useWindowDimensions();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const progress = useSharedValue(0);
   const openWidth = width - GLASS_HEADER_EDGE_INSET * 2 - GLASS_BUTTON_SIZE - FIELD_GAP;
 

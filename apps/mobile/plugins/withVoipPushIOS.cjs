@@ -1011,11 +1011,14 @@ function ensureDelegateConformance(contents) {
   }
 
   // Expo SDK 55 generates `class AppDelegate`, while older templates used
-  // `public class AppDelegate`. Keep PushKit conformance on the class so Swift
+  // `public class AppDelegate`, and SDK 58 adds `ExpoReactNativeFactoryProvider`
+  // after `ExpoAppDelegate`. Keep PushKit conformance on the class so Swift
   // exposes its optional Objective-C delegate callbacks to PKPushRegistry.
-  return contents.replace(/\b(?:public\s+)?class AppDelegate: ExpoAppDelegate \{/, match =>
-    match.replace('ExpoAppDelegate {', 'ExpoAppDelegate, PKPushRegistryDelegate {'),
-  );
+  const declaration = /\b((?:public\s+)?class AppDelegate: ExpoAppDelegate(?:, \w+)*) \{/;
+  if (!declaration.test(contents)) {
+    throw new Error('[withVoipPushIOS] Could not find the AppDelegate class declaration.');
+  }
+  return contents.replace(declaration, (_match, head) => `${head}, PKPushRegistryDelegate {`);
 }
 
 function ensureVoipRegistryProperty(contents) {

@@ -56,7 +56,11 @@ function writeAlertsForKey(key: string, alerts: SosAlert[]): void {
     deleteKeys([key]);
     return;
   }
-  setJson(key, alerts);
+  // Only the type is read from a stored alert's rawData; the rest would be a second copy.
+  setJson(
+    key,
+    alerts.map(alert => ({ ...alert, rawData: { type: alert.rawData?.['type'] ?? '' } })),
+  );
 }
 
 function writePersistedAlerts(): void {

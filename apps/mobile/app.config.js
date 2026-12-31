@@ -11,6 +11,8 @@ const {
   iosAppGroupIdentifier,
 } = require('./config/variants.cjs');
 
+const APPLE_TEAM_ID = 'YM9U73Z2JM';
+
 /**
  * Expo evaluates this file with Sucrase + requireFromString (CommonJS).
  * With package.json "type": "module", shared helpers must live in .cjs files.
@@ -28,6 +30,15 @@ module.exports = ({ config }) => {
 
   const defaultAndroidApplicationId = getDefaultAndroidApplicationId();
 
+  const mtlsEnabled = (
+    process.env.EXPO_PUBLIC_MTLS_ENABLED ||
+    process.env.MTLS_ENABLED ||
+    'true'
+  ).trim();
+  if (variantKey === 'prod' && mtlsEnabled.toLowerCase() === 'false') {
+    throw new Error('The prod variant must use the device certificate: remove MTLS_ENABLED=false.');
+  }
+
   return {
     ...config,
     name: v.displayName,
@@ -43,7 +54,7 @@ module.exports = ({ config }) => {
       ...(v.iosBuildNumber ? { buildNumber: v.iosBuildNumber } : {}),
       bundleIdentifier: v.iosBundleIdentifier,
       googleServicesFile: googleServicesPlistPath(v),
-      appleTeamId: 'YM9U73Z2JM',
+      appleTeamId: APPLE_TEAM_ID,
       entitlements: { 'aps-environment': 'development' },
       infoPlist: {
         CFBundleURLTypes: [
@@ -57,7 +68,7 @@ module.exports = ({ config }) => {
         NSMicrophoneUsageDescription:
           'Allow Xyne Spaces to use your microphone for calls and voice features.',
         NSSpeechRecognitionUsageDescription:
-          'Allow Xyne Spaces to turn what you say into text for Xyne AI.',
+          'Allow Xyne Spaces to turn what you say into text when you dictate. This happens on your iPhone when it can; otherwise your voice is sent to Apple to be turned into text.',
         NSLocationWhenInUseUsageDescription: 'Allow Xyne Spaces to access your location.',
         UIBackgroundModes: ['voip', 'remote-notification', 'fetch', 'audio'],
         AppGroupIdentifier: iosAppGroupIdentifier(v),
@@ -72,10 +83,6 @@ module.exports = ({ config }) => {
       ...(v.androidVersionCode ? { versionCode: v.androidVersionCode } : {}),
       googleServicesFile: googleServicesJsonPath(v),
       predictiveBackGestureEnabled: false,
-      notification: {
-        icon: './assets/images/notification.png',
-        color: '#ffffff',
-      },
       permissions: [
         'android.permission.RECORD_AUDIO',
         'android.permission.CAMERA',
@@ -141,7 +148,6 @@ module.exports = ({ config }) => {
       './plugins/withScreenShareAndroid.cjs',
       './plugins/withDeepLinks.cjs',
       './plugins/withAppStartupTimingsAndroid.cjs',
-      './plugins/withReactNativeShadowTreeFixAndroid.cjs',
       ['@react-native-google-signin/google-signin', { iosUrlScheme: v.googleSignInIosUrlScheme }],
       './plugins/withShareTargetAndroid.cjs',
       './plugins/withShareTargetIOS.cjs',
@@ -227,6 +233,8 @@ module.exports = ({ config }) => {
     extra: {
       ...config?.extra,
       appVariant: variantKey,
+      /** The Keychain group the app shares with its notification extension (withSharedAuthTokenIOS). */
+      lotusKeychainAccessGroup: `${APPLE_TEAM_ID}.${v.iosBundleIdentifier}`,
       googleSignInIosClientId: v.googleSignInIosClientId,
       googleSignInWebClientId: v.googleSignInWebClientId,
       /**
@@ -245,18 +253,15 @@ module.exports = ({ config }) => {
       // Comma-separated retired public origins whose deep links are rewritten to the public origin.
       lotusLegacyPublicDeepLinkOrigins: (process.env.LEGACY_PUBLIC_DEEP_LINK_ORIGINS || '').trim(),
       lotusAppEnv: (process.env.EXPO_PUBLIC_APP_ENV || process.env.APP_ENV || '').trim(),
-      lotusMtlsEnabled: (
-        process.env.EXPO_PUBLIC_MTLS_ENABLED ||
-        process.env.MTLS_ENABLED ||
-        'true'
-      ).trim(),
+      lotusMtlsEnabled: mtlsEnabled,
       /**
        * PY-JP-013 runtime code-integrity checks. Active only for the `prod` variant AND only in
        * release builds — the plugin writes INTEGRITY_ENFORCED=false into defaultConfig and true
        * into buildTypes.release. Two reasons: dev/sandbox are signed with the committed debug
        * keystore (the signature pin would correctly reject them), and any debug build is always
        * FLAG_DEBUGGABLE, so enforcing there could only ever block `pnpm run android:prod:debug`.
-       * Set LOTUS_INTEGRITY_ENFORCED=false to disable everywhere if a bad pin ever ships.
+       * LOTUS_INTEGRITY_ENFORCED=false disables them all. Android prebuild refuses that, and an empty
+       * installer list, unless LOTUS_INTEGRITY_LOCAL_BUILD=true marks a build that is never shipped.
        */
       lotusIntegrityEnforced:
         isProductionVariant &&
@@ -266,7 +271,7 @@ module.exports = ({ config }) => {
        * Trusted install sources. Set the variable to an empty value to disable *only* the
        * install-origin check while keeping the signature and anti-debug checks active — needed
        * to run a real release build locally, since `adb install` records no installing package:
-       *   LOTUS_INTEGRITY_ALLOWED_INSTALLERS= pnpm run prebuild:prod
+       *   LOTUS_INTEGRITY_LOCAL_BUILD=true LOTUS_INTEGRITY_ALLOWED_INSTALLERS= pnpm run prebuild:prod
        * An unset variable keeps the production default.
        */
       lotusIntegrityAllowedInstallers:

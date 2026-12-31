@@ -164,7 +164,9 @@ describe('transitKeyStore', () => {
 
   describe('on a binary built before scoped keys', () => {
     it('gives the device key for every workspace and derives with it', async () => {
-      const deriveSharedSecret = jest.fn(async () => secret([1, 2, 3]));
+      const deriveSharedSecret = jest.fn<(serverPoint: string) => Promise<string>>(async () =>
+        secret([1, 2, 3]),
+      );
       mockModule = {
         getPublicKey: async () => ({ publicKey: 'BPUB', storage: 'tee' }),
         deriveSharedSecret,

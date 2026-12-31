@@ -40,6 +40,7 @@ import {
   fromWheels,
   quickStart,
   scheduleDays,
+  editProblem,
   scheduleProblem,
   scheduleRequest,
   startOfDay,
@@ -256,7 +257,14 @@ function ScheduleForm({ edit }: { edit?: EditSetup }): ReactElement {
     const problem =
       guestText.trim() && parseGuests(guestText, guests).invalid.length > 0
         ? 'Fix the guest emails'
-        : scheduleProblem(form, new Date());
+        : (scheduleProblem(form, new Date()) ??
+          (edit
+            ? editProblem(form, {
+                externalId: edit.externalId,
+                seriesId: edit.seriesId,
+                applyToSeries,
+              })
+            : null));
     if (problem) {
       void haptics.error();
       toast.warning({ id: 'schedule-call-problem', title: problem });

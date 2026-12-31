@@ -22,6 +22,7 @@ import {
   userQuestionComponentToMarkdown,
   userQuestionFlowToMarkdown,
 } from './flowUserQuestionUtils';
+import { labelUserMentions } from './mentionHtmlToMarkdown';
 import { normalizeMarkdownListIndentation } from './markdownListNormalization';
 import { sanitizeFlowUrl } from './flowUrlUtils';
 import {
@@ -114,13 +115,13 @@ export type FlowTextNormalizationOptions = {
   omitButtons?: boolean;
 };
 
-const FLOW_JSON_DIV_PATTERN = /<div\b[^>]*\bdata-flow-json\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
-const ANGLE_LINK_PATTERN = /<(https?:[^|>]*)\|([^>]+)>|<(https?:[^>\s]+)>/g;
-const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:>]+)(?::([^>]+))?>/gi;
-const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const GROUP_MENTION_PATTERN = /<!subteam\^([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const CHANNEL_MENTION_PATTERN = /<#([A-Za-z0-9_.-]+)(?:\|([^>]*))?>/g;
-const BROADCAST_MENTION_PATTERN = /<!([a-z]+)(?:\|[^>]*)?>/gi;
+const FLOW_JSON_DIV_PATTERN = /<div\b[^<>]*\bdata-flow-json\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
+const ANGLE_LINK_PATTERN = /<(https?:[^|<>]*)\|([^<>]+)>|<(https?:[^<>\s]+)>/g;
+const FLOW_MENTION_PATTERN = /<(userid|channelid|groupid|broadcast):([^:<>]+)(?::([^<>]+))?>/gi;
+const USER_MENTION_PATTERN = /<@([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const GROUP_MENTION_PATTERN = /<!subteam\^([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const CHANNEL_MENTION_PATTERN = /<#([A-Za-z0-9_.-]+)(?:\|([^<>]*))?>/g;
+const BROADCAST_MENTION_PATTERN = /<!([a-z]+)(?:\|[^<>]*)?>/gi;
 const SHORTCODE_PATTERN = /:([a-zA-Z0-9_+-]+):/g;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -153,6 +154,20 @@ const isFlowDefinitionLike = (value: unknown): value is FlowDefinitionLike =>
   (value['state'] === undefined ||
     (isRecord(value['state']) &&
       (value['state']['values'] === undefined || isRecord(value['state']['values']))));
+
+const MAX_FLOW_DEPTH = 100;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+const isTooDeep = (value: unknown, depth = 0): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (depth > MAX_FLOW_DEPTH || Object.values(value).some(child => isTooDeep(child, depth + 1)));
+
+/** Removes what is valid JSON but throws once a card turns it into text or a link. */
+const toSafeFlowValue = (key: string, value: unknown): unknown => {
+  if (key === 'toString') return undefined;
+  return typeof value === 'string' ? value.replace(LONE_SURROGATE, '\ufffd') : value;
+};
 
 const getMapValue = <T>(
   map: ReadonlyMap<string, T> | Record<string, T> | undefined,
@@ -194,6 +209,22 @@ export const isSafeFlowLink = (href: string): boolean =>
   /^https?:\/\//i.test(sanitizeFlowUrl(href));
 
 const escapeMarkdownLabel = (value: string): string => value.replace(/[\\[\]]/g, '\\$&');
+
+const EMBEDDED_IMAGE = /^data:image\//i;
+
+/**
+ * A link for a card image on the web: loading it without a tap would tell its host who read
+ * the card and when. Null when the image is embedded in the card, which is safe to draw.
+ */
+export const flowImageLinkMarkdown = (
+  props: Record<string, unknown> | undefined,
+  options: FlowTextNormalizationOptions,
+): string | null => {
+  const src = getUrlProp(props, 'src');
+  if (EMBEDDED_IMAGE.test(src)) return null;
+  const alt = normalizeFlowTextToMarkdown(getStringProp(props, 'alt') || 'Image', options);
+  return isSafeFlowLink(src) ? `[${escapeMarkdownLabel(alt)}](${src})` : alt;
+};
 
 const convertAngleLinksToMarkdown = (text: string): string =>
   text.replace(
@@ -362,16 +393,26 @@ export const replaceEmojiShortcodesWithMarkdown = (
   return normalizeOutsideCode(text, value => normalizeEmojiShortcodes(value, options));
 };
 
+/** Labels each user mention with that person's own name, not the one the card has. */
+export const labelFlowMentions = (
+  markdown: string,
+  { userNames }: FlowTextNormalizationOptions,
+): string => {
+  const unknownName = userNames instanceof Map && userNames.size > 0 ? null : undefined;
+  return labelUserMentions(markdown, id => getMapValue(userNames, id) ?? unknownName);
+};
+
 export const normalizeFlowTextToMarkdown = (
   text: string,
   options: FlowTextNormalizationOptions = {},
 ): string => {
   if (!text) return '';
-  return normalizeOutsideCode(text, value => {
+  const markdown = normalizeOutsideCode(text, value => {
     const links = convertAngleLinksToMarkdown(value);
     const mentions = normalizeMentionTokens(links, options);
     return normalizeEmojiShortcodes(normalizeMessageFormatting(mentions), options);
   });
+  return labelFlowMentions(markdown, options);
 };
 
 const getPlanTodoMarkdown = (
@@ -664,11 +705,15 @@ export const flowDefinitionToMarkdown = (
   }
 
   if (isUserQuestionFlow(definition)) {
-    return normalizeMarkdownListIndentation(userQuestionFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(userQuestionFlowToMarkdown(definition, options), options),
+    );
   }
 
   if (isMcpSuggestFlow(definition)) {
-    return normalizeMarkdownListIndentation(mcpSuggestFlowToMarkdown(definition, options));
+    return normalizeMarkdownListIndentation(
+      labelFlowMentions(mcpSuggestFlowToMarkdown(definition, options), options),
+    );
   }
 
   return normalizeMarkdownListIndentation(
@@ -676,7 +721,7 @@ export const flowDefinitionToMarkdown = (
       typeof definition.title === 'string'
         ? normalizeFlowTextToMarkdown(definition.title, options)
         : '',
-      flowComponentsToMarkdown(definition.components, options),
+      labelFlowMentions(flowComponentsToMarkdown(definition.components, options), options),
     ]
       .filter(Boolean)
       .join('\n\n'),
@@ -691,8 +736,9 @@ export const flowComponentTextToMarkdown = (
 const parseFlowDefinition = (escaped: string): FlowDefinitionLike | null => {
   if (!escaped) return null;
   try {
-    const parsed: unknown = JSON.parse(decodeEntitySet(escaped, FLOW_JSON_ENTITIES));
-    return isFlowDefinitionLike(parsed) ? parsed : null;
+    const json = decodeEntitySet(escaped, FLOW_JSON_ENTITIES);
+    const parsed: unknown = JSON.parse(json, toSafeFlowValue);
+    return !isTooDeep(parsed) && isFlowDefinitionLike(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -710,8 +756,10 @@ export const parseFlowJsonParts = (html: string): FlowJsonPart[] => {
   const parts: FlowJsonPart[] = [];
   const lowerHtml = html.toLowerCase();
   let cursor = 0;
-  for (const match of html.matchAll(FLOW_JSON_DIV_PATTERN)) {
-    const parsed = parseFlowDefinition(match[2] ?? '');
+  // Nothing can match after the last `>`; broken markup there is slow to search.
+  const searchable = html.slice(0, html.lastIndexOf('>') + 1);
+  for (const match of searchable.matchAll(FLOW_JSON_DIV_PATTERN)) {
+    const parsed = parseFlowDefinition(match[1] ?? match[2] ?? '');
     if (!parsed) continue;
 
     const start = match.index ?? 0;

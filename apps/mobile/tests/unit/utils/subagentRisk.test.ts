@@ -43,8 +43,23 @@ describe('subagentRisk', () => {
     assert.equal(integrationLabelForServerType('xyne-spaces', integrations), 'Xyne Spaces');
   });
 
-  it('defaults to readable when the server is unknown', () => {
-    assert.equal(riskForSubagent('unknown', []), 'read');
-    assert.equal(riskForSubagent(undefined, undefined), 'read');
+  it('says so when the server is unknown', () => {
+    assert.equal(riskForSubagent('unknown', []), 'unknown');
+    assert.equal(riskForSubagent(undefined, undefined), 'unknown');
+  });
+
+  it('never calls a server Readable when nothing is known about its tools', () => {
+    assert.equal(riskForSubagent('empty', [integration('empty', 'Empty', [], [])]), 'unknown');
+  });
+
+  it('matches server names exactly, not when one only contains the other', () => {
+    const integrations = [integration('github', 'GitHub', [], ['read'])];
+    assert.equal(riskForSubagent('github-enterprise-admin', integrations), 'unknown');
+    assert.equal(riskForSubagent('git', integrations), 'unknown');
+    assert.equal(riskForSubagent('GitHub', integrations), 'read');
+    assert.equal(
+      integrationLabelForServerType('github-enterprise-admin', integrations),
+      'Github Enterprise Admin',
+    );
   });
 });

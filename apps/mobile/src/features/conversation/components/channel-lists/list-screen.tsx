@@ -71,6 +71,7 @@ export function ListScreen({ title, children }: ListScreenProps): ReactElement {
           onScroll={onScroll}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{
+            flexGrow: 1,
             paddingTop: headerHeight,
             paddingHorizontal: CHANNEL_INFO_CARD_INSET_X,
             paddingBottom: CHANNEL_INFO_PADDING_BOTTOM + insets.bottom,

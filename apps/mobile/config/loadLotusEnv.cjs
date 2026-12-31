@@ -6,6 +6,8 @@
  * Also mirrors non-Expo keys from apps/legacy-style `.env.*` into `EXPO_PUBLIC_*`
  * so Metro can inline them into the JS bundle.
  *
+ * `node config/loadLotusEnv.cjs <command>` runs a command, such as Gradle, with that environment.
+ *
  * Logs effective variables at startup (prefix `[Lotus env]`). Set `LOTUS_ENV_LOG=0` to disable.
  */
 
@@ -153,3 +155,11 @@ function loadLotusEnv() {
 }
 
 module.exports = { loadLotusEnv };
+
+if (require.main === module) {
+  loadLotusEnv();
+  const [command, ...args] = process.argv.slice(2);
+  const { status, error } = require('child_process').spawnSync(command, args, { stdio: 'inherit' });
+  if (error) throw error;
+  process.exit(status ?? 1);
+}

@@ -250,9 +250,13 @@ export function useConversationRenderTokens(): ChatRenderTokens {
   return tokens;
 }
 
+/** The words are in Inter, as the name and time over them are. */
+const BODY_FONTS = { regular: FONTS.normal, medium: FONTS.medium, bold: FONTS.bold } as const;
+
 function flatTokens(base: ChatRenderTokens, palette: ConversationPalette): ChatRenderTokens {
   return {
     ...base,
+    bodyFonts: BODY_FONTS,
     foreground: palette.foreground,
     foregroundMuted: palette.muted,
     mutedForeground: palette.muted,

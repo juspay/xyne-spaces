@@ -1,5 +1,5 @@
 import { type ReactElement, useEffect, useRef } from 'react';
-import { Pressable, TextInput, View } from 'react-native';
+import { Pressable, TextInput, View, type TextInputInstance } from 'react-native';
 import { Search, X } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -30,7 +30,7 @@ export const SearchBar = ({
   autoCapitalize = 'none',
   autoCorrect = false,
 }: SearchBarProps): ReactElement => {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const secondaryTextColor = useCSSVariable('--color-secondary-text') as string;
 
   useEffect(() => {

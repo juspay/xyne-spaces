@@ -29,7 +29,7 @@ const WORDING: ResultsWording = {
 /** Markup out of a ticket's text: Vespa tags its matches. */
 function plain(text: string | undefined): string {
   return (text ?? '')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<[^<>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

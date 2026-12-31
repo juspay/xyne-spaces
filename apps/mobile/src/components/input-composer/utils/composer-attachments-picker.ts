@@ -3,6 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { v4 as uuidv4 } from 'uuid';
 
 import { resolveAttachmentImageDimensions } from '@/src/utils/getImageDimensions';
+import { deleteCacheDirectory } from '@/src/utils/mtlsDiskCache';
 
 import type { ComposerAttachment } from '../input-composer.types';
 import {
@@ -12,7 +13,19 @@ import {
 } from './attachmentPolicy';
 
 const ALL_FILE_TYPES = '*/*';
+/** Where pasted pictures are kept until sent (pasteComposerAttachments). */
+export const PASTED_IMAGE_DIRECTORY = 'PastedImages';
+/** Where the Expo pickers, the video thumbnailer and pasting keep their copies. */
+const PICKED_FILE_DIRECTORIES = [
+  'ImagePicker',
+  'DocumentPicker',
+  'VideoThumbnails',
+  PASTED_IMAGE_DIRECTORY,
+];
 const HEIC_EXTENSIONS = new Set(['.heic', '.heif']);
+
+/** For sign-out: messages use the uploaded file, so the copies are not needed again. */
+export const clearPickedFiles = (): void => PICKED_FILE_DIRECTORIES.forEach(deleteCacheDirectory);
 
 export type AttachmentPicker = (
   allowedFileTypes: string[],

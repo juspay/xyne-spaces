@@ -6,6 +6,7 @@ import net.juspay.xynespaces.http.MtlsFileDownloadResult
 import net.juspay.xynespaces.http.MtlsNetworkClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -134,6 +135,20 @@ class CertificateModule(
         /** requestId -> in-flight work, so JS can abort a superseded request. */
         private val inFlight = ConcurrentHashMap<String, Future<*>>()
 
+        /** requestId -> the connection its thread is on. */
+        private val inFlightConnections = ConcurrentHashMap<String, HttpURLConnection>()
+
+        /**
+         * Interrupting a thread does not wake it from a blocked socket read, so on a dead
+         * connection a cancelled request would hold its thread until the read timeout, and six
+         * of them would hold up every other request. Closing the connection frees it at once.
+         * Off the calling thread, because closing a TLS socket can block as well.
+         */
+        private fun closeConnections(connections: List<HttpURLConnection>) {
+            if (connections.isEmpty()) return
+            Thread({ connections.forEach { runCatching { it.disconnect() } } }, "mtls-cancel").start()
+        }
+
         /** Cancels that arrived before their future was registered. */
         private val cancelledRequestIds: MutableSet<String> =
             Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
@@ -153,6 +168,7 @@ class CertificateModule(
                 if (queued != null) requestExecutor.remove(queued)
             }
             inFlight.clear()
+            closeConnections(inFlightConnections.values.toList())
             cancelledRequestIds.clear()
         }
     }
@@ -286,6 +302,13 @@ class CertificateModule(
                         promise.reject("MTLS_CANCELLED", "Request was cancelled")
                         return@Runnable
                     }
+                    val client = MtlsNetworkClient(reactApplicationContext) { connection ->
+                        if (requestId != null) {
+                            inFlightConnections[requestId] = connection
+                            // A cancel before this line found no connection to close.
+                            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        }
+                    }
                     val headerMap = readableMapToStringMap(headers)
                     val normalizedMethod = (method ?: "GET").uppercase()
 
@@ -325,7 +348,7 @@ class CertificateModule(
                             android.util.Log.d("CertificateModule", "Final FormData fieldPairs count: ${fieldPairs.size}")
                             android.util.Log.d("CertificateModule", "Final FormData files count: ${fileList.size}")
 
-                            val response = MtlsNetworkClient(reactApplicationContext).makeMtlsMultipartUpload(
+                            val response = client.makeMtlsMultipartUpload(
                                 url, fieldPairs, fileList, headerMap
                             )
 
@@ -334,7 +357,7 @@ class CertificateModule(
                         // Wrapped string body { stringBody: "..." }
                         body != null && body.type == ReadableType.Map && body.asMap()?.hasKey("stringBody") == true -> {
                             val bodyString = body.asMap()!!.getString("stringBody")
-                            val response = MtlsNetworkClient(reactApplicationContext).makeMtlsRequest(
+                            val response = client.makeMtlsRequest(
                                 url, normalizedMethod, headerMap, bodyString
                             )
                             promise.resolve(buildResult(response))
@@ -363,11 +386,11 @@ class CertificateModule(
                                 android.util.Log.d("CertificateModule", "Final FormData fieldPairs count: ${fieldPairs.size}")
                                 android.util.Log.d("CertificateModule", "Final FormData files count: ${fileList.size}")
 
-                                MtlsNetworkClient(reactApplicationContext).makeMtlsMultipartUpload(
+                                client.makeMtlsMultipartUpload(
                                     url, fieldPairs, fileList, headerMap
                                 )
                             } else {
-                                MtlsNetworkClient(reactApplicationContext).makeMtlsRequest(
+                                client.makeMtlsRequest(
                                     url, normalizedMethod, headerMap, bodyString
                                 )
                             }
@@ -376,7 +399,7 @@ class CertificateModule(
                         }
                         // No body or unsupported type
                         else -> {
-                            val response = MtlsNetworkClient(reactApplicationContext).makeMtlsRequest(
+                            val response = client.makeMtlsRequest(
                                 url, normalizedMethod, headerMap, null
                             )
                             promise.resolve(buildResult(response))
@@ -387,7 +410,10 @@ class CertificateModule(
                 } catch (e: Exception) {
                     promise.reject("MTLS_REQUEST_ERROR", e.message, e)
                 } finally {
-                    if (requestId != null) inFlight.remove(requestId)
+                    if (requestId != null) {
+                        inFlight.remove(requestId)
+                        inFlightConnections.remove(requestId)
+                    }
                 }
             },
             Unit
@@ -430,6 +456,7 @@ class CertificateModule(
             return
         }
         future.cancel(true)
+        closeConnections(listOfNotNull(inFlightConnections.remove(requestId)))
         // A cancelled task that never started still occupies its queue slot, and the
         // request's headers, body and promise with it, until a worker gets around to
         // discarding it. Removing it hands that back immediately.

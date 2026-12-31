@@ -1,6 +1,10 @@
 import { BottomSheetFlatList, type BottomSheetFlatListMethods } from '@gorhom/bottom-sheet';
 import { memo, useCallback, useMemo, useRef, type ReactElement, type RefObject } from 'react';
-import { type NativeScrollEvent, type NativeSyntheticEvent, type ViewToken } from 'react-native';
+import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ListViewToken,
+} from 'react-native';
 
 import {
   EMOJI_PICKER_ROW_HEIGHT,
@@ -24,7 +28,7 @@ type EmojiPickerListProps = {
   isSearching: boolean;
   traceId: string;
   onSelect: (selection: EmojiPickerSelection) => void;
-  onViewableItemsChanged: (info: { viewableItems: ViewToken[] }) => void;
+  onViewableItemsChanged: (info: { viewableItems: ListViewToken[] }) => void;
 };
 
 const EmojiPickerList = memo(function EmojiPickerList({
@@ -66,7 +70,7 @@ const EmojiPickerList = memo(function EmojiPickerList({
     [],
   );
 
-  const listEmpty = isSearching ? <EmojiPickerListEmpty /> : null;
+  const listEmpty = isSearching ? <EmojiPickerListEmpty /> : undefined;
   const handleScrollBeginDrag = useCallback((): void => {
     scrollStartedRef.current = true;
     logEmojiPickerDiagnostic(traceId, 'list_scroll_begin', { itemCount: items.length });

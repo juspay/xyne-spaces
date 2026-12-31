@@ -7,6 +7,7 @@ import {
   MS_PER_DAY,
   MS_PER_MINUTE,
 } from '@/src/features/conversation/model/message-time';
+import { buildReminderMessagePreview } from '@/src/features/chat/v3/model/reminder';
 import {
   scheduleDateLabel,
   scheduleWhenLabel,
@@ -376,6 +377,21 @@ export const omitBookmarkMetadata = (
 
 export const truncateBookmarkPreview = (value: string): string =>
   value.length > PREVIEW_MAX_LENGTH ? `${value.slice(0, PREVIEW_MAX_LENGTH - 1)}...` : value;
+
+/** The text a bookmark shows: always the live message's, never a saved copy. */
+export const bookmarkPreview = (
+  message: HydratedBookmarkMessage | null | undefined,
+  isLoaded: boolean,
+): string => {
+  if (message?.isDeleted) return 'Message deleted';
+  if (!message && isLoaded) return 'Message unavailable';
+  return truncateBookmarkPreview(
+    buildReminderMessagePreview(
+      message?.content,
+      !!message?.hasAttachment || !!message?.attachments?.length,
+    ),
+  );
+};
 
 export const formatBookmarkDateLabel = (timestamp: number): string =>
   new Date(timestamp).toLocaleDateString(undefined, {

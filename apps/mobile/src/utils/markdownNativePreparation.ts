@@ -4,7 +4,8 @@ const FENCE_OPEN_LINE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})[^\n]*$/;
 const FENCE_CLOSE_LINE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
 const MARKDOWN_LIST_ITEM_PATTERN = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+/;
 const BARE_URL_AT_START = /^https?:\/\/[^\s<>()]+/;
-const TRAILING_URL_PUNCTUATION = /[.,!?;:]+$/;
+// The lookbehind starts each run once; without it a long run is read again from every mark.
+const TRAILING_URL_PUNCTUATION = /(?<![.,!?;:])[.,!?;:]+$/;
 const NATIVE_CODE_BLOCK_END_GUARD = '\n\u200B';
 const CHAT_ARCHIVE_URL_WITH_SUFFIX_PATTERN =
   /^(https?:\/\/[^/\s<>()]+\/archives\/[A-Z0-9]+\/p\d{16})([A-Z][^\s<>()]*)$/;
@@ -23,38 +24,65 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
   return { url: withoutTrailing, suffix: '', trailing };
 };
 
-const findMarkdownLinkEnd = (text: string, start: number): number | null => {
-  let cursor = start + 1;
-  while (cursor < text.length) {
-    if (text[cursor] === '\\') {
-      cursor += 2;
-      continue;
-    }
-    if (text[cursor] === ']') break;
-    cursor += 1;
-  }
-  if (text[cursor] !== ']' || text[cursor + 1] !== '(') return null;
+const MARKDOWN_LINK = /\[([^[\]]+)\]\(([^)]+)\)/g;
 
-  cursor += 2;
-  let depth = 0;
-  while (cursor < text.length) {
-    const char = text[cursor];
+const replaceLinks = (text: string, link: RegExp, replacement: string): string => {
+  // No link can end after the last ")"; searching there is slow for a run of "[a](".
+  const end = text.lastIndexOf(')') + 1;
+  return text.slice(0, end).replace(link, replacement) + text.slice(end);
+};
+
+/** Replaces each Markdown image and link with its label. */
+export const markdownLinksToLabels = (markdown: string): string =>
+  replaceLinks(
+    replaceLinks(markdown, /!\[([^[\]]*)\]\([^)]+\)/g, '$1'),
+    /\[([^[\]]+)\]\([^)]+\)/g,
+    '$1',
+  );
+
+export const removeMarkdownLinks = (markdown: string): string =>
+  replaceLinks(markdown, MARKDOWN_LINK, ' ');
+
+/** The Markdown links in a text. Like above, it does not search after the last ")". */
+export const matchMarkdownLinks = (markdown: string): RegExpMatchArray[] => [
+  ...markdown.slice(0, markdown.lastIndexOf(')') + 1).matchAll(MARKDOWN_LINK),
+];
+
+/**
+ * Where each `[label](url)` ends, keyed by the index of its `[`. One pass over the text:
+ * searching again from every `[` froze the app on a message full of brackets.
+ */
+export const findMarkdownLinkEnds = (text: string): ReadonlyMap<number, number> => {
+  const ends = new Map<number, number>();
+  if (!text.includes('](')) return ends;
+
+  let openLabels: number[] = [];
+  // For every open `(`, the labels it is the url of.
+  const openParens: number[][] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
     if (char === '\\') {
-      cursor += 2;
-      continue;
-    }
-    if (char === '(') {
-      depth += 1;
+      index += 1;
+      if (text[index] === '[') openLabels.push(index);
+    } else if (char === '[') {
+      openLabels.push(index);
+    } else if (char === ']') {
+      if (text[index + 1] === '(') {
+        openParens.push(openLabels);
+        index += 1;
+      }
+      openLabels = [];
+    } else if (char === '(') {
+      openParens.push([]);
     } else if (char === ')') {
-      if (depth === 0) return cursor + 1;
-      depth -= 1;
+      for (const label of openParens.pop() ?? []) ends.set(label, index + 1);
     }
-    cursor += 1;
   }
-  return null;
+  return ends;
 };
 
 const linkBareUrlsInInlineMarkdown = (text: string): string => {
+  const linkEnds = findMarkdownLinkEnds(text);
   let out = '';
   let cursor = 0;
 
@@ -62,8 +90,8 @@ const linkBareUrlsInInlineMarkdown = (text: string): string => {
     const char = text[cursor];
 
     if (char === '[') {
-      const linkEnd = findMarkdownLinkEnd(text, cursor);
-      if (linkEnd !== null) {
+      const linkEnd = linkEnds.get(cursor);
+      if (linkEnd !== undefined) {
         out += text.slice(cursor, linkEnd);
         cursor = linkEnd;
         continue;
@@ -79,7 +107,7 @@ const linkBareUrlsInInlineMarkdown = (text: string): string => {
       }
     }
 
-    if (char === 'h') {
+    if (text.startsWith('http', cursor)) {
       const match = BARE_URL_AT_START.exec(text.slice(cursor));
       if (match) {
         const raw = match[0];
@@ -200,11 +228,30 @@ const endsWithFencedCodeBlock = (segments: Array<{ text: string; fenced: boolean
   return false;
 };
 
+// Code, a plain web image, or any other `![` that does not start one of our own emoji files.
+const CODE_OR_IMAGE =
+  /(?<!`)(`+)(?!`)[^`]+\1(?!`)|(?<![!\\])!\[([^[\]]*)\]\((https?:[^()[\]\s]+)\)|!\[(?!(?:\\[\\[\]]|[^\\[\]`<])*\]\(file:\/\/\/[\w./%~-]+\/emojis\/[\w.-]+\))/gi;
+
+/**
+ * The native renderer downloads images without a tap, which tells their host who read the
+ * message and when. Turns web images into links and splits every other `![` with an invisible
+ * character, so only our own emoji files stay images. Must run last, on the text being rendered.
+ */
+export const linkRemoteImages = (markdown: string): string => {
+  // An image needs a `](` or a `]:`. Without either, `![` is text, such as Rust's `vec![0; 4]`.
+  if (!markdown.includes('![') || !/\](?:\(|:)/.test(markdown)) return markdown;
+  return markdown.replace(
+    CODE_OR_IMAGE,
+    (token: string, _ticks: string, alt?: string, url?: string) =>
+      url ? `[${alt?.trim() || url}](${url})` : token.replace(/!\[/g, '!\u2060['),
+  );
+};
+
 /**
  * md4c treats a lone newline as a soft break (rendered as a space). Promote
  * single newlines outside fenced code blocks to CommonMark hard breaks.
  */
-export function prepareChatMarkdownForMd4c(markdown: string): string {
+const applyChatHardBreaks = (markdown: string): string => {
   const normalizedMarkdown = markdown.replace(/\r\n?/g, '\n');
   if (
     !normalizedMarkdown.includes('\n') &&
@@ -228,4 +275,8 @@ export function prepareChatMarkdownForMd4c(markdown: string): string {
   }
 
   return applyHardBreaksToInlineMarkdown(normalizedMarkdown);
-}
+};
+
+/** The one preparation step for chat markdown handed to the native renderer. */
+export const prepareChatMarkdownForMd4c = (markdown: string): string =>
+  linkRemoteImages(applyChatHardBreaks(markdown));

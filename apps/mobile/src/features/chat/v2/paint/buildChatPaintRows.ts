@@ -24,6 +24,7 @@ import {
   getParentMessagePreviewMarkdown,
   stripMarkdownForPreview,
 } from '@/src/features/chat/v2/components/conversation-composer/utils/htmlToMD';
+import { mentionedDirectoryNames } from '@/src/utils/mentionNames';
 import {
   MENTION_BROADCAST_SCHEME,
   MENTION_USER_SCHEME,
@@ -48,6 +49,7 @@ import {
 import type { DmIdentitySnapshot } from '@/src/types/dm-list-item';
 import { stateMachineActor } from '@/src/machines/stateMachine';
 import { normalizeMarkdownListIndentation } from '@/src/utils/markdownListNormalization';
+import { matchMarkdownLinks, removeMarkdownLinks } from '@/src/utils/markdownNativePreparation';
 import { getAttachmentMediaKind } from '@/src/components/attachments-viewer/utils/file-viewer';
 import { activeAttachmentsOf, hasSoftDeletedAttachmentsOnly } from '@/src/utils/activeAttachments';
 
@@ -81,7 +83,7 @@ import {
   SPECIAL_SYSTEM_ROW_ESTIMATED_HEIGHT,
   estimateChatPaintRowHeight,
 } from './chatPaintSizing';
-import { decodeBasicEntities, replaceUntilStable } from '@/src/utils/htmlText';
+import { decodeBasicEntities, HTML_TAG_OR_EMPTY, stripHtmlTags } from '@/src/utils/htmlText';
 import { parseInitialMessageMdCached } from './initialMessageCache';
 
 type BuildChatPaintRowsArgs = {
@@ -140,7 +142,6 @@ type PaintIdentity = {
 
 type InitialMessageSummary = ReturnType<typeof parseInitialMessageMdCached>;
 type TextLikePreviewSegment = Extract<PaintPreviewSegment, { kind: 'text' | 'link' | 'mention' }>;
-type KnownMentionSplitter = (segments: PaintPreviewSegment[]) => PaintPreviewSegment[];
 
 const SYSTEM_SENDER: SenderPaintModel = {
   senderId: 'system',
@@ -209,13 +210,17 @@ export const computeConversationPaintSignature = (
     conversation.createdAt,
     conversation.createdBy ?? '',
     conversation.replyCount ?? 0,
+    conversation.pinned ? 1 : 0,
     conversation.ticketId ?? '',
+    conversation.pinned ? '1' : '0',
     hashString(conversation.initial_message_md),
     hashString(getConversationReactionsMd(conversation)),
     hashString(conversation.ticket_md),
     hashString(conversation.replies_md),
     hashString(conversation.parent_message_md),
     linkPreviewMdHash,
+    hashString(mentionedDirectoryNames(conversation.initial_message_md)),
+    hashString(mentionedDirectoryNames(conversation.parent_message_md)),
     getAttachmentSignature(conversation),
   ].join('~');
 };
@@ -224,7 +229,7 @@ const collapseHorizontalWhitespace = (value: string): string => value.replace(/[
 
 const stripToPlainText = (value: string): string =>
   collapseHorizontalWhitespace(
-    decodeBasicEntities(replaceUntilStable(value.replace(/<br\s*\/?>/gi, '\n'), /<[^>]*>/g, ' ')),
+    decodeBasicEntities(stripHtmlTags(value.replace(/<br\s*\/?>/gi, '\n'), HTML_TAG_OR_EMPTY, ' ')),
   ).trim();
 
 const stripInlineMarkdownFormatting = (value: string): string => stripMarkdownForPreview(value);
@@ -232,16 +237,16 @@ const stripInlineMarkdownFormatting = (value: string): string => stripMarkdownFo
 const inlinePlainText = (value: string): string =>
   collapseHorizontalWhitespace(
     stripInlineMarkdownFormatting(
-      value
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<[^>]*>/g, ' ')
-        .replace(/&nbsp;/gi, ' '),
+      stripHtmlTags(value.replace(/<br\s*\/?>/gi, '\n'), HTML_TAG_OR_EMPTY, ' ').replace(
+        /&nbsp;/gi,
+        ' ',
+      ),
     ),
   );
 
-const MARKDOWN_LINK_PATTERN = /\[([^\]]+)\]\(([^)]+)\)/g;
 const BARE_URL_PATTERN = /https?:\/\/[^\s<>()]+/g;
-const URL_TRAILING_PUNCTUATION_PATTERN = /[.,!?;:]+$/;
+// The lookbehind starts each run once; without it a long run is read again from every mark.
+const URL_TRAILING_PUNCTUATION_PATTERN = /(?<![.,!?;:])[.,!?;:]+$/;
 const ARCHIVE_URL_WITH_SUFFIX_PATTERN =
   /^(https?:\/\/[^/\s<>()]+\/archives\/[A-Z0-9]+\/p\d{16})([A-Z][^\s<>()]*)$/;
 
@@ -258,8 +263,6 @@ const splitBareUrlCandidate = (raw: string): { url: string; suffix: string; trai
   }
   return { url: withoutTrailing, suffix: '', trailing };
 };
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const decodeMentionId = (value: string): string => {
   try {
@@ -339,7 +342,7 @@ const getMarkdownUrlSegment = (
 
 const getPreviewMarkdown = (summary: InitialMessageSummary, currentUserId?: string): string => {
   if (!summary) return '';
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return '';
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return '';
 
   const forwarded =
     summary.msgType === MessageType.FORWARDED ? parseForwardedMessageXml(summary.content) : null;
@@ -352,7 +355,7 @@ const getPreviewMarkdown = (summary: InitialMessageSummary, currentUserId?: stri
 };
 
 const getInlinePreviewMarkdown = (markdown: string): string | undefined => {
-  const bodyTextOutsideLinks = markdown.replace(MARKDOWN_LINK_PATTERN, ' ');
+  const bodyTextOutsideLinks = removeMarkdownLinks(markdown);
   if (/[A-Za-z0-9]_[A-Za-z0-9]/.test(bodyTextOutsideLinks)) return undefined;
   return markdown.trim() && canRenderInlineRich(markdown) ? markdown : undefined;
 };
@@ -365,7 +368,7 @@ const getPreviewSegmentsFromMarkdown = (
   const segments: PaintPreviewSegment[] = [];
   let cursor = 0;
 
-  for (const match of markdown.matchAll(MARKDOWN_LINK_PATTERN)) {
+  for (const match of matchMarkdownLinks(markdown)) {
     const matchIndex = match.index ?? 0;
     if (matchIndex > cursor) {
       appendTextSegment(segments, inlinePlainText(markdown.slice(cursor, matchIndex)));
@@ -475,7 +478,7 @@ const getLinkPreview = (
   currentUserId?: string,
 ): LinkPreview | null => {
   if (!summary) return null;
-  if (summary.visibleTo && currentUserId && summary.visibleTo !== currentUserId) return null;
+  if (summary.visibleTo && summary.visibleTo !== currentUserId) return null;
 
   const storedMetadata = parseLinkPreviewMd(summary.link_preview_md);
   if (storedMetadata?.url) {
@@ -490,7 +493,7 @@ const getLinkPreview = (
   let label: string | null = null;
   let url = null as string | null;
 
-  for (const match of markdown.matchAll(MARKDOWN_LINK_PATTERN)) {
+  for (const match of matchMarkdownLinks(markdown)) {
     const candidateUrl = normalizePreviewUrl(match[2]);
     if (candidateUrl) {
       url = candidateUrl;
@@ -507,48 +510,6 @@ const getLinkPreview = (
   if (!url) return null;
 
   return buildLinkPreviewFromUrl({ url, label, needsMetadataFetch: true });
-};
-
-const createKnownMentionSplitter = (
-  identities: Record<string, PaintIdentity>,
-  currentUserId?: string,
-): KnownMentionSplitter => {
-  const mentionNames = Array.from(
-    new Set(
-      Object.values(identities)
-        .map(identity => identity.name?.trim())
-        .filter((name): name is string => !!name),
-    ),
-  ).sort((a, b) => b.length - a.length);
-  if (mentionNames.length === 0) return segments => segments;
-
-  const mentionPattern = new RegExp(`@(${mentionNames.map(escapeRegExp).join('|')})`, 'g');
-  const identityByName = new Map<string, PaintIdentity>();
-  for (const identity of Object.values(identities)) {
-    const name = identity.name?.trim();
-    if (name) identityByName.set(name, identity);
-  }
-
-  return segments =>
-    segments.flatMap(segment => {
-      if (segment.kind !== 'text') return segment;
-      const next: PaintPreviewSegment[] = [];
-      let cursor = 0;
-      for (const match of segment.text.matchAll(mentionPattern)) {
-        const matchIndex = match.index ?? 0;
-        if (matchIndex > cursor) {
-          appendTextSegment(next, segment.text.slice(cursor, matchIndex));
-        }
-        const matchedName = match[1] ?? '';
-        const identity = identityByName.get(matchedName);
-        appendTextSegment(next, match[0], 'mention', {
-          mentionsYou: !!identity?.id && identity.id === currentUserId,
-        });
-        cursor = matchIndex + match[0].length;
-      }
-      if (cursor < segment.text.length) appendTextSegment(next, segment.text.slice(cursor));
-      return next.length > 0 ? next : segment;
-    });
 };
 
 const getParentPreviewText = (parent: ParentMessageSummary | null): string | null => {
@@ -1000,7 +961,6 @@ const buildChatPaintRow = ({
   currentUser,
   identities,
   contentSignature,
-  splitKnownMentions,
   previousMessageRow,
 }: {
   channelId: string;
@@ -1009,7 +969,6 @@ const buildChatPaintRow = ({
   currentUser?: User | undefined;
   identities: Record<string, PaintIdentity>;
   contentSignature: string;
-  splitKnownMentions: KnownMentionSplitter;
   previousMessageRow: ChatPaintRow | null;
 }): ChatPaintRow => {
   const summary = parseInitialMessageMdCached(conversation.initial_message_md);
@@ -1030,7 +989,7 @@ const buildChatPaintRow = ({
   const parentPreviewSegments = isDeleted
     ? []
     : ensureSpacingBetweenAdjacentMentions(
-        splitKnownMentions(getPreviewSegments(getParentMessagePreviewMarkdown(parentMessage))),
+        getPreviewSegments(getParentMessagePreviewMarkdown(parentMessage)),
       );
   const parentConversationId = getParentConversationId(parentMessage);
   const shouldSuppressBody = isDeleted || kind === 'TICKET' || !!ticketPreview || !!recordingMeta;
@@ -1049,9 +1008,7 @@ const buildChatPaintRow = ({
     ? [{ text: DELETED_MESSAGE_PLACEHOLDER, kind: 'text' as const }]
     : shouldSuppressBody
       ? []
-      : ensureSpacingBetweenAdjacentMentions(
-          splitKnownMentions(getPreviewSegments(fullMarkdown, currentUser?.id)),
-        );
+      : ensureSpacingBetweenAdjacentMentions(getPreviewSegments(fullMarkdown, currentUser?.id));
   const linkPreview = shouldSuppressBody ? null : getLinkPreview(summary, currentUser?.id);
 
   const recordingPreview: RecordingPreview | null = recordingMeta
@@ -1184,7 +1141,6 @@ export const buildChatPaintRows = ({
     return [];
   }
   const identities = getIdentitySnapshot(currentUser);
-  const splitKnownMentions = createKnownMentionSplitter(identities, currentUser?.id);
   const rows: ChatPaintRow[] = [];
   let previousMessageRow: ChatPaintRow | null = null;
 
@@ -1200,7 +1156,6 @@ export const buildChatPaintRows = ({
       currentUser,
       identities,
       contentSignature,
-      splitKnownMentions,
       previousMessageRow,
     });
 
@@ -1273,7 +1228,6 @@ export const buildChatPaintRowsIncremental = ({
   }
 
   const identities = getIdentitySnapshot(currentUser);
-  const splitKnownMentions = createKnownMentionSplitter(identities, currentUser?.id);
   const previousRowsById = previousState?.rowsByConversationId ?? new Map<string, ChatPaintRow>();
 
   const rows: ChatPaintRow[] = [];
@@ -1302,7 +1256,6 @@ export const buildChatPaintRowsIncremental = ({
           currentUser,
           identities,
           contentSignature: signature,
-          splitKnownMentions,
           previousMessageRow,
         });
 

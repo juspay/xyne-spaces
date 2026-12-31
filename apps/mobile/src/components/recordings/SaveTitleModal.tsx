@@ -13,6 +13,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { useCSSVariable } from 'uniwind';
 
@@ -39,7 +40,7 @@ export function SaveTitleModal({
 }: SaveTitleModalProps): ReactElement | null {
   const defaultTitle = generateRecordingTitle(startTime);
   const [title, setTitle] = useState(defaultTitle);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
 
   const borderColor = useCSSVariable('--color-border') as string;
   const foregroundColor = useCSSVariable('--color-foreground') as string;

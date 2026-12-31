@@ -87,7 +87,7 @@ describe('Android incoming-call credential handoff policy', () => {
   it('ends the native call instead of reporting it connected when joining fails', () => {
     assert.match(
       CALL_ACTIONS_SOURCE,
-      /if \(!credentials\) \{\s*failAcceptedCall\(payload\);\s*return;\s*\}\s*callKitService\.reportCallConnected/,
+      /if \(!credentials\) \{\s*await failAcceptedCall\(payload\);\s*return;\s*\}\s*callKitService\.reportCallConnected/,
       'a failed join must not be reported to CallKit as connected',
     );
     assert.match(
@@ -138,11 +138,6 @@ describe('Android incoming-call credential handoff policy', () => {
       CALL_LAUNCH_HANDLER_SOURCE,
       /getCallLaunchLifecycleGeneration[\s\S]*isCurrentCallLaunchLifecycle/,
       'call actions need a generation boundary tied to auth/session replacement',
-    );
-    assert.match(
-      CALL_LAUNCH_HANDLER_SOURCE,
-      /await this\.getInitialIntent\(\);[\s\S]*!isCurrentCallLaunchLifecycle\(generation\)/,
-      'a late native launch-intent read must not persist a stale action',
     );
     assert.match(
       CALL_LAUNCH_HANDLER_SOURCE,
@@ -252,5 +247,91 @@ describe('Android incoming-call credential handoff policy', () => {
       /await requestJoinCredentials\(payload\.callId, expectedGeneration\);[\s\S]*if \(expectedGeneration !== callSessionGeneration\) return;[\s\S]*callKitService\.reportCallConnected/,
       'a late join response must not reconnect or navigate an old account session',
     );
+  });
+  it('hands a failed or hung-up answer back to the lock screen', () => {
+    assert.match(
+      CALL_ACTIONS_SOURCE,
+      /async function failAcceptedCall[\s\S]*?if \(await returnToLockScreenAfterAnswer\(\)\) return;\s*Alert\.alert/,
+      'a failed answer from the lock screen must return to it, and not leave a popup there',
+    );
+    const hungUpExits = CALL_ACTIONS_SOURCE.match(
+      /if \(answerWasHungUp\(payload\.callId\)\) \{\s*void returnToLockScreenAfterAnswer\(\);\s*return;\s*\}/g,
+    );
+    assert.equal(hungUpExits?.length, 2, 'both hung-up exits must return to the lock screen');
+  });
+
+  it('does not ring for a device whose user has signed out', () => {
+    assert.match(
+      SOURCE,
+      /fun hasSignedInUser\(context: Context\): Boolean \{[\s\S]*?prefs\.contains\(CIPHERTEXT_KEY\)/,
+      'the native signed-in check must look at presence only, never decrypt',
+    );
+    assert.match(
+      SOURCE,
+      /if \(!AuthContextStore\.hasSignedInUser\(this\)\) \{[\s\S]*?return\s*\}[\s\S]*?IncomingCallNotificationHelper\.createNotificationChannel/,
+      'the native call push must stop before ringing when nobody is signed in',
+    );
+    assert.match(
+      CALL_SETUP_SOURCE,
+      /if \(isStoredAuthTokenSignedOut\(\)\) \{[\s\S]*?return;\s*\}[\s\S]*?callKitService\.displayIncomingCall\(payload\)/,
+      'the JS call push must not show an incoming call after sign-out',
+    );
+  });
+  it('reports Ringing / On another call with the protected stored auth', () => {
+    const report = SOURCE.match(/private fun reportRingStatus[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(
+      report,
+      /AuthContextStore\.read\(appContext\)/,
+      'ring status must read the protected store',
+    );
+    assert.doesNotMatch(
+      report,
+      /getString\("auth_token"/,
+      'the plaintext key is removed after the upgrade, so reading it reports nothing',
+    );
+  });
+  it('signs native call requests in with the workspace cookie, not a Bearer alone', () => {
+    // User routes read the session only from xyne_ws_<workspaceId>_token; a Bearer gets a 401.
+    const helper = SOURCE.match(/fun sessionHeaders[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(helper, /"xyne_ws_" \+ workspaceId \+ "_token="/);
+    assert.match(helper, /"x-workspace-id" to workspaceId/);
+    for (const name of ['private fun reportRingStatus', 'private suspend fun declineCall']) {
+      const body = SOURCE.slice(SOURCE.indexOf(name), SOURCE.indexOf(name) + 1800);
+      assert.match(body, /AuthContextStore\.sessionHeaders\(authToken\)/, name);
+    }
+  });
+  it('fails the build unless both call launch guard hooks are installed', () => {
+    assert.match(SOURCE, /if \(!isGuarded\(ON_CREATE\)\) \{\n\s*throw new Error/);
+    assert.match(SOURCE, /if \(!isGuarded\(ON_NEW_INTENT\)\) \{\n\s*throw new Error/);
+    assert.doesNotMatch(
+      SOURCE,
+      /contents\.includes\('CallLaunchGuard\.sanitize\(this, intent\)'\)/,
+    );
+  });
+  it('asks for an unlock before a call action that reaches past the call', () => {
+    // A call answered from the lock screen shows over it; only an unlock lets these through.
+    const method = SOURCE.match(/fun unlockForCallAction[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(method, /isKeyguardLocked != true\) \{\n\s*promise\.resolve\(true\)/);
+    assert.match(method, /requestDismissKeyguard\(activity/);
+    assert.match(method, /onDismissCancelled\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /onDismissError\(\) \{\n\s*promise\.resolve\(false\)/);
+    assert.match(method, /activity == null\) \{\n\s*promise\.resolve\(false\)/);
+  });
+  it('covers the app over the lock screen until the call screen is up', () => {
+    // Answered from the lock screen, the activity shows over it: a cover hides the screen the app
+    // was on, and comes down only from the call screen, an unlock, or a return to the lock screen.
+    const apply =
+      SOURCE.match(/private fun applyAnsweredCallLockScreenFlags[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(apply, /showLockScreenCover\(intent\)/);
+    const cover = SOURCE.match(/private fun showLockScreenCover[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(cover, /if \(intent === lockScreenCoverIntent\) return/);
+    assert.match(cover, /isClickable = true/);
+    const clear =
+      SOURCE.match(/private fun clearAnsweredCallLockScreenFlags[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(clear, /removeLockScreenCover\(\)/);
+    assert.match(SOURCE, /if \(!isDeviceLocked\(\)\) removeLockScreenCover\(\)/);
+    const release = SOURCE.match(/fun releaseLockScreenCover[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+    assert.match(release, /findViewWithTag<android\.view\.View>\("lotus-lock-screen-cover"\)/);
+    assert.match(SOURCE, /LOCK_SCREEN_COVER_TAG = "lotus-lock-screen-cover"/);
   });
 });

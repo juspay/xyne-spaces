@@ -1,3 +1,5 @@
+import { markdownLinksToLabels } from '@/src/utils/markdownNativePreparation';
+
 const LONG_MESSAGE_VIEWPORT_RATIO = 0.46;
 const LONG_MESSAGE_MIN_COLLAPSED_LINES = 14;
 const LONG_MESSAGE_MAX_COLLAPSED_LINES = 18;
@@ -26,10 +28,11 @@ const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max);
 
 export const markdownToCollapsedPreviewText = (markdown: string): string =>
-  markdown
-    .replace(/xemoji:[^:]+:([^:]*):emojix/g, (_, name: string) => (name ? `:${name}:` : ''))
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  markdownLinksToLabels(
+    markdown.replace(/xemoji:[^:]+:([^:]*):emojix/g, (_, name: string) =>
+      name ? `:${name}:` : '',
+    ),
+  )
     .replace(/`{1,3}/g, '')
     .replace(/^\s{0,3}[-+*]\s+/gm, '• ')
     .replace(/^\s{0,3}\d+[.)]\s+/gm, '• ')

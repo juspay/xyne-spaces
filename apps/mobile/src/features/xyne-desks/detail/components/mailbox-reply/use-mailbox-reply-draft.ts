@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import 'react-native-get-random-values';
 import { v4 as uuidv4 } from 'uuid';
 
+import { useAuth } from '@/src/contexts/AuthContext';
 import { useZero } from '@/src/hooks/useZero';
 import { awaitMutation } from '@/src/zero/awaitMutation';
 import { mutators } from '@/src/zero/mutators';
@@ -71,6 +72,7 @@ export function useMailboxReplyDraft({
   clearDraft: () => Promise<void>;
 } {
   const zero = useZero();
+  const userId = useAuth().user?.user_id ?? '';
   const draftIdRef = useRef(draftId?.trim() || uuidv4());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestRef = useRef({
@@ -139,7 +141,7 @@ export function useMailboxReplyDraft({
         snapshot.attachmentIds,
       )
     ) {
-      clearMailboxComposeDraft(normalizedChannelId);
+      clearMailboxComposeDraft(userId, normalizedChannelId);
       return;
     }
 
@@ -151,8 +153,8 @@ export function useMailboxReplyDraft({
       cc: [...snapshot.recipients.cc],
       bcc: [...snapshot.recipients.bcc],
     };
-    saveMailboxComposeDraft(normalizedChannelId, payload);
-  }, []);
+    saveMailboxComposeDraft(userId, normalizedChannelId, payload);
+  }, [userId]);
 
   const flushDraft = useCallback(async (): Promise<void> => {
     if (debounceTimerRef.current) {
@@ -176,7 +178,7 @@ export function useMailboxReplyDraft({
 
     if (latestRef.current.composerMode === 'compose') {
       const normalizedChannelId = latestRef.current.channelId?.trim() ?? '';
-      if (normalizedChannelId) clearMailboxComposeDraft(normalizedChannelId);
+      if (normalizedChannelId) clearMailboxComposeDraft(userId, normalizedChannelId);
       return;
     }
 
@@ -186,7 +188,7 @@ export function useMailboxReplyDraft({
     await awaitMutation(
       zero.mutate(mutators.emailDraft.delete({ conversationId: normalizedConversationId })),
     );
-  }, [zero]);
+  }, [userId, zero]);
 
   useEffect(() => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);

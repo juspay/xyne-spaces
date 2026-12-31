@@ -11,7 +11,7 @@ import { ListRowDivider } from '@/src/components/ui/settings-list';
 import { PresenceDot } from '@/src/components/ui/presence-dot';
 import { normalizeScopeType } from '@/src/features/bookmarks/bookmark-utils';
 import { useConversationUi } from '@/src/features/conversation/flag';
-import { setDraft } from '@/src/components/input-composer/utils/drafts';
+import { adoptSyncedDraft } from '@/src/components/input-composer/utils/drafts';
 import { composerHtmlToPlainText } from '@/src/components/input-composer/utils/conversation-input.utils';
 import { getChannelDisplayName } from '@/src/hooks/useChannels';
 import { stateMachineActor } from '@/src/machines/appStateMachine';
@@ -179,7 +179,7 @@ export const DraftsSentListItem = ({
       });
     }
     if (tab === 'drafts' && draft?.content) {
-      setDraft(composerDraftLookupId(channelId, conversationId), {
+      adoptSyncedDraft(composerDraftLookupId(channelId, conversationId), {
         text: composerHtmlToPlainText(draft.content),
         html: draft.content,
       });

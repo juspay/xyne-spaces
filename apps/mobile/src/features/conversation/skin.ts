@@ -1,6 +1,5 @@
 import { Dimensions } from 'react-native';
 
-import { formatDatePill } from '@/src/components/chat/date-pill';
 import type {
   ChatRowRenderers,
   ChatSurfaceSkin,
@@ -14,7 +13,7 @@ import { JumpArrow } from './components/jump-arrow';
 import { MessageRow } from './components/message-row';
 import { ConversationEmpty, ConversationNotice } from './components/conversation-notice';
 import { ConversationSkeleton } from './components/conversation-skeleton';
-import { DateRow, FloatingDate, ReplyDivider, UnreadDivider } from './components/row-dividers';
+import { DateRow, FloatingDate, UnreadDivider } from './components/row-dividers';
 import { TargetHighlight } from './components/target-highlight';
 import { ThreadHeader } from './components/thread-header';
 import { ThreadMessageRow } from './components/thread-message-row';
@@ -34,11 +33,9 @@ const CONVERSATION_RENDERERS: ChatRowRenderers = {
   UnreadDivider,
   DateRow,
   FloatingDate,
-  ReplyDivider,
-  // The thread reads its dates the way the conversation does; the header leads straight into
-  // the root message.
-  formatThreadDate: formatDatePill,
-  showThreadRootDate: false,
+  // The thread reads like Slack's: its root as a post over "N replies", and every message
+  // with its own day in its time, so no date rows or floating date.
+  threadRootPost: true,
   dateRowHeight: DIVIDER_HEIGHT,
   unreadDividerHeight: DIVIDER_HEIGHT,
   estimateMessageHeight: (row, previous) =>

@@ -1,0 +1,18 @@
+diff --git a/ios/turbomodule/NativeNitroModules+NewArch.mm b/ios/turbomodule/NativeNitroModules+NewArch.mm
+index 2086ac3..9390354 100644
+--- a/ios/turbomodule/NativeNitroModules+NewArch.mm
++++ b/ios/turbomodule/NativeNitroModules+NewArch.mm
+@@ -34,6 +34,13 @@ using namespace margelo;
+ }
+ RCT_EXPORT_MODULE(NitroModules)
+ 
++// Xyne patch: React Native 0.87+ only calls this overload, so without it Nitro never installs on
++// iOS ("installJSIBindingsWithRuntime: was not called"). Same shape as upstream 0.37.
++- (void)installJSIBindingsWithRuntime:(jsi::Runtime&)runtime callInvoker:(const std::shared_ptr<react::CallInvoker>&)callInvoker {
++  _callInvoker = callInvoker;
++  [self installJSIBindingsWithRuntime:runtime];
++}
++
+ - (void)installJSIBindingsWithRuntime:(jsi::Runtime&)runtime {
+   // 1. Get CallInvoker we cached statically
+   std::shared_ptr<react::CallInvoker> callInvoker = _callInvoker.lock();

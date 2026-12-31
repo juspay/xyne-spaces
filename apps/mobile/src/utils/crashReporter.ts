@@ -26,6 +26,7 @@ import { v4 as uuidv4 } from 'uuid';
 import axios from 'axios';
 import Constants from 'expo-constants';
 import { logger, Event, LogLevel, getNativeBuildType } from './logger';
+import { toReportableError } from '@/src/observability/logging/redactLogFields';
 import { LOGGER_CONFIG } from '@/src/config';
 import {
   getPendingNativeCrashes,
@@ -258,10 +259,11 @@ class CrashReporterService {
   }): Promise<void> {
     if (!this.remoteLoggingEnabled) return;
 
-    const { type, error, isFatal, context } = params;
+    const { type, isFatal, context } = params;
+    const error = toReportableError(params.error);
     this.jsCrashCount++;
 
-    const signature = logger.generateCrashSignature(error.message, error.stack || '');
+    const signature = logger.generateCrashSignature(params.error.message, params.error.stack || '');
     const deviceInfo = logger.getDeviceInfo?.() ?? {
       brand: Platform.OS === 'ios' ? 'Apple' : 'Android',
       model: 'unknown',
@@ -503,6 +505,9 @@ class CrashReporterService {
       try {
         // Create synthetic error from native crash data
         const syntheticError = new Error(nativeCrash.message);
+        // The report leaves the message out, so say what kind of crash it was.
+        syntheticError.name =
+          nativeCrash.exceptionClass || nativeCrash.name?.split(':')[0] || nativeCrash.type;
         syntheticError.stack = nativeCrash.stack;
 
         // Build params - only include context if defined
@@ -519,9 +524,7 @@ class CrashReporterService {
         // Report as native crash with appropriate type
         await this.captureAndSend(params);
 
-        console.log(
-          `[CrashReporter] Recovered crash: ${nativeCrash.type} - ${nativeCrash.message.substring(0, 50)}`,
-        );
+        console.log(`[CrashReporter] Recovered crash: ${nativeCrash.type}`);
       } catch (err) {
         console.warn('[CrashReporter] Failed to process native crash:', err);
       }

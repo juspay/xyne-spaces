@@ -9,9 +9,11 @@ import { stateMachineActor } from '@xyne/shared/machines';
 import { ZERO_SERVER_URL } from '@/src/config';
 import { useAuth } from '@/src/contexts/AuthContext';
 import { ProtectedStartupScreen } from '@/src/components/startup/ProtectedStartupScreen';
+import { TransitKeyVerificationScreen } from '@/src/components/startup/TransitKeyVerificationScreen';
 import { TransitKeyModuleMissingError } from '@/src/services/encryption/transitKeyStores';
 import { mutators } from '../zero/mutators';
 import { initializeMtlsTransport } from '../utils/mtlsTransport';
+import { installSyncDecryption, setSyncDecryption } from '@/src/services/encryption/syncDecryption';
 import {
   consumeDropDatabasesOnZeroInit,
   isWorkspaceSwitchInProgress,
@@ -72,7 +74,10 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
   // key once, when the websocket connects.
   const {
     isReady: encryptionReady,
+    keyring,
+    config: encryptionConfig,
     error: encryptionError,
+    verification: encryptionVerification,
     reset: resetEncryption,
   } = useEncryptionBootstrap();
   const refreshCount = useSelector(stateMachineActor, state => state.context.zeroRefreshCounter);
@@ -157,6 +162,14 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
     };
   }, [token, uid, workspaceId, refreshCount]);
 
+  // Declared before the effect that creates Zero, so the socket has its keys first.
+  useEffect(() => {
+    setSyncDecryption(
+      encryptionConfig?.clientEncryptionEnabled ? keyring : 'disabled',
+      encryptionConfig?.encryptedFields ?? {},
+    );
+  }, [encryptionConfig, keyring]);
+
   useEffect(() => {
     if (!uid || !workspaceId || !resolvedAuthTokenRef.current || !encryptionReady) {
       unsubscribeConnectionTimingRef.current?.();
@@ -205,6 +218,7 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
       }
 
       initializeMtlsTransport();
+      installSyncDecryption();
       ensureReactNativeDocumentVisibleForZero();
       const zeroObj = new Zero({
         userID: uid,
@@ -332,6 +346,9 @@ const ZeroProvider: React.FC<ZeroProviderProps> = ({ children }): ReactElement |
         />
       );
     }
+
+    // So does a device key waiting for the emailed code.
+    if (user && encryptionVerification) return <TransitKeyVerificationScreen />;
 
     return null;
   }

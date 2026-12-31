@@ -50,7 +50,6 @@ export interface NativeCrashData {
   exceptionClass?: string;
   // iOS specific
   name?: string;
-  userInfo?: Record<string, unknown>;
   // NSE specific
   source?: 'notification_service_extension';
   context?: string;

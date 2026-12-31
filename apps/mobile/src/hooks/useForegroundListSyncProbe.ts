@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 export type ForegroundListSyncProbe = {
   startedAtMs: number;
@@ -23,7 +24,7 @@ const MAX_FOREGROUND_PROBE_AGE_MS = 60_000;
 
 let lastForegroundAtMs: number | null = null;
 let foregroundVersion = 0;
-let previousAppState: AppStateStatus = AppState.currentState;
+let previousAppState: AppStateStatus = currentAppState();
 let didInstallForegroundListener = false;
 const foregroundSubscribers = new Set<() => void>();
 

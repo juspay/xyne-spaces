@@ -7,6 +7,7 @@ import {
   Text,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -32,7 +33,7 @@ const EmojiPickerCategoryBar = memo(function EmojiPickerCategoryBar({
   const insets = useSafeAreaInsets();
   const bottomPadding = Platform.OS === 'ios' ? insets.bottom : 0;
   const barHeight = EMOJI_PICKER_CATEGORY_BAR_HEIGHT + bottomPadding;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const tabOffsets = useRef<Record<string, number>>({});
   const hasLoggedLayoutRef = useRef(false);
 

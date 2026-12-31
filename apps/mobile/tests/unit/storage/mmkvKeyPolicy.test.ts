@@ -4,13 +4,14 @@ import { describe, it } from 'node:test';
 import {
   isHandoffKey,
   isLegacyAuthHandoffKey,
+  isNotificationStoreKey,
   isSharedCacheImportKey,
 } from '@/src/storage/mmkv/keyPolicy';
 
 describe('mmkv keyPolicy', () => {
   it('routes non-secret NSE/heartbeat/settings keys to the App Group handoff store', () => {
     assert.equal(isHandoffKey('@lotus_user_id'), true);
-    assert.equal(isHandoffKey('@lotus_user_cache'), true);
+    assert.equal(isHandoffKey('@lotus_user_cache'), false);
     assert.equal(isHandoffKey('lotus_auth_token'), false);
     assert.equal(isLegacyAuthHandoffKey('lotus_auth_token'), true);
     assert.equal(isHandoffKey('xyne-global:userId'), true);
@@ -23,9 +24,19 @@ describe('mmkv keyPolicy', () => {
     assert.equal(isHandoffKey('settings:v1'), true);
     assert.equal(isHandoffKey('lotus_auth_token_secure_store_migration'), false);
     assert.equal(isHandoffKey('lotus_auth_token_signed_out'), true);
-    assert.equal(isHandoffKey('@notif_v3_group:user-1:notif_channel'), true);
-    assert.equal(isHandoffKey('@notif_v3_sos_alerts:pending'), true);
-    assert.equal(isHandoffKey('@notif_v3_sos_alerts:user-1'), true);
+  });
+
+  it('keeps notification texts and SOS alerts in their own store, not the plain handoff one', () => {
+    for (const key of [
+      '@notif_v3_group:user-1:notif_channel',
+      '@notif_v3_sos_alerts:pending',
+      '@notif_v3_sos_alerts:user-1',
+    ]) {
+      assert.equal(isNotificationStoreKey(key), true, key);
+      assert.equal(isHandoffKey(key), false, key);
+    }
+    assert.equal(isNotificationStoreKey('@lotus_user_id'), false);
+    assert.equal(isNotificationStoreKey('@notif_v3_pending_nav'), false);
   });
 
   it('does not treat query-cache and shadow blobs as handoff keys', () => {

@@ -1,5 +1,5 @@
 import { forwardRef, useMemo } from 'react';
-import { View } from 'react-native';
+import type { ViewInstance } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { AnimationSettingsProvider } from '@/src/contexts/animation-settings-context';
@@ -133,7 +133,7 @@ const RadioIndicator = forwardRef<Animated.View, RadioIndicatorProps>((props, re
 
 // --------------------------------------------------
 
-const RadioIndicatorThumb = forwardRef<View, RadioIndicatorThumbProps>((props, ref) => {
+const RadioIndicatorThumb = forwardRef<ViewInstance, RadioIndicatorThumbProps>((props, ref) => {
   const { className, style, animation, isAnimatedStyleActive = true, ...restProps } = props;
 
   const { isSelected } = useRadio();

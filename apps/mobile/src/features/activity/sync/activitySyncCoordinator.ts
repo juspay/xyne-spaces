@@ -1,4 +1,5 @@
 import { AppState, type AppStateStatus } from 'react-native';
+import { currentAppState } from '@/src/utils/currentAppState';
 
 export type ActivitySyncReason =
   | 'push_received'
@@ -28,7 +29,7 @@ const state: ActivitySyncState = {
   refreshNonce: 0,
 };
 
-let lastAppState: AppStateStatus = AppState.currentState;
+let lastAppState: AppStateStatus = currentAppState();
 let hasInstalledAppStateListener = false;
 
 const urgencyByReason: Record<ActivitySyncReason, ActivitySyncUrgency> = {

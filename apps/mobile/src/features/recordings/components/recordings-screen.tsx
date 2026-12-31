@@ -1,6 +1,6 @@
 import { observable, type Observable } from '@legendapp/state';
 import { useObservable } from '@legendapp/state/react';
-import { CloudOff, Lock, MessagesSquare, Mic, Pause, Play } from 'lucide-react-native';
+import { Lock, MessagesSquare, Mic, Pause, Play } from 'lucide-react-native';
 import {
   memo,
   useCallback,
@@ -15,6 +15,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useCSSVariable } from 'uniwind';
 
+import type { EmptyIllustrationName } from '@/src/components/ui/empty-state';
 import { useAuthContextValues } from '@/src/contexts/AuthContext';
 import { ICON_SIZE, cssVar } from '@/src/design-system';
 import { useSpacesTabBarHeight } from '@/src/features/bottom-navigation';
@@ -75,26 +76,32 @@ const TABS: Record<RecordingsView, { label: string; icon: ComponentType<GlyphPro
   threads: { label: 'In threads', icon: MessagesSquare },
 };
 
-const EMPTY: Record<RecordingsView, { title: string; body: string }> = {
+const EMPTY: Record<
+  RecordingsView,
+  { illustration: EmptyIllustrationName; title: string; body: string }
+> = {
   all: {
+    illustration: 'recordingsAll',
     title: 'No recordings yet',
     body: 'Tap Record to capture a conversation. You get a transcript and a summary.',
   },
   personal: {
+    illustration: 'recordingsPersonal',
     title: 'No personal recordings',
     body: 'Recordings you start here stay private until you share them.',
   },
   threads: {
+    illustration: 'recordingsThreads',
     title: 'No recordings in threads',
     body: 'In a thread, choose Take notes from the menu to record it there.',
   },
 };
 
 const LOAD_FAILED = {
-  icon: CloudOff,
+  illustration: 'loadFailed',
   title: 'Couldn’t load recordings',
   body: 'Check your connection. They show up here once Spaces reconnects.',
-};
+} as const;
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });
 
@@ -389,7 +396,7 @@ const RecordingsPage = memo(function RecordingsPage({
       renderCard={renderCard}
       isLoading={isLoading}
       isSynced={isSynced}
-      empty={loadFailed ? LOAD_FAILED : { icon: TABS[view].icon, ...EMPTY[view] }}
+      empty={loadFailed ? LOAD_FAILED : EMPTY[view]}
       loadingLabel='Loading recordings'
       // Room under the last card for Record, or the live controls.
       footer={<View className='h-16' />}

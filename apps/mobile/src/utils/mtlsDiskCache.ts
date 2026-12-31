@@ -5,7 +5,7 @@
  * Fetching the same file through `mtlsFetch` keeps it in memory three times over —
  * the native bytes, a base64 string, and the copy that crosses the bridge.
  */
-import { File, type Directory } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { buildAuthenticatedHeaders } from '@/src/services/authToken';
 import { mtlsDownloadToFile, type MtlsDownloadResult } from '@/src/utils/mtlsHttpClient';
@@ -87,6 +87,16 @@ export function discardCachedFile(uri: string): void {
     if (file.exists) file.delete();
   } catch {
     // Best-effort: sign-out also clears the cache directories.
+  }
+}
+
+/** Deletes a folder of the app's cache, for sign-out. Best-effort; never throws. */
+export function deleteCacheDirectory(name: string): void {
+  try {
+    const directory = new Directory(Paths.cache, name);
+    if (directory.exists) directory.delete();
+  } catch {
+    // The system clears the cache folder in the end.
   }
 }
 

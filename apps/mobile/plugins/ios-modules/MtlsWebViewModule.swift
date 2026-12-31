@@ -73,6 +73,19 @@ class MtlsWebViewModule: NSObject {
     resolve(Self.isConfigured)
   }
 
+  /// Removes everything web pages stored, except cookies, which are cleared separately.
+  @objc(clearWebsiteData:reject:)
+  func clearWebsiteData(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    // iOS keeps the app's own server replies here.
+    URLCache.shared.removeAllCachedResponses()
+    DispatchQueue.main.async {
+      let types = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
+      WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+        resolve(true)
+      }
+    }
+  }
+
   // MARK: - Private Methods
 
   private func getPrivateKeyFromKeychain() -> SecKey? {
@@ -119,7 +132,7 @@ class MtlsWebViewModule: NSObject {
       kSecClass as String: kSecClassCertificate,
       kSecValueData as String: certData,
       kSecAttrLabel as String: tempLabel,
-      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     ]
 
     let deleteCertQuery: [String: Any] = [

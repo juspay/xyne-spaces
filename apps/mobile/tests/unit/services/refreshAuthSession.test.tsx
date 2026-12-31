@@ -218,4 +218,26 @@ describe('refreshAuthSession', () => {
 
     expect(await result).toEqual({ ok: false, kind: 'transient' });
   });
+
+  it('is cancelled at sign-out, so a late reply cannot write its cookies back', async () => {
+    let signal: AbortSignal | undefined;
+    mockMtlsFetch.mockImplementation(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          signal = (options as { signal?: AbortSignal }).signal;
+          signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const refreshed = jest.fn();
+    auth.subscribeToSessionRefreshed(refreshed);
+
+    const result = auth.refreshAuthSession();
+    await flush();
+    expect(signal?.aborted).toBe(false);
+    auth.abortSessionRefreshes();
+
+    expect(signal?.aborted).toBe(true);
+    expect(await result).toEqual({ ok: false, kind: 'transient' });
+    expect(refreshed).not.toHaveBeenCalled();
+  });
 });

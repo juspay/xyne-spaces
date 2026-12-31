@@ -1,5 +1,10 @@
 import { ActivityWithRelated, ActivityIconType } from '@/src/types/activity';
-import { decodeBasicEntitiesWithApos, stripHtmlTags } from '@/src/utils/htmlText';
+import {
+  decodeBasicEntitiesWithApos,
+  isUnsafeToConvert,
+  stripHtmlTags,
+  unsafeHtmlToText,
+} from '@/src/utils/htmlText';
 
 type ActivityPreviewSegment =
   | { type: 'text'; text: string }
@@ -42,10 +47,11 @@ export function getActivityPreviewSegmentsFromHtml(
   html: string | null | undefined,
 ): ActivityPreviewSegment[] {
   if (!html || typeof html !== 'string' || html.trim() === '') return [];
+  if (isUnsafeToConvert(html)) return [{ type: 'text', text: unsafeHtmlToText(html) }];
 
   const segments: ActivityPreviewSegment[] = [];
   const re =
-    /<span\b([^>]*?(?:data-channel-mention|data-channel-id|data-user-id|data-group-id|data-mention-type)[^>]*)>([\s\S]*?)<\/span>/gi;
+    /<span\b([^>]*?(?:data-channel-mention|data-channel-id|data-user-id|data-group-id|data-mention-type)[^>]*)>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/gi;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -219,10 +225,11 @@ const getActivityIconType = (activity: ActivityWithRelated): ActivityIconType =>
 };
 
 /**
- * Check if message content contains a mention of the user
- * Mentions are stored as HTML with data-mention-type="user" and data-user-id="..."
+ * Check if message content contains a mention of the user (by name, not a
+ * group or @here). Mentions are stored as HTML with data-mention-type="user"
+ * and data-user-id="..."
  */
-const containsMention = (content: string | null | undefined, userId: string): boolean => {
+export const containsMention = (content: string | null | undefined, userId: string): boolean => {
   if (!content || !userId) return false;
   // Check for data-user-id attribute in the content
   return (

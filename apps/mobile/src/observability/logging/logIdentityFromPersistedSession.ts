@@ -1,13 +1,11 @@
 export type PersistedLogIdentity = Readonly<{
   userId: string;
-  email: string;
   workspaceId?: string;
 }>;
 
 /**
  * Builds logger identity from the persisted MMKV session. Headless Android
- * FCM and the iOS Notification Service Extension emit before AuthContext
- * mounts, so email must come from this cache.
+ * FCM emits before AuthContext mounts, so the identity must come from this cache.
  */
 export function logIdentityFromPersistedSession(
   userId: string | null,
@@ -21,7 +19,6 @@ export function logIdentityFromPersistedSession(
   try {
     const parsed = JSON.parse(userCacheJson) as Partial<{
       user_id: string;
-      email: string;
       workspaceId: string;
     }>;
 
@@ -29,16 +26,10 @@ export function logIdentityFromPersistedSession(
       return null;
     }
 
-    const email = typeof parsed.email === 'string' ? parsed.email.trim() : '';
-    if (!email) {
-      return null;
-    }
-
     const workspaceId = typeof parsed.workspaceId === 'string' ? parsed.workspaceId.trim() : '';
 
     return {
       userId: trimmedUserId,
-      email,
       ...(workspaceId ? { workspaceId } : {}),
     };
   } catch {

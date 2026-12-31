@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View, type TextInputInstance } from 'react-native';
 import { BottomSheetFlatList } from '@gorhom/bottom-sheet';
 import { Check, Search, X } from 'lucide-react-native';
 import { useCSSVariable } from 'uniwind';
@@ -141,7 +141,7 @@ export function UserPickerSheet({
   title = 'Assignee',
   allowUnassign = true,
 }: UserPickerSheetProps): ReactElement {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const muted = useCSSVariable('--color-muted') as string;
   const [query, setQuery] = useState('');
   const { candidates, emptyLabel } = useAssigneePickerCandidates({
@@ -195,7 +195,7 @@ export function UserPickerSheet({
                   isSelected={isUnassigned}
                   onPress={() => handleSelect(null, dismiss)}
                 />
-              ) : null
+              ) : undefined
             }
             renderItem={({ item }: { item: User }) => (
               <UserPickerRow
@@ -208,7 +208,7 @@ export function UserPickerSheet({
             keyboardDismissMode='on-drag'
             contentContainerStyle={{ paddingBottom: 8, flexGrow: 1 }}
             ListEmptyComponent={
-              allowUnassign ? null : (
+              allowUnassign ? undefined : (
                 <View className='flex-1 items-center justify-center px-6 pt-10'>
                   <Text className='text-center text-[15px] text-secondary-foreground'>
                     {emptyLabel}
