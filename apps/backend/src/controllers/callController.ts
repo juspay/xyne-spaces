@@ -257,17 +257,10 @@ export class CallController {
         await keyNewCanvas(notesCanvasId, { emptyRow: true });
 
         stage = 'detailed_summary_canvas_creation';
-        const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId(
-          'xyne-automatic',
-          input.user!.workspaceId!,
-        );
-        if (!xyneAutomaticBot) {
-          throw new Error('Xyne Automatic bot not found - make sure bot registry is initialized');
-        }
+        // Created by the Xyne Automatic app, for this recording (see createDetailedSummaryCanvas).
         const detailedSummaryCanvasId = await callDocumentService.createDetailedSummaryCanvas(
           callExternalId,
           '_Detailed summary will appear here once the recording ends._',
-          xyneAutomaticBot.id,
           null,
           null,
           new Date(),

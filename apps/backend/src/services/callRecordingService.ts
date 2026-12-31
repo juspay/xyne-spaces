@@ -13,7 +13,8 @@ import { getStorageService } from '@/services/storage';
 import { uploadStitchedRecording } from '@/bypassAcl/callServices';
 import { livekitService } from '@/services/liveKitService';
 import { closeHlsPlaylist, stitchHlsToMp4 } from '@/utils/ffmpeg';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
+import { runAsApp } from '@/apps/system/runAsApp';
+import { SystemAppUnavailableError } from '@/bypassAcl/systemAppServices';
 import { MessageType, AttachmentEntityType, RecordingType } from '@xyne/shared';
 import { joinTextTemplate } from '@xyne/spec';
 import { type UnreadableString } from '@xyne/spec';
@@ -266,28 +267,7 @@ class CallRecordingService {
     }
     const workspaceId = callCreator.workspaceId;
 
-    const bot = await unifiedBotUserService.getBotByBotId('xyne-automatic', workspaceId);
-    const senderId = bot?.id ?? call.createdByUserId;
-
     const recordingName = recording.name?.trim() || 'Recording';
-
-    // Post the per-recording thread message first so the attachment hangs off it.
-    const message = await repositories.messages.create({
-      conversationId: headMessage.conversationId,
-      senderId,
-      content: `🎙️ **${recordingName}** ready`,
-      msgType: bot ? MessageType.BOT : MessageType.SYSTEM,
-      showInChannel: false,
-      hasAttachment: true,
-      metadata: {
-        messageSubtype: 'recording',
-        callId: call.externalId,
-        recordingId: recording.id,
-        recordingType: recording.recordingType,
-        contentFormat: 'markdown',
-      },
-    });
-    await repositories.callRecordings.setMessageId(recording.id, message.messageId);
 
     let fileSize = 0;
     try {
@@ -297,19 +277,54 @@ class CallRecordingService {
       logger.warn(`[CallRecording] Could not get file size for ${recording.storagePath}: ${err}`);
     }
 
-    await repositories.messageAttachments.create(
-      await this.buildRecordingAttachment(call, recording, {
-        entityType: AttachmentEntityType.CHAT,
-        entityId: message.messageId,
+    const post = async (senderId: string, msgType: MessageType) => {
+      // Post the per-recording thread message first so the attachment hangs off it.
+      const message = await repositories.messages.create({
         conversationId: headMessage.conversationId,
-        channelId: call.channelId ?? null,
-        workspaceId,
-        url: recording.storagePath!,
-        size: fileSize,
-      }),
-    );
+        senderId,
+        content: `🎙️ **${recordingName}** ready`,
+        msgType,
+        showInChannel: false,
+        hasAttachment: true,
+        metadata: {
+          messageSubtype: 'recording',
+          callId: call.externalId,
+          recordingId: recording.id,
+          recordingType: recording.recordingType,
+          contentFormat: 'markdown',
+        },
+      });
+      await repositories.callRecordings.setMessageId(recording.id, message.messageId);
 
-    await repositories.conversations.incrementReplyCount(headMessage.conversationId);
+      await repositories.messageAttachments.create(
+        await this.buildRecordingAttachment(call, recording, {
+          entityType: AttachmentEntityType.CHAT,
+          entityId: message.messageId,
+          conversationId: headMessage.conversationId,
+          channelId: call.channelId ?? null,
+          workspaceId,
+          url: recording.storagePath!,
+          size: fileSize,
+        }),
+      );
+
+      await repositories.conversations.incrementReplyCount(headMessage.conversationId);
+      return message;
+    };
+
+    // Posted by the Xyne Automatic app, under the ACLs, in this call's thread only. Where the app
+    // is not installed yet, the recording still reaches the thread as a system message from the
+    // call's creator, as it did when the bot user was missing.
+    let message;
+    try {
+      message = await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: call.externalId } }, ({ appUserId }) =>
+        post(appUserId, MessageType.BOT),
+      );
+    } catch (error) {
+      if (!(error instanceof SystemAppUnavailableError)) throw error;
+      logger.warn('[CallRecording] recording_message_without_app', { recording: recording.id, reason: error.message });
+      message = await post(call.createdByUserId, MessageType.SYSTEM);
+    }
     logger.info(`[CallRecording] Posted recording message ${message.messageId} + attachment for recording ${recording.id}`);
   }
 

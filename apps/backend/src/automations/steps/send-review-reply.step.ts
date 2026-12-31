@@ -8,7 +8,7 @@ import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
 import { variableRef } from '../engine/variable-ref';
 import type { AutomationContext } from '../types/context';
-import { getAutomationsBotUserId } from './automations-bot';
+import { runAsAutomationsApp } from './automations-app';
 // Registers the review adapters socialMediaService.reply sends through, as the sync worker does.
 import '@/integrations/adapters/social-media';
 import { db } from '@/database/client';
@@ -55,6 +55,8 @@ export class SendReviewReplyStep extends BaseActionStep<
     'Posts a public reply to a Google Play or App Store review, the same way the Send button does, as the Automations bot. Skips reviews that already have a reply.';
   readonly category = StepCategory.MESSAGING;
   readonly icon = 'Send';
+  // Opens the automations app's run itself: the reply is credited to the app's user.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof SendReviewReplyConfigSchema>,
@@ -75,21 +77,25 @@ export class SendReviewReplyStep extends BaseActionStep<
         : !body;
     if (empty) throw new Error('The reply text is empty, so nothing was sent');
 
-    // One reply per review: a second send overwrites on Google Play and is refused by the App Store.
-    const existing = await db.email.findFirst({
-      where: { conversationId, workspaceId, type: EmailType.REPLY },
-      select: { id: true },
-    });
-    if (existing) {
-      logger.info('[automations] SEND_REVIEW_REPLY skipped, the review already has a reply', {
-        conversationId,
+    // As the automations app, within the author's reach: the same reply the Send button sends
+    // (api/integrations/social-media/desk.controller.ts), where the person's own ACL holds it to
+    // review channels they can see. A review the author cannot see is "not found" here too.
+    return runAsAutomationsApp(context, async (appUserId) => {
+      // One reply per review: a second send overwrites on Google Play and is refused by the App Store.
+      const existing = await db.email.findFirst({
+        where: { conversationId, workspaceId, type: EmailType.REPLY },
+        select: { id: true },
       });
-      return { sent: false, skippedReason: 'already-replied', replyId: existing.id };
-    }
+      if (existing) {
+        logger.info('[automations] SEND_REVIEW_REPLY skipped, the review already has a reply', {
+          conversationId,
+        });
+        return { sent: false, skippedReason: 'already-replied', replyId: existing.id };
+      }
 
-    const userId = await getAutomationsBotUserId(workspaceId);
-    const reply = await socialMediaService.reply({ conversationId, workspaceId, userId, body });
-    return { sent: true, skippedReason: null, replyId: reply.id };
+      const reply = await socialMediaService.reply({ conversationId, workspaceId, userId: appUserId, body });
+      return { sent: true, skippedReason: null, replyId: reply.id };
+    });
   }
 }
 

@@ -8,7 +8,8 @@ import { createPRDCanvasTx } from '@/bypassAcl/transactions/callDocumentService'
 
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseClient } from '@/database/client';
-import { updateDetailedSummaryMessage } from '@/bypassAcl/workspace/callServices';
+import { runAsApp } from '@/apps/system/runAsApp';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { repositories } from '@/database/repositories';
 import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import {
@@ -1718,7 +1719,6 @@ MANDATORY OUTPUT CONTRACT:
   async createPRDCanvas(
     callId: string,
     prd: PRDDocument,
-    createdByUserId: string,
     conversationId: string,
     channelId: string,
     callCreatorUserId: string
@@ -1733,15 +1733,18 @@ MANDATORY OUTPUT CONTRACT:
       const title = `📋 PRD: ${prd.title}`;
       const content = formatPRDToBlockNote(prd, callId);
 
-      let accessMode = 'private access';
-      ({ accessMode } = await createPRDCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, accessMode, callCreatorUserId));
-      await keyNewCanvas(canvasId, { workspaceId });
+      // Created by the Xyne Automatic app, under the ACLs (system.call_artifacts:write for this call).
+      const { accessMode, appUserId } = await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+        const created = await createPRDCanvasTx(prisma, canvasId, title, channelId, workspaceId, appUserId, now, callId, conversationId, 'private access', callCreatorUserId);
+        await keyNewCanvas(canvasId, { workspaceId });
 
-      // Initialize Y-Sweet for collaborative editing
-      const ysweetInitialized = await writeCanvasContent(canvasId, content);
-      if (!ysweetInitialized) {
-        logger.warn(`[CallDocumentService] Y-Sweet init failed for PRD canvas ${canvasId}`);
-      }
+        // Initialize Y-Sweet for collaborative editing
+        const ysweetInitialized = await writeCanvasContent(canvasId, content);
+        if (!ysweetInitialized) {
+          logger.warn(`[CallDocumentService] Y-Sweet init failed for PRD canvas ${canvasId}`);
+        }
+        return { accessMode: created.accessMode, appUserId };
+      });
 
       logger.info(`[CallDocumentService] Created collaborative PRD canvas ${canvasId} for call ${callId} with ${accessMode}, plus Xyne Automatic and call initiator as owners`);
 
@@ -1749,7 +1752,7 @@ MANDATORY OUTPUT CONTRACT:
       const channel = await db.channel.findUnique({ where: { id: channelId }, select: { workspaceId: true } });
 
       // Queue Vespa indexing for the canvas
-      await this.queueVespaIndexing(canvasId, createdByUserId, 'create', channel?.workspaceId);
+      await this.queueVespaIndexing(canvasId, appUserId, 'create', channel?.workspaceId);
 
       return canvasId;
     } catch (error) {
@@ -1764,7 +1767,6 @@ MANDATORY OUTPUT CONTRACT:
   async createDetailedSummaryCanvas(
     callId: string,
     markdownSummary: string,
-    createdByUserId: string,
     conversationId: string | null,
     channelId: string | null,
     callStartedAt: Date,
@@ -1807,24 +1809,25 @@ MANDATORY OUTPUT CONTRACT:
       // entity_access, and the recording sharing API updates canvas_participants
       // in the same transaction.
       //
-      // Bootstrapping the canvas + its two initial owners (Xyne Automatic bot,
-      // call creator) is a trusted system sequence, not the acting requester
-      // adding arbitrary participants — that requester may just be someone the
-      // recording was shared with, who isn't yet a participant on this
-      // brand-new canvas. It runs as a service actor (CanvasParticipantsACL.canCreate
-      // would otherwise deny the second insert since the requester isn't a
-      // participant yet); regular canvas access after this stays ACL-gated.
-      let accessMode = 'private access';
-      ({ accessMode } = await createDetailedSummaryCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, mentionedUserIds, options, accessMode, callCreatorUserId));
-      await keyNewCanvas(canvasId, { workspaceId });
+      // The canvas and its first owners (the Xyne Automatic app's user, the call
+      // creator) are set up by the app, not the requester: that requester may just
+      // be someone the recording was shared with, who is not a participant of this
+      // brand-new canvas. As its creator the app adds the rest under the
+      // CanvasParticipant ACL.
+      // Created by the Xyne Automatic app, under the ACLs (system.call_artifacts:write for this call).
+      const { accessMode, createdByUserId } = await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+        const created = await createDetailedSummaryCanvasTx(prisma, canvasId, title, channelId, workspaceId, appUserId, now, callId, conversationId, mentionedUserIds, options, 'private access', callCreatorUserId);
+        await keyNewCanvas(canvasId, { workspaceId });
 
-      // Initialize Y-Sweet for collaborative editing
-      const ysweetInitialized = options.keyOnly
-        ? await createCanvasContentKey(canvasId, workspaceId)
-        : await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
-      if (!ysweetInitialized) {
-        logger.warn(`[CallDocumentService] Y-Sweet init failed for detailed summary canvas ${canvasId}`);
-      }
+        // Initialize Y-Sweet for collaborative editing
+        const ysweetInitialized = options.keyOnly
+          ? await createCanvasContentKey(canvasId, workspaceId)
+          : await writeCanvasContent(canvasId, sanitizedContent as unknown as BlockNoteBlock[]);
+        if (!ysweetInitialized) {
+          logger.warn(`[CallDocumentService] Y-Sweet init failed for detailed summary canvas ${canvasId}`);
+        }
+        return { accessMode: created.accessMode, createdByUserId: appUserId };
+      });
 
       logger.info(`[CallDocumentService] Created collaborative detailed summary canvas ${canvasId} for call ${callId} with ${accessMode}, plus Xyne Automatic and call creator as owners`);
 
@@ -1891,12 +1894,6 @@ MANDATORY OUTPUT CONTRACT:
     workspaceId: string
   ): Promise<void> {
     try {
-      // Get Xyne Automatic bot
-      const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', workspaceId);
-      if (!xyneAutomaticBot) {
-        throw new Error('Xyne Automatic bot not found');
-      }
-
       // Create Markdown message content
       const messageContent = `## 📋 ${prdTitle}
 
@@ -1904,26 +1901,28 @@ A Product Requirements Document has been generated from this call discussion.
 
 [📄 View PRD Canvas](${canvasUrl})`;
 
-      // Create message
-      await repositories.messages.create({
-        conversationId,
-        senderId: xyneAutomaticBot.id,
-        content: messageContent,
-        msgType: MessageType.BOT,
-        showInChannel: false,
-        metadata: {
-          messageSubtype: 'call_prd',
-          callId,
-          canvasUrl,
-          isAiGenerated: true,
-          contentFormat: 'markdown',
-        },
+      // Posted by the Xyne Automatic app, under the ACLs, in this call's thread only.
+      await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+        await repositories.messages.create({
+          conversationId,
+          senderId: appUserId,
+          content: messageContent,
+          msgType: MessageType.BOT,
+          showInChannel: false,
+          metadata: {
+            messageSubtype: 'call_prd',
+            callId,
+            canvasUrl,
+            isAiGenerated: true,
+            contentFormat: 'markdown',
+          },
+        });
+
+        await repositories.conversations.incrementReplyCount(conversationId);
+
+        // Update the original call message with PRD canvas URL
+        await this.updateCallMessageMetadata(conversationId, callId, 'prdCanvasUrl', canvasUrl);
       });
-
-      await repositories.conversations.incrementReplyCount(conversationId);
-
-      // Update the original call message with PRD canvas URL
-      await this.updateCallMessageMetadata(conversationId, callId, 'prdCanvasUrl', canvasUrl);
 
       logger.info(`[CallDocumentService] Posted PRD link to conversation ${conversationId}`);
     } catch (error) {
@@ -1944,18 +1943,6 @@ A Product Requirements Document has been generated from this call discussion.
     subject: 'recording' | 'call' = 'recording',
   ): Promise<void> {
     try {
-      // Idempotent: the automatic summary pipeline may run more than once per call
-      const existing = await repositories.messages.findNotesCanvasByCallId(conversationId, callId);
-      if (existing) {
-        logger.info(`[CallDocumentService] Notes canvas already posted for call ${callId}, skipping`);
-        return;
-      }
-
-      const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', workspaceId);
-      if (!xyneAutomaticBot) {
-        throw new Error('Xyne Automatic bot not found');
-      }
-
       const subjectLabel = subject === 'recording' ? 'Recording' : 'Call';
       const messageContent = `## 📝 ${subjectLabel} Notes
 
@@ -1963,25 +1950,37 @@ Notes taken during this ${subject}:
 
 [📄 View Notes Canvas](${canvasUrl})`;
 
-      await repositories.messages.create({
-        conversationId,
-        senderId: xyneAutomaticBot.id,
-        content: messageContent,
-        msgType: MessageType.BOT,
-        showInChannel: false,
-        metadata: {
-          messageSubtype: 'recording_notes',
-          callId,
-          canvasUrl,
-          contentFormat: 'markdown',
-        },
+      // Posted by the Xyne Automatic app, under the ACLs, in this call's thread only.
+      const posted = await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+        // Idempotent: the automatic summary pipeline may run more than once per call
+        const existing = await repositories.messages.findNotesCanvasByCallId(conversationId, callId);
+        if (existing) return false;
+
+        await repositories.messages.create({
+          conversationId,
+          senderId: appUserId,
+          content: messageContent,
+          msgType: MessageType.BOT,
+          showInChannel: false,
+          metadata: {
+            messageSubtype: 'recording_notes',
+            callId,
+            canvasUrl,
+            contentFormat: 'markdown',
+          },
+        });
+
+        await repositories.conversations.incrementReplyCount(conversationId);
+
+        // Update the original call message with the notes canvas URL
+        await this.updateCallMessageMetadata(conversationId, callId, 'notesCanvasUrl', canvasUrl);
+        return true;
       });
 
-      await repositories.conversations.incrementReplyCount(conversationId);
-
-      // Update the original call message with the notes canvas URL
-      await this.updateCallMessageMetadata(conversationId, callId, 'notesCanvasUrl', canvasUrl);
-
+      if (!posted) {
+        logger.info(`[CallDocumentService] Notes canvas already posted for call ${callId}, skipping`);
+        return;
+      }
       logger.info(`[CallDocumentService] Posted notes canvas link to conversation ${conversationId}`);
     } catch (error) {
       logger.error('[CallDocumentService] Failed to post notes canvas to conversation:', error);
@@ -2002,10 +2001,6 @@ Notes taken during this ${subject}:
   ): Promise<void> {
     try {
       const prisma = DatabaseClient.getInstance();
-      const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', workspaceId);
-      if (!xyneAutomaticBot) {
-        throw new Error('Xyne Automatic bot not found');
-      }
 
       // Build message content with version indicator if updated
       const isUpdate = version > 1;
@@ -2023,54 +2018,60 @@ A comprehensive detailed summary has been generated from this call.
           ? await composeNew(['## 📊 ', { sealed: summaryTitle }, messageBody], workspaceId)
           : `## 📊 ${summaryTitle}${messageBody}`;
 
-      // Check if a detailed summary message already exists for this call
-      const existingMessage = await repositories.messages.findExistingDetailedSummaryMessage(conversationId, callId);
+      // Posted (or updated) by the Xyne Automatic app, under the ACLs, in this call's thread only.
+      await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+        // Check if a detailed summary message already exists for this call
+        const existingMessage = await repositories.messages.findExistingDetailedSummaryMessage(conversationId, callId);
 
-      if (existingMessage) {
-        // Update existing message instead of creating a new one.
-        // The row belongs to the bot, not the caller, so it runs above the caller's own scope.
-        await updateDetailedSummaryMessage(prisma, existingMessage.messageId, {
-          content: messageContent,
-          metadata: {
-            messageSubtype: 'call_detailed_summary',
-            callId,
-            canvasUrl,
-            isAiGenerated: true,
-            contentFormat: 'markdown',
-            version: version,
-            lastUpdatedAt: new Date().toISOString(),
-          },
-        });
-      } else {
-        // Create new message
-        const newMessage = {
-          conversationId,
-          senderId: xyneAutomaticBot.id,
-          msgType: MessageType.BOT,
-          showInChannel: false,
-          metadata: {
-            messageSubtype: 'call_detailed_summary',
-            callId,
-            canvasUrl,
-            isAiGenerated: true,
-            contentFormat: 'markdown',
-            version: version,
-            createdAt: new Date().toISOString(),
-          },
-        };
-        if (messageContent instanceof UnreadableString) {
-          // Composed (sealed) text: written as it is; the repository's checks read plain text.
-          await prisma.message.create({ data: { ...newMessage, workspaceId, content: messageContent } });
+        if (existingMessage) {
+          // Update existing message instead of creating a new one. The app posted it, so its
+          // own-message rule allows the update.
+          await prisma.message.update({
+            where: { messageId: existingMessage.messageId },
+            data: {
+              content: messageContent,
+              metadata: {
+                messageSubtype: 'call_detailed_summary',
+                callId,
+                canvasUrl,
+                isAiGenerated: true,
+                contentFormat: 'markdown',
+                version: version,
+                lastUpdatedAt: new Date().toISOString(),
+              },
+            },
+          });
         } else {
-          await repositories.messages.create({ ...newMessage, content: messageContent });
+          // Create new message
+          const newMessage = {
+            conversationId,
+            senderId: appUserId,
+            msgType: MessageType.BOT,
+            showInChannel: false,
+            metadata: {
+              messageSubtype: 'call_detailed_summary',
+              callId,
+              canvasUrl,
+              isAiGenerated: true,
+              contentFormat: 'markdown',
+              version: version,
+              createdAt: new Date().toISOString(),
+            },
+          };
+          if (messageContent instanceof UnreadableString) {
+            // Composed (sealed) text: written as it is; the repository's checks read plain text.
+            await prisma.message.create({ data: { ...newMessage, workspaceId, content: messageContent } });
+          } else {
+            await repositories.messages.create({ ...newMessage, content: messageContent });
+          }
+
+          await repositories.conversations.incrementReplyCount(conversationId);
+          logger.info(`[CallDocumentService] Posted new detailed summary link to conversation ${conversationId}`);
         }
 
-        await repositories.conversations.incrementReplyCount(conversationId);
-        logger.info(`[CallDocumentService] Posted new detailed summary link to conversation ${conversationId}`);
-      }
-
-      // Update call message with canvas URL
-      await this.updateCallMessageMetadata(conversationId, callId, 'detailedSummaryCanvasUrl', canvasUrl);
+        // Update call message with canvas URL
+        await this.updateCallMessageMetadata(conversationId, callId, 'detailedSummaryCanvasUrl', canvasUrl);
+      });
 
       logger.info(`[CallDocumentService] Detailed summary processing completed for conversation ${conversationId}`);
     } catch (error) {
@@ -2125,6 +2126,17 @@ A comprehensive detailed summary has been generated from this call.
   }
 
   /**
+   * Runs `fn` as the Xyne Automatic app for `callId`, in the current context's workspace (every
+   * caller runs in the call's workspace: the transcript or note-taker pipeline, or the request that
+   * started a recording).
+   */
+  private asXyneAutomaticForCall<T>(callId: string, fn: (appUserId: string) => Promise<T>): Promise<T> {
+    const workspaceId = currentWorkspaceId();
+    if (!workspaceId) throw new Error(`[CallDocumentService] No workspace in context for call ${callId}`);
+    return runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, ({ appUserId }) => fn(appUserId));
+  }
+
+  /**
    * Undo the artifacts published up-front for a brand-new streaming canvas when
    * generation ultimately fails: delete the posted summary message (and its
    * reply-count bump), clear the detailedSummaryCanvasUrl stamped on the call
@@ -2140,6 +2152,29 @@ A comprehensive detailed summary has been generated from this call.
   ): Promise<void> {
     logger.warn(`[CallDocumentService] Cleaning up failed detailed summary canvas ${canvasId} for call ${callId}`);
 
+    // The message and canvas rows are the Xyne Automatic app's: it removes them, under the ACLs.
+    try {
+      await this.asXyneAutomaticForCall(callId, () => this.deleteFailedDetailedSummaryRows(canvasId, conversationId, callId));
+    } catch (error) {
+      logger.error('[CallDocumentService] Cleanup: could not run as the Xyne Automatic app:', error);
+    }
+
+    // Deferred streaming creation does not queue a feed. Keep a defensive delete
+    // in case an older or retried indexing job exists for this canvas id.
+    try {
+      await vespaQueue.addJob({
+        schema: fileSchema,
+        docId: canvasId,
+        jobType: 'delete',
+        app: SubApp.CANVAS,
+      });
+    } catch (error) {
+      logger.error('[CallDocumentService] Cleanup: failed to queue Vespa deletion:', error);
+    }
+  }
+
+  /** The database and Y-Sweet half of cleanupFailedDetailedSummaryCanvas; each step best-effort. */
+  private async deleteFailedDetailedSummaryRows(canvasId: string, conversationId: string | null, callId: string): Promise<void> {
     // A recording summary (no conversation) posted nothing.
     if (conversationId) {
       try {
@@ -2188,18 +2223,6 @@ A comprehensive detailed summary has been generated from this call.
       logger.error('[CallDocumentService] Cleanup: failed to delete canvas database rows:', error);
     }
 
-    // Deferred streaming creation does not queue a feed. Keep a defensive delete
-    // in case an older or retried indexing job exists for this canvas id.
-    try {
-      await vespaQueue.addJob({
-        schema: fileSchema,
-        docId: canvasId,
-        jobType: 'delete',
-        app: SubApp.CANVAS,
-      });
-    } catch (error) {
-      logger.error('[CallDocumentService] Cleanup: failed to queue Vespa deletion:', error);
-    }
   }
 
   /**
@@ -2232,18 +2255,10 @@ A comprehensive detailed summary has been generated from this call.
         return { success: false, error: 'Failed to generate PRD from transcript' };
       }
 
-      // Get Xyne Automatic bot to create canvas
-      const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', channel.workspaceId);
-      if (!xyneAutomaticBot) {
-        return { success: false, error: 'Xyne Automatic bot not found' };
-      }
-
-
-      // 2. Create Canvas with bot as creator and call initiator as co-owner
+      // 2. Create Canvas with the Xyne Automatic app as creator and call initiator as co-owner
       const canvasId = await this.createPRDCanvas(
         callId,
         prd,
-        xyneAutomaticBot.id,
         conversationId,
         conversation.channelId,
         createdByUserId
@@ -2367,7 +2382,8 @@ A comprehensive detailed summary has been generated from this call.
    * it is removed, and the summary takes the legacy path.
    */
   async keepKeyedSummaryCanvas(canvasId: string, conversationId: string | null, callId: string, userId: string): Promise<boolean> {
-    if (await this.sealsSummary(canvasId)) return true;
+    // The canvas is the Xyne Automatic app's: it reads its own row.
+    if (await this.asXyneAutomaticForCall(callId, () => this.sealsSummary(canvasId))) return true;
     await this.cleanupFailedDetailedSummaryCanvas(canvasId, conversationId, callId, userId);
     return false;
   }
@@ -2416,8 +2432,11 @@ A comprehensive detailed summary has been generated from this call.
     },
   ): Promise<boolean> {
     try {
+      // Written by the Xyne Automatic app, under the ACLs (its own canvas). The side effects
+      // below (mention activities and notifications for other people) run outside its run.
+      await this.asXyneAutomaticForCall(opts.callId, (appUserId) =>
       // one server write of this canvas at a time: the push replaces the whole doc.
-      await withCanvasWriteLock(canvasId, async () => {
+      withCanvasWriteLock(canvasId, async () => {
       const content: CanvasBlobEnvelope = { ...sealed.content };
       if (sealed.update) {
         try {
@@ -2444,7 +2463,7 @@ A comprehensive detailed summary has been generated from this call.
         try {
           await writeCanvasEdit(canvasId, { ...content, rev: baseRev + 1 }, baseRev, {
             title,
-            lastEditedBy: opts.updatedByUserId,
+            lastEditedBy: appUserId,
             lastEditedAt: now,
             updatedAt: now,
             metadata: {
@@ -2462,7 +2481,7 @@ A comprehensive detailed summary has been generated from this call.
           if (!isCanvasRevConflict(error) || attempt === 3) throw error;
         }
       }
-      });
+      }));
       await this.queueVespaIndexing(canvasId, opts.updatedByUserId, 'update');
       if (opts.inserted) {
         const { canvasHandler } = await this.createCanvasSideEffectHandler(opts.updatedByUserId);
@@ -2631,7 +2650,6 @@ A comprehensive detailed summary has been generated from this call.
         sealedCanvasId = existingCanvas?.canvasId ?? (await this.createDetailedSummaryCanvas(
           callId,
           '',
-          xyneAutomaticBot.id,
           conversationId,
           conversation.channelId,
           call.startedAt,

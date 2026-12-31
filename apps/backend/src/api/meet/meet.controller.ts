@@ -1,10 +1,14 @@
 import { api } from '@xyne/spec';
-import { insertMeetCallbackSummaryMessage } from '@/bypassAcl/callServices';
+import { MessageType } from '@xyne/shared';
+import { runAsApp } from '@/apps/system/runAsApp';
+import { SystemAppUnavailableError } from '@/bypassAcl/systemAppServices';
+import { db } from '@/database/client';
+import { repositories } from '@/database/repositories';
 import { meetCallbackController } from '@/controllers/meetCallbackController';
 import { ContractError, controller } from '@/framework/api';
 import { meetLinkService } from '@/services/meetLinkService';
 import { logger } from '@/utils/logger';
-import { findMeetCallbackBotUser, findMeetCallbackChatConversation, findMeetCallbackTicket } from '@/bypassAcl/apiRouteServices';
+import { findMeetCallbackChatConversation, findMeetCallbackTicket } from '@/bypassAcl/apiRouteServices';
 
 
 // ─── Google Meet processing (/meet/...): the SAM service's callback ────────────
@@ -19,7 +23,7 @@ const invalidPayload = (issues: { message: string; path: PropertyKey[] }[]) => {
 
 /**
  * POST /meet/callback: SAM finished processing a Google Meet. Posts its result, as Markdown, in
- * the thread of the ticket (`xyneTicketId`) or chat conversation, as the Xyne Automatic bot.
+ * the thread of the ticket (`xyneTicketId`) or chat conversation, as the Xyne Automatic app.
  */
 export const meetCallback = controller(api.meet.callback, { invalidRequest: invalidPayload }, async ({ query, body: payload }) => {
   try {
@@ -71,22 +75,35 @@ export const meetCallback = controller(api.meet.callback, { invalidRequest: inva
     // Format the message content as Markdown (matching Xyne call summary format)
     const messageContent = meetCallbackController.formatMeetResponseMarkdown(payload, meetCode);
 
-    // Get the Xyne Automatic bot user for posting the message (same as call summaries)
-    const botUser = await findMeetCallbackBotUser(workspaceId, targetWorkspaceId);
-    if (!botUser) {
-      logger.error('[MeetCallbackController] Xyne Automatic bot not found');
+    // Posted by the Xyne Automatic app, under the ACLs (system.meet_summary:write), in the one
+    // conversation this authenticated callback names. SAM's results can run past the message
+    // repository's 10k-character cap, so it is written directly, as before.
+    const conversationId = targetConversationId;
+    let message: { messageId: string };
+    try {
+      message = await runAsApp(
+        { app: 'xyne-automatic', workspaceId: targetWorkspaceId, subject: { meetConversation: conversationId } },
+        async ({ appUserId }) => {
+          const created = await db.message.create({
+            data: {
+              conversationId,
+              workspaceId: targetWorkspaceId,
+              senderId: appUserId,
+              content: messageContent,
+              msgType: MessageType.BOT,
+              metadata: { contentFormat: 'markdown', messageSubtype: 'call_summary' },
+            },
+            select: { messageId: true },
+          });
+          await repositories.conversations.incrementReplyCount(conversationId);
+          return created;
+        },
+      );
+    } catch (error) {
+      if (!(error instanceof SystemAppUnavailableError)) throw error;
+      logger.error('[MeetCallbackController] Xyne Automatic app unavailable', { error: error.message });
       throw new ContractError(500, { error: 'Bot user not found', message: 'Xyne Automatic bot is not registered' });
     }
-
-    // SAM webhook → no HTTP tenant context. Open one from the resolved workspace so the system
-    // message insert gets workspaceId stamped instead of leaking NULL.
-    const message = await insertMeetCallbackSummaryMessage({
-      workspaceId: targetWorkspaceId,
-      conversationId: targetConversationId,
-      senderId: botUser.id,
-      content: messageContent,
-      now: new Date(),
-    });
 
     logger.info('[MeetCallbackController] Successfully posted SAM response to thread', {
       xyneTicketId,

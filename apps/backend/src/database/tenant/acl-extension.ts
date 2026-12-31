@@ -9,11 +9,13 @@
  */
 import { PrismaClient, Prisma } from '@prisma/client';
 import { AsyncLocalStorage } from 'async_hooks';
-import { getContextOrNull, currentWorkspaceId, isRequestContext } from './context';
+import { getContextOrNull, currentWorkspaceId, isRequestContext, type TenantCtx } from './context';
 import { currentRawTables, transactionName } from './query-labels';
 import { rawSqlHooks } from '@/bypassAcl/rawSqlHooks';
 import { ACLFactory } from '@/database/acl';
-import { BaseQueryACL } from '@/database/acl/base-acl';
+import { BaseQueryACL, type ACLContext } from '@/database/acl/base-acl';
+import { EitherACL } from '@/database/acl/either-acl';
+import { onBehalfOfContext } from '@/database/acl/app-principal';
 import { UnscopedACL } from '@/database/acl/tables/unscoped-acl';
 import { ORG_SCOPED_MODELS, TENANT_KEY_EXCLUDED_MODELS } from './tenant-key-exclusions';
 import { recordAclNotAttached, type AclNotAttachedReason } from '@/services/otel/aclMetrics';
@@ -165,9 +167,15 @@ function countRaw(): void {
   if (!internalLookup.getStore()) countNotAttached(currentRawTables(), 'raw', 'raw_sql');
 }
 
+/** True when the table's ACL has its own canCreate (for an EitherACL: either side has one). */
+function checksCreate(acl: BaseQueryACL): boolean {
+  if (acl instanceof EitherACL) return !acl.createUnchecked;
+  return acl.canCreate !== BaseQueryACL.prototype.canCreate;
+}
+
 /** Why an insert is not checked, or null if it is: by the table's canCreate, or its workspace stamp. */
 function uncheckedCreate(acl: BaseQueryACL | null, model: string): AclNotAttachedReason | null {
-  if (acl && acl.canCreate !== BaseQueryACL.prototype.canCreate) return null;
+  if (acl && checksCreate(acl)) return null;
   if (acl instanceof UnscopedACL) return 'table_opted_out';
   return isWorkspaceScopedModel(model) ? null : 'no_workspace_column';
 }
@@ -281,6 +289,26 @@ type ModelDelegate = {
   findFirst: (args: unknown) => Promise<unknown>;
 };
 
+/**
+ * The table's ACL for a request context. A system app run that acts within someone else's reach
+ * (an automation step, within its author's) gets either rule: the app's own or that person's.
+ */
+function tableAcl(camel: string, ctx: TenantCtx, ws: string, lookup: Db): BaseQueryACL {
+  const model = camel as Uncapitalize<Prisma.ModelName>;
+  const aclCtx: ACLContext = {
+    userId: ctx.userId,
+    workspaceId: ws,
+    role: ctx.role,
+    orgRole: ctx.orgRole,
+    memberId: ctx.memberId,
+    ...(ctx.app ? { app: ctx.app } : {}),
+  };
+  const own = ACLFactory.getACL(model, aclCtx, lookup);
+  const onBehalfOf = onBehalfOfContext(aclCtx);
+  if (!onBehalfOf) return own;
+  return new EitherACL(aclCtx, lookup, own, ACLFactory.getACL(model, onBehalfOf, lookup));
+}
+
 export function withAclExtension<T extends PrismaClient>(prisma: T): T {
   // `base` = the un-filtered client, reused for ACL construction and the pre-check/redirect
   // reads so neither recurses back through this extension. client.ts applies the unreadable
@@ -351,19 +379,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
           const camel = toCamel(model);
           // The table's per-user ACL applies only to a principal asking on their own behalf.
           // Every other caller acts for the workspace and gets workspace scope alone.
-          const acl = !isRequestContext()
-            ? null
-            : ACLFactory.getACL(
-                camel as Uncapitalize<Prisma.ModelName>,
-                {
-                  userId: ctx!.userId,
-                  workspaceId: ws,
-                  role: ctx!.role,
-                  orgRole: ctx!.orgRole,
-                  memberId: ctx!.memberId,
-                },
-                lookup,
-              );
+          const acl = !isRequestContext() ? null : tableAcl(camel, ctx!, ws, lookup);
 
           if (isRead) {
             // Hand the caller's own `where` to the ACL so a single-entity read can scope by the
@@ -481,7 +497,7 @@ export function withAclExtension<T extends PrismaClient>(prisma: T): T {
             const unchecked = uncheckedCreate(acl, model);
             if (unchecked) countNotAttached(model, operation, unchecked);
             // Checked by the table's own canCreate, or else by the workspace stamp (uncheckedCreate).
-            else setQueryCategory(acl && acl.canCreate !== BaseQueryACL.prototype.canCreate ? 'per_table_acl' : 'workspace_only');
+            else setQueryCategory(acl && checksCreate(acl) ? 'per_table_acl' : 'workspace_only');
             return query(args);
           }
 

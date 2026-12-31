@@ -5,7 +5,8 @@ import { repositories } from '@/database/repositories';
 import { CommandNameConflictError, CommandNotFoundError, CommandType } from '@/database/repositories/appCommandRepository';
 import { ContractError, controller } from '@/framework/api';
 import type { AuthenticatedUser } from '@/types/express';
-import { appCommandRepository, internal } from './dashboard.helpers';
+import { appCommandRepository, internal, systemAppRefused } from './dashboard.helpers';
+import { isSystemApp } from '@/apps/system/systemApps';
 
 // ─── Commands and shortcuts ─────────────────────────────────────────────────
 
@@ -22,6 +23,7 @@ export const listAppCommands = controller(api.appManagement.commands, { checks: 
 async function ownAppForEdit(appId: string, user: AuthenticatedUser | undefined) {
   const app = await repositories.apps.findById(appId);
   if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
+  if (isSystemApp(app)) throw systemAppRefused();
   if (app.createdBy !== user?.id) {
     throw new ContractError(403, { error: 'Only the app creator can modify this app', code: 'FORBIDDEN' });
   }

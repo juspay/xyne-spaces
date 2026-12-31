@@ -1,14 +1,14 @@
 import type { UnreadableString } from '@xyne/spec';
 import { authorCanSeeChannel } from '../util/author-access';
 import { z } from 'zod';
-import { MessageType, UserType } from '@xyne/shared';
+import { MessageType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
 import { StepCategory } from '../types/categories';
 import { variableRef } from '../engine/variable-ref';
 import type { AutomationContext } from '../types/context';
 import { conversationService } from '@/services/conversationService';
 import { db } from '@/database/client';
-import { getAutomationsBotUserId } from './automations-bot';
+import { runAsAutomationsApp } from './automations-app';
 import { logger } from '@/utils/logger';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { buildUserQueryContext } from '@/utils/queryContext';
@@ -21,7 +21,6 @@ import { removeUnclaimedAutomationDeliveryFiles } from '../services/automation-t
 const ReplyOnMessageConfigSchema = z.object({
   conversationId: variableRef(z.string().min(1)),
   content: variableRef(z.string().min(1)),
-  senderId: variableRef(z.string()).optional(),
 });
 
 const ReplyOnMessageOutputSchema = z.object({
@@ -48,33 +47,13 @@ export class ReplyOnMessageStep extends BaseActionStep<
   readonly description = 'Posts a reply into an existing conversation.';
   readonly category = StepCategory.MESSAGING;
   readonly icon = 'Reply';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof ReplyOnMessageConfigSchema>,
     context: AutomationContext,
   ): Promise<ReplyOnMessageOutput> {
-    const isBot = config.senderId === undefined;
-    const senderId =
-      (config.senderId as string | undefined) ??
-      (await getAutomationsBotUserId(context.automation.workspaceId));
-
-    // Automations may only post as a non-human (bot/app/agent) identity. Posting as a
-    // human user is disallowed (impersonation). Blank sender falls back to the
-    // Automations bot above.
-    if (config.senderId) {
-      const sender = (
-        await db.user.findMany({
-          where: { id: config.senderId as string, workspaceId: context.automation.workspaceId },
-          select: { userType: true },
-        })
-      )[0];
-      if (!sender || sender.userType === UserType.USER) {
-        throw new Error(
-          `[ReplyOnMessageStep] Sender ${config.senderId} must be a bot, app or agent identity in workspace ${context.automation.workspaceId}. Automations cannot post as a human user; leave the sender empty to post as the Automations bot.`
-        );
-      }
-    }
-
     const target = await db.conversation.findFirst({
       where: { conversationId: config.conversationId as string, workspaceId: context.automation.workspaceId },
       select: { channelId: true },
@@ -97,19 +76,25 @@ export class ReplyOnMessageStep extends BaseActionStep<
       automationId: context.automation.id,
     });
 
+    // Posted by the automations app, as itself, under the ACLs: in the conversation's channel only
+    // while the automation's author can see it.
     let result: Awaited<ReturnType<typeof conversationService.addMessageToConversation>>;
+    let senderId: string;
     try {
-      result = await conversationService.addMessageToConversation({
-        conversationId: config.conversationId as string,
-        userId: senderId,
-        // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
-        content: config.content as string | UnreadableString,
-        msgType: isBot ? MessageType.BOT : MessageType.USER,
-        isBot,
-        metadata: { contentFormat: 'markdown' },
-        uploadedFiles,
-        emitsMessageReceivedViaSideEffects: true,
-      });
+      ({ result, senderId } = await runAsAutomationsApp(context, async (appUserId) => ({
+        senderId: appUserId,
+        result: await conversationService.addMessageToConversation({
+          conversationId: config.conversationId as string,
+          userId: appUserId,
+          // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
+          content: config.content as string | UnreadableString,
+          msgType: MessageType.BOT,
+          isBot: true,
+          metadata: { contentFormat: 'markdown' },
+          uploadedFiles,
+          emitsMessageReceivedViaSideEffects: true,
+        }),
+      })));
     } catch (error) {
       await removeUnclaimedAutomationDeliveryFiles(uploadedFiles);
       throw error;

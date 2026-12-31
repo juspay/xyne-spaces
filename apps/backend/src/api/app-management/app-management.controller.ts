@@ -17,7 +17,8 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { isPrCheckActionableUrl, runPrCheckAction } from '../../apps/core/prCheckAction';
 import { configureWebhook, getSigningSecret, installApp, regenerateJwt } from '../../apps/core/appUtils';
-import { internal } from './dashboard.helpers';
+import { internal, refuseSystemApp, systemAppRefused } from './dashboard.helpers';
+import { isReservedAppName, isSystemApp } from '../../apps/system/systemApps';
 
 function requireUser(user: AuthenticatedUser | undefined): AuthenticatedUser {
   if (!user) throw new ContractError(401, { error: 'Authentication required', code: 'UNAUTHORIZED' });
@@ -46,6 +47,10 @@ export const createApp = controller(api.appManagement.create, { checks: xyneApps
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '');
     const botEmail = `${botName}@app.xyne.ai`;
+    // System apps' names are taken in every org, whether or not they are seeded there yet.
+    if (isReservedAppName(name)) {
+      throw new ContractError(409, { error: `An app with name "${name}" already exists`, code: 'DUPLICATE_APP_NAME' });
+    }
     if (await repositories.users.findByEmail(botEmail, user.workspaceId)) {
       throw new ContractError(409, { error: `An app with name "${name}" already exists`, code: 'DUPLICATE_APP_NAME' });
     }
@@ -84,6 +89,7 @@ export const installAppHandler = controller(api.appManagement.install, { checks:
     // (Install is gated to XYNE-APPS admins by the route's access check.)
     const app = await repositories.apps.findById(appId);
     if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
+    if (isSystemApp(app)) throw systemAppRefused();
     if (app.scope === 'ORG') {
       const workspace = await repositories.workspaces.findById(workspaceId);
       if (!workspace || workspace.orgId !== app.orgId) {
@@ -113,6 +119,7 @@ export const promoteApp = controller(api.appManagement.promote, { checks: xyneAp
     }
     const app = await repositories.apps.findById(appId);
     if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
+    if (isSystemApp(app)) throw systemAppRefused();
     if (app.scope === 'GLOBAL') throw new ContractError(409, { error: 'App is already global', code: 'ALREADY_GLOBAL' });
 
     // Ownership: only an admin of the app's OWN org may promote it (not just any XYNE-APPS admin).
@@ -132,6 +139,7 @@ export const configureAppWebhook = controller(api.appManagement.configureWebhook
   try {
     const workspaceId = input.user?.workspaceId;
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
+    await refuseSystemApp(input.params.appId);
     return await configureWebhook(input.params.appId, input.body.webhookUrl, workspaceId, input.user?.id);
   } catch (error) {
     if (error instanceof ContractError) throw error;
@@ -157,6 +165,7 @@ export const regenerateAppJwt = controller(api.appManagement.regenerateJwt, { ch
     const user = requireUser(input.user);
     const [app, isAdmin] = await Promise.all([repositories.apps.findById(appId), isAclAdmin(user.id)]);
     if (!app) throw new ContractError(404, { error: 'App not found', code: 'NOT_FOUND' });
+    if (isSystemApp(app)) throw systemAppRefused();
     if (!isAdmin && app.createdBy !== user.id) {
       throw new ContractError(403, { error: 'Unauthorized: Only admin or app creator can regenerate JWT', code: 'FORBIDDEN' });
     }
@@ -173,6 +182,7 @@ export const regenerateAppJwt = controller(api.appManagement.regenerateJwt, { ch
 export const appSigningSecret = controller(api.appManagement.signingSecret, { checks: xyneApps(AccessType.WRITE) }, async (input) => {
   try {
     const user = requireUser(input.user);
+    await refuseSystemApp(input.params.appId);
     const isAdmin = await isAclAdmin(user.id);
     return await getSigningSecret(input.params.appId, user.id, isAdmin);
   } catch (error) {
@@ -265,6 +275,7 @@ export const uploadBotPicture = controller(
       if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
       const installedApp = await repositories.installedApps.findFirst({ where: { appId: input.params.appId, user: { workspaceId } } });
       if (!installedApp) throw new ContractError(404, { error: 'App is not installed in this workspace', code: 'APP_NOT_INSTALLED' });
+      await refuseSystemApp(input.params.appId);
 
       const picture = await UserManagementService.getInstance().uploadProfilePicture(installedApp.userId, file);
       return { picture };

@@ -55,6 +55,15 @@ export abstract class BaseActionStep<
    */
   readonly unreadableTextFields?: readonly string[];
 
+  /**
+   * Who runs the step's work as the automations app (steps/automations-app.ts):
+   * - 'executor' (default): the executor runs `execute` / `onResume` inside the app's run, so every
+   *   query is held to what the app or the automation's author may do.
+   * - 'step': the step opens the run itself, around its own writes, and keeps writes that belong to
+   *   other people (their notifications, mention activities) outside it.
+   */
+  readonly appRun: 'executor' | 'step' = 'executor';
+
   abstract execute(config: z.infer<TConfig>, context: AutomationContext): Promise<TOutput>;
 
   onResume?(

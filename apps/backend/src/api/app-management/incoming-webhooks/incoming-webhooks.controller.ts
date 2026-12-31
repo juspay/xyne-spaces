@@ -7,6 +7,7 @@ import { ContractError, controller } from '@/framework/api';
 import { decrypt, encrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
 import { incomingWebhookController } from '../../../apps/controllers/incomingWebhookController';
+import { refuseSystemApp } from '../dashboard.helpers';
 
 // ─── Incoming-webhook management ────────────────────────────────────────────
 
@@ -28,6 +29,8 @@ export const createIncomingWebhook = controller(api.appManagement.incomingWebhoo
     if (!workspaceId) throw new ContractError(401, { error: 'Unauthorized' });
     const installedApp = await repositories.installedApps.findFirst({ where: { id: installedAppId, user: { workspaceId } } });
     if (!installedApp) throw new ContractError(404, { error: 'Installed app not found in this workspace' });
+    // A system app posts only for its own runs; an incoming webhook would let anyone post as it.
+    await refuseSystemApp(installedApp.appId);
 
     if (!(await repositories.channelParticipants.isParticipant(channelId, installedApp.userId))) {
       throw new ContractError(400, { error: 'Bot is not a member of this channel' });

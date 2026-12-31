@@ -7,7 +7,6 @@ import { logger } from '@/utils/logger';
 import { Prisma } from '@prisma/client';
 import { config } from '@/config/env';
 // import { Agent } from '@framework'; // framework removed
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
 import { MessageType, AttachmentEntityType, CallOrigin, CallType, TicketPriority, NotificationType } from '@xyne/shared';
 import { derive } from '@xyne/spec';
 import { readFacts } from '@/database/readFacts';
@@ -52,6 +51,8 @@ import type { DbCall } from '@/database/db';
 import { processCallWithSummaryTx } from '@/bypassAcl/transactions/transcriptService';
 import { recordCallSealedTranscriptEntryCount } from '@/bypassAcl/callServices';
 import { sealedTranscriptSourceId } from '@/bypassAcl/meetBotTranscriptSource';
+import { runAsApp } from '@/apps/system/runAsApp';
+import { currentWorkspaceId } from '@/database/tenant/context';
 import { emitCallSummaryReadyToApp } from '@/services/callSummaryAppEventService';
 
 const SPEAKER_IDENTIFICATION_CAC_KEY = 'speaker_identification_config';
@@ -1663,6 +1664,11 @@ export class TranscriptService {
     return { summaryOk: aiSummary !== null };
   }
 
+  /**
+   * Posts (or refreshes) the call's AI summary and suggested tickets in the call's thread, as the
+   * Xyne Automatic system app: under the table ACLs, which let it reach only this call's thread
+   * (system.call_thread:write, subject = the call). `conversationId` must be that thread.
+   */
   async postSummaryAsReply(
     conversationId: string,
     callId: string,
@@ -1672,37 +1678,24 @@ export class TranscriptService {
     logger.info(
       `[postSummaryAsReply] Starting for callId: ${callId}, conversationId: ${conversationId}`
     );
-
-    const conversation = await repositories.conversations.findById(conversationId);
-    if (!conversation) {
-      throw new Error('Conversation not found');
+    // Every caller runs in the call's workspace (the transcript job, or the call's own request).
+    const workspaceId = currentWorkspaceId();
+    if (!workspaceId) {
+      throw new Error('postSummaryAsReply: no workspace in context');
     }
-
-    const channel = await db.channel.findUnique({
-      where: { id: conversation.channelId },
-      select: { workspaceId: true }
-    });
-    if (!channel?.workspaceId) {
-      throw new Error('Channel workspace not found');
-    }
-
-    let xyneAutomaticBot;
-    try {
-      xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', channel.workspaceId);
-    } catch (error) {
-      logger.error('Failed to retrieve Xyne Automatic bot', { error: JSON.stringify(error) });
-      throw new Error(`Failed to retrieve bot user: ${JSON.stringify(error)}`);
-    }
-
-    if (!xyneAutomaticBot) {
-      logger.error('Xyne Automatic bot not found - cannot post summary');
-      throw new Error('Xyne Automatic bot not found');
-    }
-
-    logger.info(
-      `[postSummaryAsReply] Bot found: ${xyneAutomaticBot.id} (${xyneAutomaticBot.email})`
+    await runAsApp({ app: 'xyne-automatic', workspaceId, subject: { call: callId } }, ({ appUserId }) =>
+      this.postSummaryMessagesAsApp(conversationId, callId, markdownSummary, ticketSuggestions, appUserId, workspaceId),
     );
+  }
 
+  private async postSummaryMessagesAsApp(
+    conversationId: string,
+    callId: string,
+    markdownSummary: string | null,
+    ticketSuggestions: TicketSuggestion[] | undefined,
+    appUserId: string,
+    workspaceId: string,
+  ) {
     // ── 1. Post / update the AI summary as its own standalone message ──────────
     if (markdownSummary) {
       const existingSummary = await repositories.messages.findSummaryByCallId(conversationId, callId);
@@ -1730,7 +1723,7 @@ export class TranscriptService {
       } else {
       const summaryMessage = await repositories.messages.create({
         conversationId,
-        senderId: xyneAutomaticBot.id,
+        senderId: appUserId,
         content: markdownSummary,
         msgType: MessageType.BOT,
         showInChannel: false,
@@ -1755,7 +1748,7 @@ export class TranscriptService {
     // ── 3. Post ticket suggestions as batched separate messages ──────────────
     // Update existing ticket messages in place (preserves chat position).
     // Delete extras if batch count shrinks. Create new ones if it grows.
-    getCallTicketSuggestionsTotal().add(ticketSuggestions?.length ?? 0, { workspaceId: channel.workspaceId });
+    getCallTicketSuggestionsTotal().add(ticketSuggestions?.length ?? 0, { workspaceId: workspaceId });
     if (ticketSuggestions && ticketSuggestions.length > 0) {
       const BATCH_SIZE = 10;
 
@@ -1814,7 +1807,7 @@ export class TranscriptService {
           // More batches than before — create the new ones
           const batchMessage = await repositories.messages.create({
             conversationId,
-            senderId: xyneAutomaticBot.id,
+            senderId: appUserId,
             content: batchContent,
             msgType: MessageType.BOT,
             showInChannel: false,
@@ -2646,12 +2639,6 @@ export class TranscriptService {
       return;
     }
 
-    const xyneAutomaticBot = await unifiedBotUserService.getBotByBotId('xyne-automatic', channel.workspaceId);
-    if (!xyneAutomaticBot) {
-      logger.error('[Pulse] xyne-automatic bot not found — cannot post Pulse tickets message');
-      return;
-    }
-
     const merchants = validatedGroups.map((g, idx) => ({
       id: `m${idx + 1}`,
       name: g.merchantName,
@@ -2676,23 +2663,26 @@ export class TranscriptService {
 
     const content = '---\n' + yaml.dump(frontmatterData) + '---\n\n## Suggested Pulse Actionables';
 
-    await repositories.messages.create({
-      conversationId,
-      senderId: xyneAutomaticBot.id,
-      content,
-      msgType: MessageType.BOT,
-      showInChannel: false,
-      metadata: {
-        messageSubtype: 'pulse_actionables',
-        callId,
-        isAiGenerated: true,
-        contentFormat: 'markdown',
-        hasPulseItems: true,
-        pulseItemCount: pulseItems.length,
-      },
-    });
+    // Posted by the Xyne Automatic app, under the ACLs, in this call's thread only.
+    await runAsApp({ app: 'xyne-automatic', workspaceId: channel.workspaceId, subject: { call: callId } }, async ({ appUserId }) => {
+      await repositories.messages.create({
+        conversationId,
+        senderId: appUserId,
+        content,
+        msgType: MessageType.BOT,
+        showInChannel: false,
+        metadata: {
+          messageSubtype: 'pulse_actionables',
+          callId,
+          isAiGenerated: true,
+          contentFormat: 'markdown',
+          hasPulseItems: true,
+          pulseItemCount: pulseItems.length,
+        },
+      });
 
-    await repositories.conversations.incrementReplyCount(conversationId);
+      await repositories.conversations.incrementReplyCount(conversationId);
+    });
     logger.info(
       `[Pulse] Posted consolidated Pulse actionables message for call ${callId} (${merchants.length} merchants)`
     );

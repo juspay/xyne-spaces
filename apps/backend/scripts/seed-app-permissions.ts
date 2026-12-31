@@ -29,6 +29,11 @@ const APP_PERMISSION_SCOPES = [
   { scope: 'usergroups:read', description: 'Read user groups from apps' },
   { scope: 'users:read', description: 'Read user profile information from apps' },
   { scope: 'workflows:start', description: 'Start attached workflows from apps' },
+  // System apps only (never grantable from the dashboard): database/acl/app-principal.ts.
+  { scope: 'system.call_thread:write', description: 'System apps only: post in the call thread of the call a run is about' },
+  { scope: 'system.call_artifacts:write', description: 'System apps only: create the canvases of the call a run is about' },
+  { scope: 'system.meet_summary:write', description: 'System apps only: post a Google Meet result in the conversation it is for' },
+  { scope: 'system.automation_run:write', description: "System apps only: run an automation's steps within what its author can reach" },
 ];
 
 async function main() {

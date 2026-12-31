@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NotificationType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
+import { runAsAutomationsApp } from './automations-app';
 import { StepCategory } from '../types/categories';
 import { variableRef } from '../engine/variable-ref';
 import { repositories } from '@/database/repositories';
@@ -41,6 +42,8 @@ export class NotifyGroupStep extends BaseActionStep<
   readonly description = 'Sends an in-app notification to every active member of the chosen group.';
   readonly category = StepCategory.USER;
   readonly icon = 'Users';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof NotifyGroupConfigSchema>,
@@ -49,19 +52,24 @@ export class NotifyGroupStep extends BaseActionStep<
     const groupId = config.groupId as string;
     const title = extractPlainTextFromHtml(config.title as string);
     const message = extractPlainTextFromHtml(config.message as string);
-    const actionUrl = await buildNotifyActionUrl(
-      context.automation.workspaceId,
-      config.linkType as NotifyLinkType | undefined,
-      config.linkId as string | undefined,
-    );
-
-    const group = await repositories.userGroups.findWithMappings(groupId);
-    if (!group || group.workspaceId !== context.automation.workspaceId) {
-      throw new Error(`[NOTIFY_GROUP] User group not found: ${groupId}`);
-    }
-    const memberIds = (group.userGroupMappings ?? [])
-      .map(m => m.user?.id)
-      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    // Looked up as the automations app, within the author's reach. The notifications are the
+    // members' rows, so they are written after, in the engine's context.
+    const { actionUrl, memberIds } = await runAsAutomationsApp(context, async () => {
+      const group = await repositories.userGroups.findWithMappings(groupId);
+      if (!group || group.workspaceId !== context.automation.workspaceId) {
+        throw new Error(`[NOTIFY_GROUP] User group not found: ${groupId}`);
+      }
+      return {
+        actionUrl: await buildNotifyActionUrl(
+          context.automation.workspaceId,
+          config.linkType as NotifyLinkType | undefined,
+          config.linkId as string | undefined,
+        ),
+        memberIds: (group.userGroupMappings ?? [])
+          .map(m => m.user?.id)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      };
+    });
 
     if (memberIds.length === 0) {
       logger.info(`[automations] NOTIFY_GROUP group=${groupId} has no members — skipping`);

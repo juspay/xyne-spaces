@@ -1,29 +1,7 @@
 import { CallType, EntityUserAccess, ShareableEntityType } from '@xyne/shared';
 import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
-import type { Db } from '@/database/db';
 import { inWorkspace } from '../base';
-
-/**
- * Rewrites a call's existing detailed-summary message. The row belongs to the bot, not the
- * caller, so it runs above the caller's own scope.
- */
-export async function updateDetailedSummaryMessage(
-  prisma: Db,
-  messageId: string,
-  data: Parameters<Db['message']['update']>[0]['data'],
-): Promise<void> {
-  await inWorkspace(
-    ['Message'],
-    "detailed summary update: the message row belongs to the bot, not the caller",
-    currentWorkspaceScope(),
-    async () =>
-      prisma.message.update({
-        where: { messageId },
-        data,
-      }),
-  );
-}
 
 /**
  * Looks a recording up for a transcript-doc refresh. Workspace scope: the actor may no longer

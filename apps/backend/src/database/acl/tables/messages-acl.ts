@@ -6,6 +6,7 @@ import {
   isGuestContext,
 } from './channel-access-helper'
 import type { Db } from '@/database/db';
+import { subjectConversationIds } from '../app-principal'
 
 export class MessagesACL extends BaseQueryACL<
   Prisma.MessageWhereInput,
@@ -36,26 +37,32 @@ export class MessagesACL extends BaseQueryACL<
       }
     }
 
+    const channelClause: Prisma.MessageWhereInput = {
+      conversation: {
+        channel: {
+          AND: [
+            { workspaceId: this.ctx.workspaceId },
+            {
+              OR: [
+                { visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
+                { participants: { some: { userId: this.ctx.userId } } },
+              ],
+            },
+          ],
+        },
+      },
+    }
+    // A system app also reads the conversation its run is about (a call's thread, a Meet conversation).
+    const subjectIds = await subjectConversationIds(this.prisma, this.ctx)
+
     return {
       AND: [
         {
           OR: [{ visibleTo: null }, { visibleTo: this.ctx.userId }],
         },
-        {
-          conversation: {
-            channel: {
-              AND: [
-                { workspaceId: this.ctx.workspaceId },
-                {
-                  OR: [
-                    { visibility: 'PUBLIC', NOT: { scopeType: { in: ['DM', 'GROUP_DM'] } } },
-                    { participants: { some: { userId: this.ctx.userId } } },
-                  ],
-                },
-              ],
-            },
-          },
-        },
+        subjectIds.length > 0
+          ? { OR: [channelClause, { workspaceId: this.ctx.workspaceId, conversationId: { in: subjectIds } }] }
+          : channelClause,
       ],
     }
   }
@@ -68,6 +75,11 @@ export class MessagesACL extends BaseQueryACL<
   }
 
   async canCreate(data: Prisma.MessageUncheckedCreateInput): Promise<boolean> {
+    // A system app posts in the conversation its run is about, as itself only.
+    if (data.senderId === this.ctx.userId) {
+      const subjectIds = await subjectConversationIds(this.prisma, this.ctx)
+      if (subjectIds.includes(data.conversationId)) return true
+    }
     const conversation = await this.prisma.conversation.findFirst({
       where: { conversationId: data.conversationId },
       select: {

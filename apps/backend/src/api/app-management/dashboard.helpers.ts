@@ -1,6 +1,8 @@
 import { AppCommandRepository } from '@/database/repositories/appCommandRepository';
 import { ContractError } from '@/framework/api';
 import { logger } from '@/utils/logger';
+import { repositories } from '@/database/repositories';
+import { isSystemApp } from '@/apps/system/systemApps';
 
 /**
  * The Xyne Apps dashboard API on the typed framework (apps/routes/apps.ts): no req/res, same
@@ -11,6 +13,18 @@ import { logger } from '@/utils/logger';
  */
 
 export const appCommandRepository = new AppCommandRepository();
+
+// ─── System apps ────────────────────────────────────────────────────────────
+
+/** A system app (apps/system/systemApps.ts) is seeded and managed by Xyne: the dashboard only reads it. */
+export function systemAppRefused(): ContractError {
+  return new ContractError(403, { error: 'System apps are managed by Xyne and cannot be changed here', code: 'SYSTEM_APP' });
+}
+
+/** Throws a 403 when `appId` is a system app. A missing app is left to the caller's own 404. */
+export async function refuseSystemApp(appId: string): Promise<void> {
+  if (isSystemApp(await repositories.apps.findById(appId))) throw systemAppRefused();
+}
 
 /** An error the controller answered as 500 `{ error: 'Internal server error' }` (or `body`), logged first. */
 export function internal(error: unknown, logMessage: string, body: { error: string } = { error: 'Internal server error' }): ContractError {

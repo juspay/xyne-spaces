@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
+import { subjectConversationIds } from '../app-principal'
 
 export class ConversationsACL extends BaseQueryACL<
   Prisma.ConversationWhereInput,
@@ -24,7 +25,7 @@ export class ConversationsACL extends BaseQueryACL<
       }
     }
 
-    return {
+    const channelClause: Prisma.ConversationWhereInput = {
       channel: {
         AND: [
           { workspaceId: this.ctx.workspaceId },
@@ -37,6 +38,10 @@ export class ConversationsACL extends BaseQueryACL<
         ],
       },
     }
+    // A system app also reads the conversation its run is about (a call's thread, a Meet conversation).
+    const subjectIds = await subjectConversationIds(this.prisma, this.ctx)
+    if (subjectIds.length === 0) return channelClause
+    return { OR: [channelClause, { workspaceId: this.ctx.workspaceId, conversationId: { in: subjectIds } }] }
   }
 
   async getMutateWhere(): Promise<Prisma.ConversationWhereInput> {

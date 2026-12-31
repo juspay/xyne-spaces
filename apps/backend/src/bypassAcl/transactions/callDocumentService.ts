@@ -2,7 +2,7 @@ import { CanvasVisibility, CallOrigin, CanvasRole } from '@xyne/shared';
 import { type UnreadableString } from '@xyne/spec';
 import {  INITIAL_DETAILED_SUMMARY_CANVAS_VERSION } from '@/services/callDocumentService';
 import { newConnectId, createConnectGroupForEntity, resolveCanvasConnectId, ConnectEntityType } from '@/database/connectGroup';
-import { asService, transaction, type TableName } from '../base';
+import { transaction, type TableName } from '../base';
 import { v4 as uuidv4 } from 'uuid';
 import { Prisma } from '@prisma/client';
 import type { Db, DbTx } from '@/database/db';
@@ -109,9 +109,9 @@ export async function createPRDCanvasTx(prisma: Db, canvasId: string, title: str
 
 export async function createDetailedSummaryCanvasTx(prisma: Db, canvasId: string, title: string | UnreadableString, channelId: string | null, workspaceId: string, createdByUserId: string, now: Date, callId: string, conversationId: string | null, mentionedUserIds: string[], options: { deferInsertSideEffects?: boolean; summaryModelPreference?: "fast" | "thinking"; isRecording?: boolean; }, accessMode: string, callCreatorUserId: string) {
   const tables: TableName[] = ['Call', 'CallParticipant', 'Canvas', 'CanvasParticipant', 'ConnectGroup'];
-  // The app sets up this canvas and its first owners, not the person whose request started the call:
-  // they are not a participant of the new canvas yet, so their own ACL could not add them.
-  const result = await asService(tables, 'createDetailedSummaryCanvas: the app creates the call summary canvas and its first owners', createdByUserId, workspaceId, () => transaction(tables, 'createDetailedSummaryCanvas: summary canvas creation and call access grants must commit atomically', prisma, async (tx) => {
+  // Runs inside the Xyne Automatic app's run for the call (callDocumentService), under the ACLs:
+  // system.call_artifacts:write lets it create the call's canvas and grant its first access.
+  const result = await transaction(tables, 'createDetailedSummaryCanvas: summary canvas creation and call access grants must commit atomically', prisma, async (tx) => {
     // Slack Connect: a canvas is a shareable entity → its own connectId + a private connect_group row.
     const connectId = newConnectId();
     await tx.canvas.create({
@@ -164,7 +164,7 @@ export async function createDetailedSummaryCanvasTx(prisma: Db, canvasId: string
       channelId,
       now,
     });
-  }));
+  });
   return { result, accessMode };
 }
 

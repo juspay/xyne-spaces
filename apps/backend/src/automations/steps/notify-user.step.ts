@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NotificationType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
+import { runAsAutomationsApp } from './automations-app';
 import { StepCategory } from '../types/categories';
 import { variableRef } from '../engine/variable-ref';
 import { notificationService } from '@/services/notificationService';
@@ -33,23 +34,29 @@ export class NotifyUserStep extends BaseActionStep<typeof NotifyUserConfigSchema
   readonly description = 'Sends an in-app notification to the chosen user.';
   readonly category = StepCategory.USER;
   readonly icon = 'Bell';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof NotifyUserConfigSchema>,
     context: AutomationContext,
   ): Promise<NotifyUserOutput> {
-    const recipient = await db.user.findFirst({
-      where: { id: config.userId as string, workspaceId: context.automation.workspaceId },
-      select: { id: true },
+    // Looked up as the automations app, within the author's reach. The notification is the
+    // recipient's row, so it is written after, in the engine's context.
+    const actionUrl = await runAsAutomationsApp(context, async () => {
+      const recipient = await db.user.findFirst({
+        where: { id: config.userId as string, workspaceId: context.automation.workspaceId },
+        select: { id: true },
+      });
+      if (!recipient) {
+        throw new Error(`[NOTIFY_USER] user ${String(config.userId)} is not in this workspace`);
+      }
+      return buildNotifyActionUrl(
+        context.automation.workspaceId,
+        config.linkType as NotifyLinkType | undefined,
+        config.linkId as string | undefined,
+      );
     });
-    if (!recipient) {
-      throw new Error(`[NOTIFY_USER] user ${String(config.userId)} is not in this workspace`);
-    }
-    const actionUrl = await buildNotifyActionUrl(
-      context.automation.workspaceId,
-      config.linkType as NotifyLinkType | undefined,
-      config.linkId as string | undefined,
-    );
     const result = await notificationService.createNotification(config.userId as string, {
       type: NotificationType.MENTION,
       title: extractPlainTextFromHtml(config.title as string),

@@ -109,6 +109,60 @@ export function setUserAssignmentOnCall(assignmentStateId: string, onCall: boole
   );
 }
 
+/**
+ * These users' directly-assigned, unarchived tickets on the board's group, counted by status: a
+ * workload is the assignee's count of every such ticket, not only the ones the caller can see
+ * (a person, or an automation run held to its author's reach).
+ */
+export function countAssignedTicketsByStatus(boardId: string, userGroupId: string, userIds: string[]) {
+  return inWorkspace(
+    ['Ticket'],
+    "counts every ticket of the assignee for its workload, not only tickets the caller can see",
+    currentWorkspaceScope(),
+    async () =>
+      db.ticket.groupBy({
+        by: ['assignedTo', 'statusV2'],
+        where: { boardId, userGroupId, isArchived: false, assignedTo: { in: userIds } },
+        _count: { _all: true },
+      }),
+  );
+}
+
+/**
+ * These users' role-slot tickets on the board's group (unarchived), with each ticket's assignee and
+ * status, for the same workload count.
+ */
+export function findRoleSlotTicketsForWorkload(
+  boardId: string,
+  userGroupId: string,
+  userIds: string[],
+  roleIds: string[],
+) {
+  return inWorkspace(
+    ['TicketAssignment', 'Ticket'],
+    "counts every role-slot ticket of the assignee for its workload, not only tickets the caller can see",
+    currentWorkspaceScope(),
+    async () => {
+      const slotAssignments = await db.ticketAssignment.findMany({
+        where: {
+          userId: { in: userIds },
+          roleId: { in: roleIds },
+          ticket: { boardId, userGroupId, isArchived: false },
+        },
+        select: { ticketId: true, userId: true },
+      });
+      const slotTickets =
+        slotAssignments.length === 0
+          ? []
+          : await db.ticket.findMany({
+              where: { id: { in: Array.from(new Set(slotAssignments.map(a => a.ticketId))) } },
+              select: { id: true, assignedTo: true, statusV2: true },
+            });
+      return { slotAssignments, slotTickets };
+    },
+  );
+}
+
 /** Existing workload rows of these users on the board's group. */
 export function findWorkloadMappingsForUsers(userGroupId: string, boardId: string, userIds: string[]) {
   return inWorkspace(

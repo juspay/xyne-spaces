@@ -23,6 +23,10 @@ jest.mock('../triggers/trigger-registry', () => ({
   triggerRegistry: { has: () => false, get: () => null },
 }));
 // marked ships ESM that jest's transform ignores — stub the two calls the resolver makes.
+// The app's run is the ACL's concern (database/acl/app-principal.test.ts); here it runs the step as is.
+jest.mock('../steps/automations-app', () => ({
+  runAsAutomationsApp: jest.fn((_context: unknown, fn: (appUserId: string) => unknown) => fn('u-automations-app')),
+}));
 jest.mock('../util/author-access', () => ({
   authorCanSeeChannel: async () => true,
   isActiveWorkspaceAuthor: async () => true,

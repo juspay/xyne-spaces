@@ -1,4 +1,5 @@
 import type { Db } from '@/database/db';
+import type { AppPrincipal } from '@/database/tenant/context';
 
 /** Who is asking. Resolved from the request/context and handed to every table ACL. */
 export interface ACLContext {
@@ -7,6 +8,8 @@ export interface ACLContext {
   role?: string
   orgRole?: string
   memberId?: string
+  /** Set when `userId` is an app's user acting as the app; see acl/app-principal.ts. */
+  app?: AppPrincipal
 }
 
 /**

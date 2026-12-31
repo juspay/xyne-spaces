@@ -4,7 +4,8 @@ import { logger } from '@/utils/logger';
 import { notificationService } from '@/services/notificationService';
 import { activityService } from '@/services/activity/activityService';
 import { callTimeoutWorker } from '@/workers/callTimeoutWorker';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service.js';
+import { runAsApp } from '@/apps/system/runAsApp';
+import { getContextOrNull } from '@/database/tenant/context';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { validateCallTx } from '@/bypassAcl/transactions/callValidationWorker';
 import {
@@ -432,39 +433,37 @@ class CallSideEffectService {
                 return;
             }
 
-            const bot = await unifiedBotUserService.getBotByBotId('xyne-automatic', channel.workspaceId);
-            if (!bot) {
-                this.logger.warn('Xyne Automatic bot not found — skipping external chat summary');
-                return;
-            }
-
             const chatHistoryUrl = `/chat/dir/${call.channelId}/${callMetadata.conversationId}?external-call-chat=${callExternalId}`;
             const content = `<b>External Call Chat:</b> ${messages.length} messages from ${totalParticipants} participants (${externalParticipantCount} external). Check full chat <a href="${chatHistoryUrl}" style="color: var(--action-primary); text-decoration: underline;">here</a>.`;
 
-            const message = await repositories.messages.create({
-                conversationId: callMetadata.conversationId,
-                senderId: bot.id,
-                content,
-                msgType: MessageType.BOT,
-                showInChannel: false,
-                metadata: {
-                    messageSubtype: 'external_call_chat',
-                    callId: callExternalId,
+            // Posted by the Xyne Automatic app, under the ACLs, in this call's thread only.
+            const { message, appUser } = await runAsApp(
+                { app: 'xyne-automatic', workspaceId: channel.workspaceId, subject: { call: callExternalId } },
+                async ({ appUserId }) => {
+                    const created = await repositories.messages.create({
+                        conversationId: callMetadata.conversationId!,
+                        senderId: appUserId,
+                        content,
+                        msgType: MessageType.BOT,
+                        showInChannel: false,
+                        metadata: {
+                            messageSubtype: 'external_call_chat',
+                            callId: callExternalId,
+                        },
+                    });
+                    await repositories.conversations.incrementReplyCount(callMetadata.conversationId!);
+                    // The app user's identity, as runAsApp opened it, for the side effects below.
+                    return { message: created, appUser: getContextOrNull()! };
                 },
-            });
-            await repositories.conversations.incrementReplyCount(callMetadata.conversationId);
+            );
 
-            const orgMember = await db.orgMember.findUnique({
-                where: { email: bot.email },
-                select: { memberId: true, role: true },
-            });
-
+            // The insert's side effects run in the caller's context, as before; only the post is the app's.
             const handler = new MessagesSideEffectHandler({
-                userID: bot.id,
-                workspaceId: bot.workspaceId,
-                role: bot.role ?? 'MEMBER',
-                orgRole: orgMember?.role ?? '',
-                memberId: orgMember?.memberId ?? '',
+                userID: appUser.userId,
+                workspaceId: appUser.workspaceId,
+                role: appUser.role ?? 'MEMBER',
+                orgRole: appUser.orgRole ?? '',
+                memberId: appUser.memberId ?? '',
             });
             handler.onInsert({ entityId: message.messageId, entityType: 'messages', operation: 'insert' })
                 .catch(err => this.logger.error(`[postExternalChatSummary] Side-effect handler error:`, err));

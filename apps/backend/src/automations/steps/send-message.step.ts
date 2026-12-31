@@ -8,7 +8,7 @@ import { variableRef } from '../engine/variable-ref';
 import type { AutomationContext } from '../types/context';
 import { conversationService } from '@/services/conversationService';
 import { repositories } from '@/database/repositories';
-import { getAutomationsBotUserId } from './automations-bot';
+import { runAsAutomationsApp } from './automations-app';
 import { logger } from '@/utils/logger';
 import { MessagesSideEffectHandler } from '@/zero/side-effects/tables/messages-handler';
 import { buildUserQueryContext } from '@/utils/queryContext';
@@ -27,7 +27,6 @@ const SendMessageConfigSchema = z
   .object({
     channelId: variableRef(z.string().min(1)).optional(),
     userIds: z.array(variableRef(z.string().min(1))).optional(),
-    senderId: variableRef(z.string().min(1)).optional(),
     content: variableRef(z.string().min(1)).optional(),
     attachments: z.array(AutomationTemplateAttachmentSchema).max(10).optional(),
   })
@@ -92,14 +91,13 @@ export class SendMessageStep extends BaseActionStep<
     'Posts a message with optional text-template attachments to a channel and/or selected users.';
   readonly category = StepCategory.MESSAGING;
   readonly icon = 'Send';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof SendMessageConfigSchema>,
     context: AutomationContext
   ): Promise<SendMessageOutput> {
-    const configuredSenderId = config.senderId;
-    const senderId =
-      configuredSenderId ?? (await getAutomationsBotUserId(context.automation.workspaceId));
     const workspaceId = context.automation.workspaceId;
     const automationId = context.automation.id;
     // An UnreadableString when the template uses the trigger email's text (unreadableTextFields).
@@ -117,62 +115,62 @@ export class SendMessageStep extends BaseActionStep<
         cappedCount: requestedUserIds.length,
       });
     }
-    const isBot = configuredSenderId === undefined;
-    const msgType = isBot ? MessageType.BOT : MessageType.USER;
+    // Every message is posted by the automations app, as itself.
+    const isBot = true;
+    const msgType = MessageType.BOT;
 
-    if (configuredSenderId) {
-      const senderUsers = await db.user.findMany({
-        where: { id: configuredSenderId, workspaceId },
-        select: { userType: true },
-      });
-      const sender = senderUsers[0];
-      // Automations may only post as a non-human (bot/app/agent) identity. Posting as
-      // a human user is disallowed: it enables impersonation, and the earlier
-      // human-only rule both blocked legitimate bot/app/agent senders (e.g. the RCA
-      // agent) and silently allowed deactivated humans. Blank sender falls back
-      // to the Automations bot above.
-      if (!sender || sender.userType === UserType.USER) {
-        throw new Error(
-          `[SendMessageStep] Sender ${configuredSenderId} must be a bot, app or agent identity in workspace ${workspaceId}. Automations cannot post as a human user; leave the sender empty to post as the Automations bot.`
-        );
-      }
-    }
-
-    // Deliver to a single target — shared by the channel post and each DM so
-    // both paths share the same createConversationWithMessage contract.
+    // Deliver to a single target: the channel, or a DM the app opens with one recipient. Posted by
+    // the automations app under the ACLs: in a channel only where the automation's author could post.
     const deliver = async (
-      channelId: string
+      target: { channelId: string } | { dmRecipientId: string }
     ): Promise<{ messageId: string; channelId: string; conversationId: string }> => {
       const deliveryFiles = await createAutomationDeliveryFiles({
         files: preparedFiles,
         automationId,
       });
-      let result: Awaited<ReturnType<typeof conversationService.createConversationWithMessage>>;
+      let posted: { result: Awaited<ReturnType<typeof conversationService.createConversationWithMessage>>; senderId: string };
       try {
-        result = await conversationService.createConversationWithMessage({
-          channelId,
-          userId: senderId,
-          content,
-          msgType,
-          isBot,
-          isMarkdown: true,
-          uploadedFiles: deliveryFiles,
-          emitsMessageReceivedViaSideEffects: true,
-        });
+        posted = await runAsAutomationsApp(
+          context,
+          async (appUserId) => {
+            const targetChannelId =
+              'channelId' in target
+                ? target.channelId
+                : await repositories.channels.findOrCreateDMChannel(
+                    appUserId,
+                    [target.dmRecipientId],
+                    repositories.channelParticipants,
+                    workspaceId
+                  );
+            const result = await conversationService.createConversationWithMessage({
+              channelId: targetChannelId,
+              userId: appUserId,
+              content,
+              msgType,
+              isBot,
+              isMarkdown: true,
+              uploadedFiles: deliveryFiles,
+              emitsMessageReceivedViaSideEffects: true,
+            });
+            return { result, senderId: appUserId };
+          }
+        );
       } catch (error) {
         await removeUnclaimedAutomationDeliveryFiles(deliveryFiles);
         throw error;
       }
+      const { result, senderId } = posted;
       const messageId = result.message.messageId;
 
       // Fire the message side-effect so automation-posted mentions create
       // notifications + activities (and unread counts / app-mention events).
       // conversationService does not trigger this internally, so without it the
       // entire side-effect pipeline is skipped. Mirrors the app/bot path in
-      // apps/core/conversationUtils.ts (findOrCreateConversation). The whole
-      // block is best-effort: a failure building the query context or dispatching
-      // the side-effect must never fail the automation step (the message is
-      // already persisted at this point).
+      // apps/core/conversationUtils.ts (findOrCreateConversation). It runs after
+      // the app's run, in the engine's context: it writes other people's
+      // notifications. The whole block is best-effort: a failure building the
+      // query context or dispatching the side-effect must never fail the
+      // automation step (the message is already persisted at this point).
       try {
         const ctx = await buildUserQueryContext(senderId);
         const handler = new MessagesSideEffectHandler(ctx);
@@ -187,7 +185,7 @@ export class SendMessageStep extends BaseActionStep<
         logger.error('[SEND_MESSAGE] Failed to trigger message side-effects', err);
       }
 
-      return { messageId, channelId, conversationId: result.conversation.conversationId };
+      return { messageId, channelId: result.conversation.channelId, conversationId: result.conversation.conversationId };
     };
 
     const messageIds: string[] = [];
@@ -259,7 +257,7 @@ export class SendMessageStep extends BaseActionStep<
 
     // Post to channel if provided
     if (channelId) {
-      const delivered = await deliver(channelId);
+      const delivered = await deliver({ channelId });
       messageIds.push(delivered.messageId);
       channelIds.push(delivered.channelId);
       conversationIds.push(delivered.conversationId);
@@ -272,13 +270,7 @@ export class SendMessageStep extends BaseActionStep<
       const dmResults = await Promise.allSettled(
         userIds.map(async (recipientUserId) => {
           try {
-            const dmChannelId = await repositories.channels.findOrCreateDMChannel(
-              senderId,
-              [recipientUserId],
-              repositories.channelParticipants,
-              workspaceId
-            );
-            return deliver(dmChannelId);
+            return await deliver({ dmRecipientId: recipientUserId });
           } catch (error) {
             // Re-throw with recipient context so logs/stack traces identify
             // exactly which user failed without scanning array indices.
@@ -302,7 +294,6 @@ export class SendMessageStep extends BaseActionStep<
           failedRecipientIds.push(recipientUserId);
           logger.error('[SendMessageStep] dm_delivery_failed', {
             stage: 'dm_delivery',
-            senderId,
             recipientUserId,
             workspaceId,
             automationId,

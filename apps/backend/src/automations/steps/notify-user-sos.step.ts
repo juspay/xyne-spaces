@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NotificationType } from '@xyne/shared';
 import { BaseActionStep } from './base-step';
+import { runAsAutomationsApp } from './automations-app';
 import { StepCategory } from '../types/categories';
 import { variableRef } from '../engine/variable-ref';
 import { notificationService } from '@/services/notificationService';
@@ -40,6 +41,8 @@ export class NotifyUserSosStep extends BaseActionStep<
     'Sends an urgent SOS alert that persists on screen with a siren sound until the user acknowledges it.';
   readonly category = StepCategory.USER;
   readonly icon = 'Siren';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof NotifyUserSosConfigSchema>,
@@ -47,19 +50,22 @@ export class NotifyUserSosStep extends BaseActionStep<
   ): Promise<NotifyUserSosOutput> {
     const userId = config.userId as string;
     const workspaceId = context.automation.workspaceId;
-    const user = await repositories.users.findById(userId);
-    if (!user) {
-      throw new Error(`[NOTIFY_USER_SOS] User ${userId} not found`);
-    }
-    if (user.workspaceId !== workspaceId) {
-      throw new Error(`[NOTIFY_USER_SOS] User ${userId} does not belong to workspace ${workspaceId}`);
-    }
-
-    const actionUrl = await buildNotifyActionUrl(
-      context.automation.workspaceId,
-      config.linkType as NotifyLinkType | undefined,
-      config.linkId as string | undefined,
-    );
+    // Looked up as the automations app, within the author's reach. The notification is the
+    // recipient's row, so it is written after, in the engine's context.
+    const actionUrl = await runAsAutomationsApp(context, async () => {
+      const user = await repositories.users.findById(userId);
+      if (!user) {
+        throw new Error(`[NOTIFY_USER_SOS] User ${userId} not found`);
+      }
+      if (user.workspaceId !== workspaceId) {
+        throw new Error(`[NOTIFY_USER_SOS] User ${userId} does not belong to workspace ${workspaceId}`);
+      }
+      return buildNotifyActionUrl(
+        context.automation.workspaceId,
+        config.linkType as NotifyLinkType | undefined,
+        config.linkId as string | undefined,
+      );
+    });
     const result = await notificationService.createNotification(userId, {
       type: NotificationType.MENTION,
       title: config.title as string,

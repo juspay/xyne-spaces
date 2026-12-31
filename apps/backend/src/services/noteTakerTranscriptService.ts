@@ -1064,7 +1064,6 @@ class NoteTakerTranscriptService {
         sealedCanvasId = existingCanvas?.canvasId ?? (await callDocumentService.createDetailedSummaryCanvas(
           callId,
           '',
-          sealBot.id,
           null,
           null,
           call.startedAt,

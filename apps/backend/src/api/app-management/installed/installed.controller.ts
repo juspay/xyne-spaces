@@ -27,7 +27,7 @@ import {
 } from '../../../apps/core/appFetchConfig';
 import { dispatchAppFetch, readCappedText } from '../../../apps/core/appFetchDispatch';
 import { attachableResourceFor, type AttachableResource } from '../../../apps/core/attachableResources';
-import { appCommandRepository, internal, permissionsFailure } from '../dashboard.helpers';
+import { appCommandRepository, internal, permissionsFailure, refuseSystemApp } from '../dashboard.helpers';
 
 // ─── Installed apps ─────────────────────────────────────────────────────────
 
@@ -54,6 +54,7 @@ export const updateInstalledApp = controller(api.appManagement.installed.update,
     if (!install) {
       throw new ContractError(404, { error: 'Installed app not found in this workspace', code: 'INSTALLED_APP_NOT_FOUND' });
     }
+    await refuseSystemApp(install.appId);
     if (webhookUrl && !(await isInstallWebhookHostAllowed(webhookUrl.trim(), install.appId))) {
       throw new ContractError(400, { error: 'This webhook host is reserved for the app it belongs to', code: 'RESERVED_WEBHOOK_HOST' });
     }
@@ -108,6 +109,7 @@ export const setInstalledPermissions = controller(api.appManagement.installed.pe
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) throw new ContractError(404, { error: 'Installed app not found in this workspace' });
+    await refuseSystemApp(install.appId);
     await repositories.appPermissions.setInstalledPermissions(install.id, input.body.permissions);
     return { ok: true as const };
   } catch (error) {
@@ -121,6 +123,7 @@ export const activateInstalledPermissions = controller(api.appManagement.install
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) throw new ContractError(404, { error: 'Installed app not found in this workspace' });
+    await refuseSystemApp(install.appId);
     await repositories.appPermissions.activateInstalledPermissions(install.id);
     return { ok: true as const };
   } catch (error) {
@@ -180,6 +183,7 @@ export const setAttachedResources = controller(api.appManagement.installed.resou
     const added = [...new Set(input.body.added ?? [])];
     const removed = [...new Set(input.body.removed ?? [])];
     const { install, resource, workspaceId } = await resolveAttachable(input.params, input.user);
+    await refuseSystemApp(install.appId);
     // Additions only: removing something already deleted is how an orphan gets pruned.
     if (added.length) {
       const found = await resource.describe(added, workspaceId);
@@ -246,6 +250,7 @@ export const deleteFetchConfig = controller(api.appManagement.installed.fetchCon
     const workspaceId = requireWorkspaceId(input.user, 'installedAppId and workspace are required');
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) throw installNotFound();
+    await refuseSystemApp(install.appId);
     await repositories.installedApps.update(install.id, { fetchConfig: null });
     return { configured: false as const };
   } catch (error) {
@@ -292,6 +297,7 @@ export const putFetchConfig = controller(api.appManagement.installed.fetchConfig
 
     const install = await findOwnInstall(input.params.installedAppId, workspaceId);
     if (!install) throw installNotFound();
+    await refuseSystemApp(install.appId);
 
     // Rejected on save as well as at dispatch, so the admin is told now rather
     // than by a failed run later. dispatchAppFetch stays the real enforcement:

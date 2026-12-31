@@ -33,6 +33,48 @@ import type { Request, Response, NextFunction } from 'express';
  */
 export type ActorKind = 'user' | 'service' | 'system';
 
+/**
+ * The one thing a system app's run is about. Rules that grant a system scope reach only rows
+ * related to it (see database/acl/app-principal.ts). Taken from trusted job data, never from a
+ * request body.
+ *
+ * `call` is the call's externalId (the id call head messages carry in `metadata.callId`).
+ * `meetConversation` is the conversation a Google Meet result is posted in: the ticket thread or
+ * chat conversation SAM's authenticated callback names.
+ * `automationRun` is an automation step's run (see AutomationRunSubject).
+ */
+export type AppSubject =
+  | { call: string }
+  | { meetConversation: string }
+  | { flowRun: string }
+  | { telephonyEvent: string }
+  | { automationRun: AutomationRunSubject };
+
+/**
+ * An automation step run by the automations app. From the run's stored context (never a request):
+ * the automation and its author (`createdById`), with the author's identity as an HTTP request
+ * would carry it. With system.automation_run:write the run reaches what the app may reach or what
+ * the author may (database/acl/either-acl.ts), so it can never reach past its author.
+ */
+export type AutomationRunSubject = {
+  automationId: string;
+  author: { userId: string; role?: string; orgRole?: string; memberId?: string };
+};
+
+/**
+ * An app acting as its own user. Set for external apps by the app-token authenticator
+ * (`req.auth`) and for system apps by `runAsApp` (apps/system/runAsApp.ts).
+ */
+export type AppPrincipal = {
+  appId: string;
+  installedAppId: string;
+  /** Effective scopes, "name:type" (e.g. "chat:write"). */
+  permissions: readonly string[];
+  /** A seeded system app (apps.scope = 'SYSTEM'): only these may use system scopes. */
+  system: boolean;
+  subject?: AppSubject;
+};
+
 export type TenantCtx = {
   userId: string;
   workspaceId: string;
@@ -47,7 +89,33 @@ export type TenantCtx = {
    * actors with synthetic ids (asService).
    */
   auditUserId?: string;
+  /** Present when the user is an app's user acting as the app (request contexts only). */
+  app?: AppPrincipal;
 };
+
+/**
+ * The app principal a request carries on `req.auth`, built once per request so per-run caches in
+ * the ACL helpers can key on it. Null for a person's request.
+ */
+const appPrincipals = new WeakMap<Request, AppPrincipal | null>();
+
+function appPrincipalOf(req: Request): AppPrincipal | null {
+  const cached = appPrincipals.get(req);
+  if (cached !== undefined) return cached;
+  const auth = (req as unknown as { auth?: Partial<AppPrincipal> }).auth;
+  const principal: AppPrincipal | null =
+    auth?.appId && auth.installedAppId
+      ? {
+          appId: auth.appId,
+          installedAppId: auth.installedAppId,
+          permissions: Array.isArray(auth.permissions) ? auth.permissions : [],
+          system: auth.system === true,
+          ...(auth.subject ? { subject: auth.subject } : {}),
+        }
+      : null;
+  appPrincipals.set(req, principal);
+  return principal;
+}
 
 /**
  * Placeholders for a `runAsSystem` context. Not real ids — no row has them. They mark rows
@@ -74,7 +142,9 @@ function resolve(source: CtxSource | undefined): TenantCtx | null {
   if (!user?.id || !user?.workspaceId) return null;
   // A route marked with markRequestInWorkspace works FOR the workspace: workspace scope only.
   const inWorkspace = (source.req as unknown as Record<symbol, boolean>)[WORKSPACE_SCOPED] === true;
+  const app = inWorkspace ? null : appPrincipalOf(source.req);
   return {
+    ...(app ? { app } : {}),
     userId: user.id,
     workspaceId: user.workspaceId,
     role: user.role,

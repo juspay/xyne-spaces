@@ -10,7 +10,8 @@ import { callSideEffectService } from '@/services/callSideEffectService';
 import { CallType, CallOrigin, CallStatus, ProjectType, UserType } from '@xyne/shared';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
-import { getAutomationsBotUserId } from './automations-bot';
+import { runAsAutomationsApp } from './automations-app';
+import { authorCanSeeChannel } from '../util/author-access';
 import { buildCallInviteUrl } from '@/utils/urlUtils';
 import { resolveCallSttRouting } from '@/services/callSttRouting';
 
@@ -52,8 +53,10 @@ interface MakeCallOutput extends Record<string, unknown> {
 /**
  * Make a call automation step.
  *
- * The initiator is always the workspace's Automations bot so the call is
- * clearly machine-initiated and cannot impersonate an arbitrary user.
+ * The initiator is always the automations app's user so the call is clearly
+ * machine-initiated and cannot impersonate an arbitrary user. The call is
+ * created by the app under the ACLs: in a channel only while the automation's
+ * author can see it, or in a DM the app opens with the invitees.
  */
 export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, MakeCallOutput> {
   readonly type = 'MAKE_CALL';
@@ -63,6 +66,8 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
   readonly description = 'Initiates a call and invites specified users to join.';
   readonly category = StepCategory.MESSAGING;
   readonly icon = 'Phone';
+  // Opens the automations app's run itself, around its own writes.
+  override readonly appRun = 'step' as const;
 
   async execute(
     config: z.infer<typeof MakeCallConfigSchema>,
@@ -72,8 +77,6 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
     const requestedChannelId = config.channelId;
     const invitedUserIds = config.invitedUserIds ?? [];
     const userGroupIds = config.userGroupIds ?? [];
-
-    const initiatorUserId = await getAutomationsBotUserId(context.automation.workspaceId);
 
     const workspaceId = context.automation.workspaceId;
     const automationId = context.automation.id;
@@ -89,6 +92,11 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
       if (!channelInWorkspace) {
         throw new Error(
           `[MakeCallStep] Channel ${requestedChannelId} not found in workspace ${workspaceId}`
+        );
+      }
+      if (!(await authorCanSeeChannel(requestedChannelId, context.automation.createdById, workspaceId))) {
+        throw new Error(
+          `[MakeCallStep] Channel ${requestedChannelId} is private and the automation author is not a participant`
         );
       }
     }
@@ -202,10 +210,7 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
 
     // Determine channel: use the provided channel, otherwise create a DM from the
     // resolved invitees (which requires at least one human participant).
-    let channelId: string;
-    if (requestedChannelId) {
-      channelId = requestedChannelId;
-    } else {
+    if (!requestedChannelId) {
       // Validate DM capability before attempting creation so failures are
       // surfaced with actionable context.
       const dmProject = await db.project.findFirst({
@@ -218,12 +223,7 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
         );
       }
 
-      channelId = await repositories.channels.findOrCreateDMChannel(
-        initiatorUserId,
-        allInvitedUserIds,
-        repositories.channelParticipants,
-        workspaceId
-      );
+      // Validated here; the app opens the DM below, in its own run.
     }
 
     // uuidv4() is synchronous and CPU-local; sequential generation is
@@ -235,53 +235,68 @@ export class MakeCallStep extends BaseActionStep<typeof MakeCallConfigSchema, Ma
     const roomLink = buildCallInviteUrl(externalId);
     const now = new Date();
 
-    // Create the LiveKit room BEFORE committing the DB transaction. This removes
-    // the race where the DB row is ACTIVE but the room does not exist: a crash
-    // before DB commit leaves no call row, and a crash after commit leaves a
-    // valid room. The only downside is a transient orphan room if the DB
-    // transaction rolls back; it auto-expires via LiveKit's emptyTimeout.
-    const sttRouting = await resolveCallSttRouting({ workspaceId });
-    const roomMetadata = JSON.stringify({
-      channelId,
-      callOrigin: CallOrigin.CHANNEL,
-      callType,
-      ...sttRouting,
-      createdBy: initiatorUserId,
-      ...(allInvitedUserIds.length > 0 && { invitedUserIds: allInvitedUserIds }),
-    });
+    // The DM (if any), the LiveKit room and the call's rows are made by the automations app, under
+    // the ACLs. Ringing and the all-rings-failed tombstone below run in the engine's context, as
+    // before: ringing writes the invitees' own notifications.
+    let channelId = requestedChannelId ?? '';
+    const result = await runAsAutomationsApp(context, async (appUserId) => {
+      if (!requestedChannelId) {
+        channelId = await repositories.channels.findOrCreateDMChannel(
+          appUserId,
+          allInvitedUserIds,
+          repositories.channelParticipants,
+          workspaceId
+        );
+      }
 
-    const effectiveMaxParticipants = Math.max(
-      config.maxParticipants ?? 100,
-      allInvitedUserIds.length + 1
-    );
+      // Create the LiveKit room BEFORE committing the DB transaction. This removes
+      // the race where the DB row is ACTIVE but the room does not exist: a crash
+      // before DB commit leaves no call row, and a crash after commit leaves a
+      // valid room. The only downside is a transient orphan room if the DB
+      // transaction rolls back; it auto-expires via LiveKit's emptyTimeout.
+      const sttRouting = await resolveCallSttRouting({ workspaceId });
+      const roomMetadata = JSON.stringify({
+        channelId,
+        callOrigin: CallOrigin.CHANNEL,
+        callType,
+        ...sttRouting,
+        createdBy: appUserId,
+        ...(allInvitedUserIds.length > 0 && { invitedUserIds: allInvitedUserIds }),
+      });
 
-    await livekitService.createRoom({
-      name: externalId,
-      maxParticipants: effectiveMaxParticipants,
-      emptyTimeout: config.emptyTimeout ?? 120,
-      metadata: roomMetadata,
-    });
+      const effectiveMaxParticipants = Math.max(
+        config.maxParticipants ?? 100,
+        allInvitedUserIds.length + 1
+      );
 
-    // Use the same atomic repository method the LiveKit webhook uses when the
-    // first participant joins. This creates the Call, CallParticipants,
-    // Conversation, system Message, and channelStats in one transaction.
-    // The Automations bot is passed as joiningUserId but is NOT included in
-    // channelParticipants, so every real invitee stays INVITED (no one is marked
-    // as already joined). Automation call output is returned immediately after.
-    const result = await repositories.calls.createCallWithParticipantsAndMessage({
-      callId,
-      roomName: externalId,
-      channelId,
-      workspaceId,
-      createdBy: initiatorUserId,
-      callType,
-      roomLink,
-      joiningUserId: initiatorUserId,
-      channelParticipants: allInvitedUserIds.map((userId) => ({ userId })),
-      conversationId,
-      messageId,
-      now,
-      callOrigin: CallOrigin.CHANNEL,
+      await livekitService.createRoom({
+        name: externalId,
+        maxParticipants: effectiveMaxParticipants,
+        emptyTimeout: config.emptyTimeout ?? 120,
+        metadata: roomMetadata,
+      });
+
+      // Use the same atomic repository method the LiveKit webhook uses when the
+      // first participant joins. This creates the Call, CallParticipants,
+      // Conversation, system Message, and channelStats in one transaction.
+      // The Automations bot is passed as joiningUserId but is NOT included in
+      // channelParticipants, so every real invitee stays INVITED (no one is marked
+      // as already joined). Automation call output is returned immediately after.
+      return await repositories.calls.createCallWithParticipantsAndMessage({
+        callId,
+        roomName: externalId,
+        channelId,
+        workspaceId,
+        createdBy: appUserId,
+        callType,
+        roomLink,
+        joiningUserId: appUserId,
+        channelParticipants: allInvitedUserIds.map((userId) => ({ userId })),
+        conversationId,
+        messageId,
+        now,
+        callOrigin: CallOrigin.CHANNEL,
+      });
     });
 
     // Ring every invited participant. In normal calls this happens from the

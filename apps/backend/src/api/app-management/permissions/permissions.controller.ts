@@ -3,12 +3,15 @@ import { AccessType } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
-import { permissionsFailure } from '../dashboard.helpers';
+import { permissionsFailure, systemAppRefused } from '../dashboard.helpers';
+import { isSystemApp } from '@/apps/system/systemApps';
+import { SYSTEM_SCOPE_PREFIX } from '@/database/acl/app-principal';
 
-/** GET /app-management/permissions: everything in the registry. */
+/** GET /app-management/permissions: everything in the registry an app can be granted (no system scopes). */
 export const listAvailablePermissions = controller(api.appManagement.permissions.list, async () => {
   try {
-    return { permissions: await repositories.appPermissions.findAll() };
+    const all = await repositories.appPermissions.findAll();
+    return { permissions: all.filter((p) => !p.name.startsWith(SYSTEM_SCOPE_PREFIX)) };
   } catch {
     throw new ContractError(500, { error: 'Internal server error' });
   }
@@ -40,6 +43,7 @@ export const setAppPermissions = controller(api.appManagement.permissions.set, {
     const { appId } = input.params;
     const app = await repositories.apps.findById(appId);
     if (!app) throw new ContractError(404, { error: 'App not found', code: 'APP_NOT_FOUND' });
+    if (isSystemApp(app)) throw systemAppRefused();
     // Only the creator may edit the template (matches the apps.update mutator ACL).
     if (app.createdBy !== input.user?.id) {
       throw new ContractError(403, { error: 'Only the app creator can modify this app', code: 'FORBIDDEN' });

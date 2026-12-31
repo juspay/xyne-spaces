@@ -4,6 +4,7 @@ import { getGuestAccessibleCanvasIds, isGuestContext } from './channel-access-he
 import { getUserGroupIds } from './user-group-helper'
 import { connectReachWhere } from '../../connectGroup'
 import type { Db } from '@/database/db';
+import { SystemScope, subjectCall } from '../app-principal'
 
 /**
  * Non-guest reads are scoped to workspace + reachable canvases:
@@ -72,6 +73,12 @@ export class CanvasesACL extends BaseQueryACL<
   }
 
   async canCreate(data: Prisma.CanvasUncheckedCreateInput): Promise<boolean> {
+    // A system app running for a call creates that call's canvases, as their creator, without
+    // being a member of the call's channel. Access to them is granted through CanvasParticipant.
+    const subject = subjectCall(this.ctx, SystemScope.CALL_ARTIFACTS)
+    if (subject && data.createdBy === this.ctx.userId && canvasCallId(data.metadata) === subject) {
+      return data.workspaceId === undefined || data.workspaceId === this.ctx.workspaceId
+    }
     if (data.channelId) {
       const channel = await this.prisma.channel.findFirst({
         where: { id: data.channelId, workspaceId: this.ctx.workspaceId },
@@ -97,4 +104,11 @@ export class CanvasesACL extends BaseQueryACL<
     }
     return true
   }
+}
+
+/** The call a canvas was generated from (`metadata.callId`), or null. */
+function canvasCallId(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null
+  const callId = (metadata as Record<string, unknown>).callId
+  return typeof callId === 'string' ? callId : null
 }

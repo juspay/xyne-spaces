@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { ConfigChannelField } from '../SchemaForm/ConfigChannelField';
-import { EntityVariableField, MultiEntityVariableField } from '../SchemaForm/EntityVariableField';
+import { MultiEntityVariableField } from '../SchemaForm/EntityVariableField';
 import { EntityKind } from '../SchemaForm/SchemaForm.utils';
 import { SendMessageRichTextField } from '../SchemaForm/SendMessageRichTextField';
 import type { VariablePickerSource } from '../VariablePicker/VariablePicker.types';
@@ -11,7 +11,6 @@ import { TemplateAttachmentsField } from './TemplateAttachmentsField';
 interface SendMessageConfigShape {
   channelId?: string;
   userIds?: string[];
-  senderId?: string;
   content?: string;
   attachments?: AutomationTemplateAttachment[];
 }
@@ -79,20 +78,6 @@ export function SendMessageStepForm({
           onChange={next => setField('userIds', next)}
           variableSources={variableSources}
           placeholder='Pick users to DM'
-        />
-      </FieldRow>
-
-      <FieldRow
-        label='Send as'
-        error={issuesAt.get('senderId')}
-        description='Who the message is posted as. Leave empty to post as the automations bot.'
-      >
-        <EntityVariableField
-          value={cfg.senderId}
-          onChange={next => setField('senderId', next)}
-          variableSources={variableSources}
-          entityKind={EntityKind.SENDER}
-          placeholder='Pick a bot (defaults to the automations bot)'
         />
       </FieldRow>
 

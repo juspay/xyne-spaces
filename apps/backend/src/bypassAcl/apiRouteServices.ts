@@ -46,7 +46,6 @@ import {
 } from '@/automations/types/workflow-adapter';
 import { WEBHOOK_EVENT } from '@/automations/triggers/webhook.trigger';
 import { handleClawCallback } from '@/automations/routes/claw-callback.handler';
-import { unifiedBotUserService } from '@/bots/unified/services/unified-bot-user-service';
 import { handleJenkinsWebhook } from '@/bots/implementations/qa-alert-bot/qa-alert-bot';
 import { handleAutoDraftCallback } from '@/controllers/autodraftCallback.handler';
 import { handleDeskReportCallback } from '@/controllers/deskReportCallback.handler';
@@ -1973,8 +1972,8 @@ export function handleQaAlertJenkinsWebhookInDefaultWorkspace(payload: Parameter
 // meet
 // ---------------------------------------------------------------------------
 
-const MEET_CALLBACK_TABLES: TableName[] = ['Conversation', 'Ticket', 'User'];
-const MEET_CALLBACK_REASON = 'meet callback: find the ticket or chat and the bot user, in the workspace SAM names';
+const MEET_CALLBACK_TABLES: TableName[] = ['Conversation', 'Ticket'];
+const MEET_CALLBACK_REASON = 'meet callback: find the ticket or chat, in the workspace SAM names';
 
 /**
  * Relocated from api/meet/meet.controller.ts (meetCallback). SAM is verified by its callback
@@ -1989,10 +1988,6 @@ export function findMeetCallbackTicket(workspaceId: string, xyneTicketId: string
   return asService(MEET_CALLBACK_TABLES, MEET_CALLBACK_REASON, 'meet-callback', workspaceId, async () => await repositories.tickets.findByXyneIdForMeet(xyneTicketId, workspaceId));
 }
 
-/** Relocated from api/meet/meet.controller.ts (meetCallback). The Xyne Automatic bot lookup, in the workspace SAM names. */
-export function findMeetCallbackBotUser(workspaceId: string, targetWorkspaceId: string) {
-  return asService(MEET_CALLBACK_TABLES, MEET_CALLBACK_REASON, 'meet-callback', workspaceId, async () => await unifiedBotUserService.getBotByEmail('xyne-automatic@bot.xyne.ai', targetWorkspaceId));
-}
 
 // ---------------------------------------------------------------------------
 // notion-migration

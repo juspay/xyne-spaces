@@ -1,7 +1,12 @@
 import { DatabaseClient } from '@/database/client';
 import type { DbOrTx } from '@/database/db';
 import { TicketStatusV2 } from '@xyne/shared';
-import { findWorkloadMappingsForUsers, upsertUserWorkloadMapping } from '@/bypassAcl/workspace/utils';
+import {
+  countAssignedTicketsByStatus,
+  findRoleSlotTicketsForWorkload,
+  findWorkloadMappingsForUsers,
+  upsertUserWorkloadMapping,
+} from '@/bypassAcl/workspace/utils';
 import { logger } from './logger';
 
 const db = DatabaseClient.getInstance();
@@ -100,11 +105,7 @@ export async function syncWorkloadForUsers(
   // front of every ticket creation.
   const [projectAssignmentRoleIds, directCounts, existingRows] = await Promise.all([
     getProjectAssignmentRoleIds(board.projectId),
-    db.ticket.groupBy({
-      by: ['assignedTo', 'statusV2'],
-      where: { boardId, userGroupId, isArchived: false, assignedTo: { in: uniqueUserIds } },
-      _count: { _all: true },
-    }),
+    countAssignedTicketsByStatus(boardId, userGroupId, uniqueUserIds),
     findWorkloadMappingsForUsers(userGroupId, boardId, uniqueUserIds),
   ]);
 
@@ -129,20 +130,14 @@ export async function syncWorkloadForUsers(
   // userId, so the scan stays proportional to their slots rather than to every
   // role-assigned ticket on the board.
   if (projectAssignmentRoleIds.length > 0) {
-    const slotAssignments = await db.ticketAssignment.findMany({
-      where: {
-        userId: { in: uniqueUserIds },
-        roleId: { in: projectAssignmentRoleIds },
-        ticket: { boardId, userGroupId, isArchived: false },
-      },
-      select: { ticketId: true, userId: true },
-    });
+    const { slotAssignments, slotTickets } = await findRoleSlotTicketsForWorkload(
+      boardId,
+      userGroupId,
+      uniqueUserIds,
+      projectAssignmentRoleIds,
+    );
 
     if (slotAssignments.length > 0) {
-      const slotTickets = await db.ticket.findMany({
-        where: { id: { in: Array.from(new Set(slotAssignments.map(a => a.ticketId))) } },
-        select: { id: true, assignedTo: true, statusV2: true },
-      });
       const slotTicketById = new Map(slotTickets.map(t => [t.id, t]));
 
       // One person can fill more than one slot on the same ticket; it still counts once.

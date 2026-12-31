@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
+import { SystemScope, subjectCall } from '../app-principal'
 
 export class CallParticipantsACL extends BaseQueryACL<
   Prisma.CallParticipantWhereInput,
@@ -26,11 +27,14 @@ export class CallParticipantsACL extends BaseQueryACL<
       }
     }
 
+    // A system app running for a call reads who was on it (to share the call's canvases).
+    const subject = subjectCall(this.ctx, SystemScope.CALL_ARTIFACTS)
     return {
       AND: [
         {
           call: {
             OR: [
+              ...(subject ? [{ externalId: subject }] : []),
               { createdByUserId: this.ctx.userId },
               { participants: { some: { userId: this.ctx.userId } } },
               {

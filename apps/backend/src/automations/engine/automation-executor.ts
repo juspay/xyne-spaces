@@ -35,6 +35,7 @@ import {
   readAutomationMeta,
 } from '../types/workflow-adapter';
 import { triggerRegistry } from '../triggers/trigger-registry';
+import { runAsAutomationsApp } from '../steps/automations-app';
 import { logger } from '@/utils/logger';
 import type { Db } from '@/database/db';
 
@@ -383,7 +384,8 @@ export class AutomationExecutor {
     const rowData = await this.readStepData(runId, stepName);
 
     if (typeof actionImpl.onResume === 'function') {
-      return actionImpl.onResume(rowData, resolvedInput, context);
+      const onResume = actionImpl.onResume.bind(actionImpl);
+      return asStepRun(actionImpl, context, () => onResume(rowData, resolvedInput, context));
     }
     const fallback = rowData['output'];
     return (fallback && typeof fallback === 'object' && !Array.isArray(fallback)
@@ -826,7 +828,7 @@ export class AutomationExecutor {
         async () =>
           callCtx.isResuming
             ? this.invokeResume(actionImpl, callCtx.runId, callCtx.stepName, execInput, context)
-            : actionImpl.execute(execInput, context),
+            : asStepRun(actionImpl, context, () => actionImpl.execute(execInput, context)),
       );
       context.steps[step.id] = { type: step.type, input: persistedInput, output };
       logger.info(
@@ -850,6 +852,19 @@ export class AutomationExecutor {
     const workflow = await repositories.workflows.findById(automationId);
     return workflow?.automationSeriesId ?? automationId;
   }
+}
+
+/**
+ * Runs a step's own work as the automations app when the executor is the one to open that run
+ * (BaseActionStep.appRun). The engine's bookkeeping around it (run state, step data) stays in the
+ * engine's context.
+ */
+function asStepRun<T>(
+  actionImpl: BaseActionStep<z.ZodSchema, Record<string, unknown>>,
+  context: AutomationContext,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return actionImpl.appRun === 'executor' ? runAsAutomationsApp(context, () => fn()) : fn();
 }
 
 function findPlaceholderShapedValue(value: unknown, path = ''): string | null {

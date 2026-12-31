@@ -3,6 +3,7 @@ import { CallType, CallVisibility, EntityUserAccess, ShareableEntityType } from 
 import { BaseQueryACL, ACLContext } from '../base-acl'
 import { getAccessibleChannelIds, isGuestContext } from './channel-access-helper'
 import type { Db } from '@/database/db';
+import { SystemScope, subjectCall } from '../app-principal'
 
 export class CallsACL extends BaseQueryACL<
   Prisma.CallWhereInput,
@@ -92,6 +93,8 @@ export class CallsACL extends BaseQueryACL<
               ? [{ callType: { not: CallType.HEADLESS }, id: { in: callIds } }]
               : []),
             { callType: CallType.HEADLESS, visibility: CallVisibility.PUBLIC },
+            // A system app running for a call reads that call.
+            ...this.subjectCallClause(),
           ],
         },
         { workspaceId: this.ctx.workspaceId },
@@ -129,8 +132,16 @@ export class CallsACL extends BaseQueryACL<
         ...(editableRecordingIds.length
           ? [{ callType: CallType.HEADLESS, id: { in: editableRecordingIds } }]
           : []),
+        // A system app running for a call updates that call (e.g. links its summary canvas).
+        ...this.subjectCallClause(),
       ],
     }
+  }
+
+  /** The subject call, for a system app holding system.call_artifacts:write; else nothing. */
+  private subjectCallClause(): Prisma.CallWhereInput[] {
+    const call = subjectCall(this.ctx, SystemScope.CALL_ARTIFACTS)
+    return call ? [{ externalId: call }] : []
   }
 
   async canCreate(data: Prisma.CallUncheckedCreateInput): Promise<boolean> {

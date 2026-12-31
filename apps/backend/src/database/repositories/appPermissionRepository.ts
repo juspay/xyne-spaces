@@ -9,6 +9,7 @@ import { setInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissio
 import { activateInstalledPermissionsTx } from '@/bypassAcl/transactions/appPermissionRepository';
 import type { Db } from '@/database/db';
 import { syncFromAppApprovedTx } from '@/bypassAcl/transactions/appPermissionRepository';
+import { isSystemScope } from '@/database/acl/app-principal';
 export type Tx = Omit<Db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$use' | '$extends'>;
 
 // ─── Typed row shapes from Prisma includes ────────────────────────────────────
@@ -46,6 +47,15 @@ function parseScope(scope: string): { name: string; type: AppPermissionType } {
     );
   }
   return { name, type: typeRaw as AppPermissionType };
+}
+
+/**
+ * System scopes belong to seeded system apps only; no dashboard path may grant them. Reported
+ * like an unknown scope (400), since the catalog the dashboard shows does not list them.
+ */
+function refuseSystemScopes(scopes: string[]): void {
+  const refused = scopes.filter(isSystemScope);
+  if (refused.length > 0) throw new Error(`Unknown permissions: ${refused.join(', ')}`);
 }
 
 export class AppPermissionRepository extends BaseRepository<
@@ -115,6 +125,7 @@ export class AppPermissionRepository extends BaseRepository<
   }
 
   async setAppPermissions(appId: string, scopes: string[]): Promise<void> {
+    refuseSystemScopes(scopes);
     const parsed = scopes.map(parseScope);
     await setAppPermissionsTx(this, appId, parsed, scopes);
   }
@@ -174,6 +185,7 @@ export class AppPermissionRepository extends BaseRepository<
 
 
   async setInstalledPermissions(installedAppId: string, scopes: string[]): Promise<void> {
+    refuseSystemScopes(scopes);
     const parsed = scopes.map(parseScope);
     await setInstalledPermissionsTx(this, parsed, scopes, installedAppId);
   }

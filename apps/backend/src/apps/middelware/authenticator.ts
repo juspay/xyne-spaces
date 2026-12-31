@@ -5,6 +5,7 @@ import { config } from '@/config/env';
 import { decrypt } from '@/services/encryptionService';
 import jwt from 'jsonwebtoken';
 import { UserType } from '@xyne/shared';
+import { isSystemApp } from '@/apps/system/systemApps';
 import { CLAW_TRANSIT_LANE_HEADER, clawTransitLane, isAgentAppToken, verifyAgentAppToken } from '@/claw/agentApps';
 import {
   findAppForAppTokenData,
@@ -118,6 +119,12 @@ export async function authenticateApp(
       const app = await findAppForAppTokenData(scope, tokenResult.data.appId);
       if (!app?.signingSecret) {
         logger.warn('[APP-AUTH] App signing secret missing');
+        sendError(res, 401);
+        return;
+      }
+      // A system app has no tokens: it acts only through runAsApp, inside the backend.
+      if (isSystemApp(app)) {
+        logger.warn('[APP-AUTH] Token refused for a system app');
         sendError(res, 401);
         return;
       }
