@@ -22,33 +22,62 @@ interface CallWhiteboardSyncProps {
   room: Room | null;
 }
 
+// Refused, not clamped: clamping gives each peer a different value.
+const MAX_CLOCK_SKEW_MS = 60_000;
+const remoteTimeSchema = z.number().refine(time => time <= Date.now() + MAX_CLOCK_SKEW_MS);
+
+const STROKE_MESSAGE_LIMIT = { burst: 600, perSecond: 300 };
+const CONTROL_MESSAGE_LIMIT = { burst: 10, perSecond: 2 };
+
+type MessageBuckets = Map<string, { tokens: number; at: number }>;
+
+function takeToken(
+  buckets: MessageBuckets,
+  sender: string,
+  limit: { burst: number; perSecond: number },
+): boolean {
+  const now = performance.now();
+  const bucket = buckets.get(sender) ?? { tokens: limit.burst, at: now };
+  bucket.tokens = Math.min(
+    limit.burst,
+    bucket.tokens + ((now - bucket.at) / 1000) * limit.perSecond,
+  );
+  bucket.at = now;
+  buckets.set(sender, bucket);
+  if (bucket.tokens < 1) return false;
+  bucket.tokens -= 1;
+  return true;
+}
+
+const idSchema = z.string().min(1).max(256);
+
 const whiteboardPointSchema = z.object({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
 });
 
 const whiteboardPageSchema = z.object({
-  id: z.string(),
-  label: z.string(),
+  id: idSchema,
+  label: z.string().max(16),
   order: z.number(),
-  createdAt: z.number(),
-  createdBy: z.string(),
+  createdAt: remoteTimeSchema,
+  createdBy: idSchema,
 });
 
 const whiteboardStrokeSchema = z.object({
-  id: z.string(),
-  pageId: z.string(),
-  participantIdentity: z.string(),
+  id: idSchema,
+  pageId: idSchema,
+  participantIdentity: idSchema,
   points: z.array(whiteboardPointSchema),
-  color: z.string(),
-  width: z.number(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  width: z.number().min(1).max(28),
   tool: z.enum(['pen', 'eraser']),
   isComplete: z.boolean(),
 });
 
 const whiteboardBaseMessageSchema = {
   participantIdentity: z.string(),
-  timestamp: z.number(),
+  timestamp: remoteTimeSchema,
 };
 
 const whiteboardMessageSchema = z.discriminatedUnion('type', [
@@ -60,27 +89,27 @@ const whiteboardMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('WHITEBOARD_STROKE_POINT'),
     ...whiteboardBaseMessageSchema,
-    pageId: z.string(),
-    strokeId: z.string(),
+    pageId: idSchema,
+    strokeId: idSchema,
     point: whiteboardPointSchema,
   }),
   z.object({
     type: z.literal('WHITEBOARD_STROKE_END'),
     ...whiteboardBaseMessageSchema,
-    pageId: z.string(),
-    strokeId: z.string(),
+    pageId: idSchema,
+    strokeId: idSchema,
     stroke: whiteboardStrokeSchema.optional(),
   }),
   z.object({
     type: z.literal('WHITEBOARD_CLEAR'),
     ...whiteboardBaseMessageSchema,
-    pageId: z.string(),
+    pageId: idSchema,
   }),
   z.object({
     type: z.literal('WHITEBOARD_STROKE_DELETE'),
     ...whiteboardBaseMessageSchema,
-    pageId: z.string(),
-    strokeId: z.string(),
+    pageId: idSchema,
+    strokeId: idSchema,
   }),
   z.object({
     type: z.literal('WHITEBOARD_PAGE_CREATE'),
@@ -91,14 +120,14 @@ const whiteboardMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('WHITEBOARD_PAGE_SELECT'),
     ...whiteboardBaseMessageSchema,
-    pageId: z.string(),
+    pageId: idSchema,
   }),
   z.object({
     type: z.literal('WHITEBOARD_PAGE_DELETE'),
     ...whiteboardBaseMessageSchema,
     participantName: z.string().optional(),
     savedBeforeDelete: z.boolean().optional(),
-    pageId: z.string(),
+    pageId: idSchema,
     nextActivePageId: z.string(),
   }),
   z.object({
@@ -117,8 +146,8 @@ const whiteboardMessageSchema = z.discriminatedUnion('type', [
     activePageId: z.string(),
     isOpen: z.boolean(),
     strokes: z.array(whiteboardStrokeSchema),
-    deletedPageIds: z.record(z.string(), z.number()).optional(),
-    deletedStrokeIds: z.record(z.string(), z.number()).optional(),
+    deletedPageIds: z.record(idSchema, remoteTimeSchema).optional(),
+    deletedStrokeIds: z.record(idSchema, remoteTimeSchema).optional(),
   }),
 ]);
 
@@ -140,6 +169,9 @@ export function CallWhiteboardSync({ room }: CallWhiteboardSyncProps): null {
   useEffect(() => {
     if (!room) return;
 
+    const strokeBuckets: MessageBuckets = new Map();
+    const controlBuckets: MessageBuckets = new Map();
+
     const handleDataReceived = (
       payload: Uint8Array,
       participant?: RemoteParticipant,
@@ -147,6 +179,10 @@ export function CallWhiteboardSync({ room }: CallWhiteboardSyncProps): null {
       topic?: string,
     ): void => {
       if (topic !== CALL_WHITEBOARD_TOPIC) return;
+
+      const senderIdentity = participant?.identity;
+      if (!senderIdentity || senderIdentity === participantIdentity) return;
+      if (!takeToken(strokeBuckets, senderIdentity, STROKE_MESSAGE_LIMIT)) return;
 
       let rawMessage: unknown;
       const payloadText = new TextDecoder().decode(payload);
@@ -174,8 +210,6 @@ export function CallWhiteboardSync({ room }: CallWhiteboardSyncProps): null {
       }
 
       const message = parsedMessage.data as CallWhiteboardWireMessage;
-      const senderIdentity = participant?.identity;
-      if (!senderIdentity) return;
       if (message.participantIdentity !== senderIdentity) {
         logger.warn(Logger.Event.FRONTEND_ERROR, {
           feature: 'call-whiteboard',
@@ -185,7 +219,12 @@ export function CallWhiteboardSync({ room }: CallWhiteboardSyncProps): null {
         });
         return;
       }
-      if (senderIdentity === participantIdentity) return;
+      if (
+        !message.type.startsWith('WHITEBOARD_STROKE_') &&
+        !takeToken(controlBuckets, senderIdentity, CONTROL_MESSAGE_LIMIT)
+      ) {
+        return;
+      }
 
       switch (message.type) {
         case 'WHITEBOARD_STROKE_BEGIN':
@@ -195,7 +234,12 @@ export function CallWhiteboardSync({ room }: CallWhiteboardSyncProps): null {
           });
           break;
         case 'WHITEBOARD_STROKE_POINT':
-          appendCallWhiteboardPoint(message.strokeId, message.point, message.pageId);
+          appendCallWhiteboardPoint(
+            message.strokeId,
+            message.point,
+            message.pageId,
+            senderIdentity,
+          );
           break;
         case 'WHITEBOARD_STROKE_END':
           completeCallWhiteboardStroke(
