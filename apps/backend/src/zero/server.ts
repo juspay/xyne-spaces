@@ -10,6 +10,7 @@ import { Context, schema, setConnectQueryEnabledCanvas, getConnectQueryEnabledCa
 import { AuthData, createMutators } from './mutators';
 import { queries } from './queries';
 import { scopeQueryToTenant } from './tenant-scope';
+import { jwtService } from '@/auth/core/tokens/jwtService';
 import { logger } from '@/utils/logger';
 import { getConnectAclMode, getConnectQueryMode, getZeroMutationLatency, getZeroMutationOperations, getZeroQueryLatency, getZeroQueryOperations } from '@/services/otel';
 import {
@@ -34,7 +35,6 @@ import type { DerivedFacts } from '@xyne/spec';
 import { config } from '@/config/env';
 import { capQueryLists, checkRateLimit } from '@/services/zeroRateLimiter';
 import { superpositionClient } from '@/services/superpositionClient';
-import { issuedBeforeForceLogout, verifyHs256 } from '@/auth/core/verify';
 import { removedFromOrg, removedFromWorkspace } from '@/auth/core/admit';
 import { bearerFromHeader } from '@/auth/core/credentials';
 
@@ -110,18 +110,14 @@ export async function extractAuthDataFromJWT(encodedJWT?: string): Promise<AuthD
   }
 
   try {
-    const secret = config.jwt.secret;
-    if (!secret) {
-      throw new Error('JWT_SECRET environment variable is required');
-    }
-
-    const decoded = verifyHs256(encodedJWT, secret, { issuer: 'xyne', audience: 'xyne-user' }) as AuthData & { iat?: number };
-
-    if (issuedBeforeForceLogout(decoded.iat)) {
-      logger.warn('JWT rejected: issued before force logout timestamp', {
-        iat: decoded.iat,
-        forceLogoutBefore: config.jwt.forceLogoutBefore,
-      });
+    // The session's access token: EdDSA, signed with the access-token key. jwtService.verifyToken also takes
+    // an HS256 one from before the switch until those have expired (see JwtService.verifyLegacy), and refuses
+    // a token issued before FORCE_LOGOUT_BEFORE.
+    let decoded: AuthData & { iat?: number };
+    try {
+      decoded = jwtService.verifyToken(encodedJWT) as unknown as AuthData & { iat?: number };
+    } catch (error) {
+      logger.warn('JWT rejected', { error: error instanceof Error ? error.message : String(error) });
       return undefined;
     }
 

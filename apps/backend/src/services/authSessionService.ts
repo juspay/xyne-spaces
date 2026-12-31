@@ -5,7 +5,12 @@ import type { CookieRequest } from '@/utils/publicUrls';
 import { config } from '@/config/env';
 import { db } from '@/database/client';
 import { runInRequestContext } from '@/database/tenant/context';
-import { findLiveWorkspaceAccessRowsAcrossWorkspaces, findLiveWorkspaceLogin, findWorkspaceLoginsOfSessions } from '@/bypassAcl/serviceLayerServices';
+import {
+  findLiveWorkspaceAccessRowsAcrossWorkspaces,
+  findLiveWorkspaceLogin,
+  findWorkspaceAccessRowsOutsideWorkspace,
+  findWorkspaceLoginsOfSessions,
+} from '@/bypassAcl/serviceLayerServices';
 import {
   recordWorkspaceAccessTx,
   replaceActiveAuthSessionTx,
@@ -16,7 +21,7 @@ import {
   rotateAuthSessionTokenTx,
   type RevokedAuthSessions,
 } from '@/bypassAcl/transactions/authSessionStore';
-import { getEncryptionProvider } from '@/services/encryption';
+import { getEncryptionProvider, type TransitKeyLogin } from '@/services/encryption';
 import type { JwtPayload } from '@/auth/core/tokens/jwtService';
 import { redisService } from '@/services/redisService';
 import { YSweetHttpError, ysweetCloseSessions } from '@/utils/ysweetUtils';
@@ -398,12 +403,18 @@ export class AuthSessionService {
    * is gone (the user of that workspace deactivated or left, the org member left). The encryption service asks
    * before using a key it has not checked lately, and before deleting registered transit keys (it deletes only
    * these, so a forged delete cannot drop a live login's key). Every id not returned is live.
+   * With `workspaceId`, an id whose row is of another workspace is never returned (a row deleted on revoke
+   * names no workspace, so it is still returned).
    */
-  async deadTransitKeyOwners(ids: TransitKeyOwnerIds): Promise<TransitKeyOwnerIds> {
+  async deadTransitKeyOwners(ids: TransitKeyOwnerIds, workspaceId?: string): Promise<TransitKeyOwnerIds> {
     const workspaceAccessIds = [...new Set(ids.workspaceAccessIds)];
     const liveSession = { status: AuthSessionStatus.ACTIVE, refreshTokenExpiry: { gt: new Date() } };
-    const live = new Set((await findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession)).map(row => row.id));
-    return { workspaceAccessIds: workspaceAccessIds.filter(id => !live.has(id)) };
+    const [liveRows, elsewhereRows] = await Promise.all([
+      findLiveWorkspaceAccessRowsAcrossWorkspaces(workspaceAccessIds, liveSession),
+      workspaceId ? findWorkspaceAccessRowsOutsideWorkspace(workspaceAccessIds, workspaceId) : Promise.resolve([]),
+    ]);
+    const keep = new Set([...liveRows, ...elsewhereRows].map(row => row.id));
+    return { workspaceAccessIds: workspaceAccessIds.filter(id => !keep.has(id)) };
   }
 
   /** Sign an org member out of every device (password change/reset, deactivation). Returns the revoked count. */
@@ -425,8 +436,8 @@ export class AuthSessionService {
     const revoked = await revokeWorkspaceAccessForOrgMemberTx(orgMemberId, workspaceId);
     await this.deleteTransitKeys(revoked);
     this.closeCanvasSockets(revoked.enteredSessionIds);
-    logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.workspaceAccessIds.length });
-    return revoked.workspaceAccessIds.length;
+    logger.info('[AUTH-SESSION] Ended an org member\'s workspace logins', { orgMemberId, workspaceId, reason, ended: revoked.logins.length });
+    return revoked.logins.length;
   }
 
   /** Revoke one auth session by id. Returns true when a row was revoked. */
@@ -484,7 +495,7 @@ export class AuthSessionService {
     const presented = getPresentedRefreshToken(req);
     const deviceKey = getDeviceKey(req);
     const revokedIds: string[] = [];
-    const revokedAccessIds: string[] = [];
+    const revokedLogins: TransitKeyLogin[] = [];
     let ended = false;
     try {
       const revoked = await withRetries(() =>
@@ -498,7 +509,7 @@ export class AuthSessionService {
       );
       ended = true;
       revokedIds.push(...revoked.sessionIds);
-      revokedAccessIds.push(...revoked.workspaceAccessIds);
+      revokedLogins.push(...revoked.logins);
       logger.info('[AUTH-SESSION] Revoked auth session(s) on logout', {
         revoked: revoked.sessionIds.length,
         orgMemberId: identity.orgMemberId,
@@ -520,7 +531,7 @@ export class AuthSessionService {
       revokedIds.push(identity.sessionId);
     }
     await this.markSessionsRevoked(revokedIds);
-    await this.deleteTransitKeys({ sessionIds: revokedIds, workspaceAccessIds: revokedAccessIds });
+    await this.deleteTransitKeys({ sessionIds: revokedIds, logins: revokedLogins });
     this.clearAuthSessionCookie(req, res);
     return true;
   }
@@ -530,12 +541,12 @@ export class AuthSessionService {
    * logins or under the session itself. Never throws: the sessions are already revoked.
    */
   private async deleteTransitKeys(revoked: RevokedAuthSessions): Promise<void> {
-    if (revoked.workspaceAccessIds.length === 0) return;
+    if (revoked.logins.length === 0) return;
     try {
-      await getEncryptionProvider().deleteTransitClientKeys({ workspaceAccessIds: revoked.workspaceAccessIds });
+      await getEncryptionProvider().deleteTransitClientKeys({ logins: revoked.logins });
     } catch (error) {
       logger.error('[AUTH-SESSION] Failed to delete transit keys of revoked sessions', {
-        workspaceAccessIds: revoked.workspaceAccessIds,
+        workspaceAccessIds: revoked.logins.map(login => login.workspaceAccessId),
         error: error instanceof Error ? error.message : String(error),
       });
     }

@@ -7,6 +7,8 @@ import { loadKmsSecrets } from '@/config/kmsSecrets';
  */
 async function main(): Promise<void> {
   await loadKmsSecrets();
+  // The queue hooks go in before any queue module, as in index.ts and worker.ts.
+  await import('./queues/jobScopeHooks.js');
   const { startOrchestratorServer, stopOrchestratorServer } = await import('./services/indexing/orchestratorServer.js');
   startOrchestratorServer();
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {

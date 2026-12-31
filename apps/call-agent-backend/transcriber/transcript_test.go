@@ -83,7 +83,7 @@ func TestTwoAgentsOfOneCallKeepEachOthersLines(t *testing.T) {
 	}
 	s := newServices(service{}, service{}, service{}, fake(t, merger))
 	open := func() *transcript {
-		tr := newTranscript(s, gcs.Bucket("b"), "call/1.x", "grant")
+		tr := newTranscript(s, gcs.Bucket("b"), "call/1.x", testAuth("call/1.x"))
 		if err := tr.load(ctx); err != nil {
 			t.Fatal(err)
 		}

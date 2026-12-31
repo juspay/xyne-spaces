@@ -62,7 +62,7 @@ import {
 import { derive, joinTextTemplate, UnreadableString, type SubjectPriority } from '@xyne/spec';
 import { composeSafe, matchKeywordsSafe } from '@/services/encryption/unreadableBuilder';
 import { unreadableTextValue, shapedText } from '@/services/llm/unreadablePrompt';
-import { UploadedFileResult } from './fileUploadService';
+import { enqueueRenditions, UploadedFileResult } from './fileUploadService';
 import { config } from '@/config/env';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { ticketSchema, mailSchema } from '@/vespa/src/types';
@@ -1239,6 +1239,7 @@ export class EmailService {
     }));
 
     await this.messageAttachmentRepository.createMany(attachmentData);
+    enqueueRenditions(attachmentData);
   }
 
   /**

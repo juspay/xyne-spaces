@@ -1,5 +1,10 @@
 import { AuthProvider } from '@xyne/shared';
-import { processMeetTranscriptAsOwner, storeMeetTranscriptAsOwner } from '@/bypassAcl/meetTranscriptServices';
+import {
+  findMeetTranscriptCallInWorkspace,
+  meetTranscriptOptedInInWorkspace,
+  processMeetTranscriptAsOwner,
+  storeMeetTranscriptAsOwner,
+} from '@/bypassAcl/meetTranscriptServices';
 import { findMeetTranscriptCandidatesPerWorkspace } from '@/bypassAcl/serviceLayerServices';
 import { getUserIdentityData, identityRequest } from '@/bypassAcl/userServices';
 import { runInRequestContext } from '@/database/tenant/context';
@@ -43,7 +48,7 @@ export interface SealedMeetTranscriptEntry {
  *
  * For Google Calendar meetings organised by a user who turned "Google Meet
  * transcripts" on (user_preferences.meetTranscripts), each pass (every minute,
- * queues/meetTranscriptQueue.ts):
+ * queues/meetTranscriptQueue.ts, one job per meeting):
  *
  * 1. Before the meeting: turns Meet's automatic transcription on for it. Meet then
  *    transcribes once someone allowed to transcribe joins, and tells everyone.
@@ -65,6 +70,13 @@ export interface SealedMeetTranscriptEntry {
  * meeting must. Progress is kept in Redis, not on the call, because calendar sync
  * rewrites the call's metadata.
  */
+
+/** One job of the minute's pass, for one calendar Call named by its room name (Call.externalId). */
+export interface MeetTranscriptJob {
+  action: 'enable' | 'capture' | 'save';
+  callId: string;
+  workspaceId: string;
+}
 
 const TAG = '[MEET-TRANSCRIPT]';
 const MINUTE = 60_000;
@@ -191,8 +203,14 @@ class MeetTranscriptService {
     return config.meetTranscripts.enabled;
   }
 
-  async runOnce(now = new Date()): Promise<{ enabled: number; saved: number }> {
-    if (!this.enabled) return { enabled: 0, saved: 0 };
+  /**
+   * One pass's work, one job per calendar Call (by its room name, Call.externalId): turn
+   * transcription on (`enable`), keep an attendee's sitting in progress (`capture`), or save the
+   * transcript of an ended meeting (`save`). Only reads: the pass (in the API) queues each job
+   * from its Call's workspace, and the job does the work.
+   */
+  async planPass(now = new Date()): Promise<MeetTranscriptJob[]> {
+    if (!this.enabled) return [];
     const time = now.getTime();
     // One workspace at a time, each read inside that workspace's scope.
     const perWorkspace = await findMeetTranscriptCandidatesPerWorkspace(
@@ -207,23 +225,27 @@ class MeetTranscriptService {
     const live = perWorkspace.flatMap((w) => w.live);
     const ended = perWorkspace.flatMap((w) => w.ended);
     const optedIn = new Set(perWorkspace.flatMap((w) => [...w.optedIn]));
-    const pick = (calls: MeetTranscriptCall[], organiser: boolean | null) =>
+    const pick = (calls: MeetTranscriptCall[], organiser: boolean | null, action: MeetTranscriptJob['action']) =>
       calls
         .filter((call) => optedIn.has(call.createdByUserId) && (organiser === null || organisesMeeting(call) === organiser))
-        .slice(0, MAX_PER_PASS);
+        .slice(0, MAX_PER_PASS)
+        .map((call) => ({ action, callId: call.externalId, workspaceId: call.workspaceId }));
+    return [...pick(starting, true, 'enable'), ...pick(live, false, 'capture'), ...pick(ended, null, 'save')];
+  }
 
-    let enabled = 0;
-    for (const call of pick(starting, true)) {
-      if (await this.enableTranscription(call)) enabled++;
-    }
-    for (const call of pick(live, false)) {
-      await this.captureLiveConference(call);
-    }
-    let saved = 0;
-    for (const call of pick(ended, null)) {
-      if (await this.saveTranscript(call)) saved++;
-    }
-    return { enabled, saved };
+  /**
+   * One job of the pass, for the Call it names, re-read in the Call's workspace. The pass's filters hold here as
+   * well: the organiser has opted in, and `enable` is for the organiser's own meeting, `capture` for an attendee's.
+   * True when it did something.
+   */
+  async runJob({ action, callId, workspaceId }: MeetTranscriptJob): Promise<boolean> {
+    if (!this.enabled) return false;
+    const call = await findMeetTranscriptCallInWorkspace(callId, workspaceId);
+    if (!call || !(await meetTranscriptOptedInInWorkspace(call.createdByUserId, workspaceId))) return false;
+    const organiser = organisesMeeting(call);
+    if (action === 'enable') return organiser && (await this.enableTranscription(call));
+    if (action === 'capture') return !organiser && (await this.captureLiveConference(call));
+    return await this.saveTranscript(call);
   }
 
   /**

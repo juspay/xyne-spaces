@@ -83,7 +83,10 @@ class BookmarkReminderService {
     this.queue.on('failed', (job, err) => {
       logger.error('[BOOKMARK-REMINDER] Job failed', {
         jobId: job.id,
-        data: job.data,
+        // Named fields only: the job's data also carries its scope token.
+        entityType: job.data?.entityType,
+        entityId: job.data?.entityId,
+        workspaceId: job.data?.workspaceId,
         error: err.message,
       });
     });

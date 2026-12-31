@@ -11,6 +11,7 @@ import { callEncryptionService } from '@/services/callEncryptionService';
 import { findCallInItsWorkspace, pinCallEncryptionKeyVersion } from '@/bypassAcl/callServices';
 import { config } from '@/config/env';
 import { getEncryptionProvider } from '@/services/encryption';
+import { callScopeToken } from '@/services/scopeHeaders';
 // import { CallController } from './callController';
 
 /**
@@ -197,8 +198,9 @@ class TranscriptionAgentController {
         callId,
         proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       });
+      const scopeToken = callScopeToken(call.workspaceId);
       logger.info(`[${callId}] agent_call_session_issued | recipient=media, dispatch_id=${dispatchId}`);
-      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session } };
+      return { status: 200, body: { success: true, encrypted: true, sessionToken: signAgentSession({ callId, dispatchId }), ...session, ...(scopeToken && { scopeToken }) } };
     } catch (error) {
       logger.error(`[${callId}] agent_call_session_failed | reason=transcription_session, dispatch_id=${dispatchId}`, error);
       return { status: 503, body: { success: false, error: 'Transcription session unavailable' } };

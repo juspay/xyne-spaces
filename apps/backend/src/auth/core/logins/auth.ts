@@ -3,7 +3,7 @@ import { OrgRole, WorkspaceRole } from '@xyne/shared';
 import { createHash } from 'crypto';
 import { logger as baseLogger, loggerContext, type LogContext } from '@/utils/logger';
 import { jwtService, type JwtPayload } from '@/auth/core/tokens/jwtService';
-import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE } from '@/auth/core/sessions/accessTokenService';
+import { workspaceTokenCookieName, LAST_WORKSPACE_COOKIE, setWorkspaceTokenCookie } from '@/auth/core/sessions/accessTokenService';
 import { authSessionService } from '@/services/authSessionService';
 import { bearerToken, isSessionJwt } from '@/auth/core/credentials';
 import { CLAW_SESSION_HEADER, clawSessionClaims } from '@/auth/core/tokens/clawSessionToken';
@@ -24,7 +24,8 @@ const logger = baseLogger.child({ module: 'AuthMiddleware' });
  * Refreshable (the session may still be alive, only the JWT is gone):
  * - TOKEN_MISSING — no JWT cookie. The cookie's maxAge equals the JWT lifetime, so a browser
  *   drops it at expiry; this is the usual form an expired token arrives in.
- * - TOKEN_EXPIRED — the JWT arrived but is past `exp` (clock skew, non-browser clients).
+ * - TOKEN_EXPIRED — the JWT arrived but is past `exp` (clock skew, non-browser clients), or within
+ *   EARLY_EXPIRY_SECONDS of it.
  *
  * Final (a refresh cannot help, the client should log out):
  * - TOKEN_INVALID — bad signature, malformed, or claims that do not match the request.
@@ -67,6 +68,23 @@ export const classifyTokenError = (error: unknown): Exclude<AuthFailureCode, 'TO
 
 // Anchored: a query string that contains the path must not match.
 const LOGOUT_PATH = /^\/api\/(?:v2\/)?auth\/logout(?:\?|$)/;
+
+/**
+ * A session JWT with this little left is refused as expired, so the client refreshes before the request starts:
+ * the token is also sent to the services the request calls, which check its expiry themselves, and a request
+ * admitted on its last seconds would be refused there halfway.
+ */
+const EARLY_EXPIRY_SECONDS = 60;
+
+/**
+ * Whether `payload` is within EARLY_EXPIRY_SECONDS of its expiry. Only for a token issued to live at least twice
+ * that long: a shorter one (a session about to end) is used to its end.
+ */
+const expiresSoon = (payload: JwtPayload): boolean => {
+  const { iat, exp } = payload;
+  if (typeof iat !== 'number' || typeof exp !== 'number' || exp - iat < 2 * EARLY_EXPIRY_SECONDS) return false;
+  return exp - Math.floor(Date.now() / 1000) <= EARLY_EXPIRY_SECONDS;
+};
 
 /** How long the access token made for a Claw session token's request lasts: that request. */
 const INTERNAL_TOKEN_SECONDS = 60;
@@ -133,6 +151,12 @@ export class AuthMiddleware {
         return;
       }
 
+      if (expiresSoon(payload)) {
+        logger.info(`${logPrefix} Token rejected: TOKEN_EXPIRED (about to expire)`, { tokenPreview });
+        this.reject(res, 'TOKEN_EXPIRED', 'Token expired; refresh the session');
+        return;
+      }
+
       // A Bearer carries its own workspace: one token, nothing to choose between.
       if (bearer && !workspaceId) workspaceId = payload.workspaceId;
 
@@ -152,7 +176,7 @@ export class AuthMiddleware {
         this.reject(res, 'TOKEN_INVALID', 'This session cannot be revoked; sign in again');
         return;
       }
-      await this.admit(req, res, next, payload, token);
+      await this.admit(req, res, next, payload, this.reissueLegacy(req, res, payload, token, !!bearer));
     } catch (error) {
       logger.error(`${logPrefix} Authentication error`, {
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -163,6 +187,23 @@ export class AuthMiddleware {
         message: 'Internal server error during authentication',
       });
     }
+  }
+
+  /**
+   * `token` as it is, or, for an HS256 access token from before the switch to EdDSA, one signed with the
+   * token key for the same claims, expiring when it does or after JWT_EXPIRATION_SECONDS, whichever is sooner:
+   * the request goes on with it, and a cookie login gets it as its new token cookie (set as /auth/refresh-session sets it). A Bearer client keeps its
+   * token until it refreshes. Remove once every HS256 access token has expired: an access token lives at
+   * most JWT_EXPIRATION_SECONDS (jwtService.getAccessTokenLifetimeSeconds; default 15 minutes).
+   */
+  private reissueLegacy(req: Request, res: Response, payload: JwtPayload, token: string, bearer: boolean): string {
+    if (!jwtService.isLegacyAccessToken(token)) return token;
+    const reissued = jwtService.reissueLegacyToken(payload);
+    if (!bearer) {
+      const lifetimeSeconds = jwtService.legacyReissueLifetimeSeconds(payload);
+      setWorkspaceTokenCookie(req, res, payload.workspaceId, { token: reissued, lifetimeSeconds });
+    }
+    return reissued;
   }
 
   /**

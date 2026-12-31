@@ -183,6 +183,8 @@ export interface ExternalRequest {
   timeoutMs?: number;
   /** For logs and metrics only. */
   operation: string;
+  /** Through the gateway, the request is sealed with no scope token: it is for no workspace and no user (ScopeTarget.noScope). */
+  noScope?: boolean;
 }
 
 /**
@@ -405,6 +407,7 @@ async function sendExternalRequest(request: ExternalRequest): Promise<ExternalRe
       proxyClient: { role: 'egress', version: config.internal.transitProxyEgressKeyVersion },
       body,
       ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+      ...(request.noScope && { noScope: true }),
       target,
     });
     return deliver(sealed, request.operation, target.type, timeout);
