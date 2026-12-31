@@ -264,6 +264,8 @@ import {
   deskCallSettingsSet,
   deskChannelConfig,
   deskLabelRuleBackfill,
+  deskAgentHours,
+  deskAssignmentOverview,
   deskMetrics,
   deskReportLatest,
   deskReportView,
@@ -1214,6 +1216,8 @@ export const routes = implement(api, {
     },
     metrics: {
       get: deskMetrics,
+      assignment: deskAssignmentOverview,
+      agentHours: deskAgentHours,
     },
     classification: {
       preview: previewClassification,

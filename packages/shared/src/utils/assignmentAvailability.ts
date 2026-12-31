@@ -15,3 +15,13 @@ export const getAssignmentAvailability = (
   if (isAssignmentOfflineUntil(until)) return "OFFLINE";
   return until != null && until > now ? "BREAK" : "ONLINE";
 };
+
+// audit_log_changes.field of the entry written when a member goes Online, on Break or Offline.
+// Its old and new values are these labels; the desk queue view reads them to split away time.
+export const ASSIGNMENT_AVAILABILITY_AUDIT_FIELD = "availability";
+
+export const ASSIGNMENT_AVAILABILITY_LABELS: Record<AssignmentAvailability, string> = {
+  ONLINE: "Online",
+  BREAK: "Break",
+  OFFLINE: "Offline",
+};

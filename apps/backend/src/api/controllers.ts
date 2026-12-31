@@ -45,7 +45,7 @@ export { disconnect, watchGoogle, watchMicrosoft, watchStatus } from '@/api/cale
 
 export { canLinkBoards, channelMembers, checkDuplicate, connectedEmail, emailAlias, memberCounts, publishTargets, searchForMentions, shareAgentStatus, vespaParticipants } from '@/api/channels/channels.controller';
 export { autoAssignUnassigned } from '@/api/channels/desk/desk.controller';
-export { deskMetrics } from '@/api/channels/metrics/metrics.controller';
+export { deskAgentHours, deskAssignmentOverview, deskMetrics } from '@/api/channels/metrics/metrics.controller';
 export { channelConversationsByTags, channelGeneratedTagCategories, channelGeneratedTags, channelGeneratedTagsByConversation, getChannelTagsConfig, previewChannelTagGeneration, updateChannelTagsConfig } from '@/api/channels/tags-config/tags-config.controller';
 export { allHeaderOverrides, myHeaderOverrides, postClientEvent, removeHeaderOverrides } from '@/api/client-events/client-events.controller';
 export { latestDeployed, repos } from '@/api/commits/commits.controller';

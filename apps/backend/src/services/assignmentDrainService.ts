@@ -346,6 +346,57 @@ export async function listAutoAssignQueue(
   };
 }
 
+/** One desk's share of a group's queue, in queue order: highest priority first, then oldest. */
+export async function listChannelAutoAssignQueue(
+  userGroupId: string,
+  channelId: string,
+  limit = 50,
+): Promise<{
+  total: number;
+  oldestQueuedAt: number | null;
+  byPriority: Array<{ priority: string; count: number }>;
+  items: Array<{ ticketId: string; priority: string; queuedAt: number }>;
+}> {
+  const client = redisService.getClient();
+  const entries = await client.zrange(queueKey(userGroupId), 0, LIST_SCAN_LIMIT - 1);
+  const empty = { total: 0, oldestQueuedAt: null, byPriority: [], items: [] };
+  if (entries.length === 0) return empty;
+
+  const waiting = await prisma.ticket.findMany({
+    where: { ...WAITING_TICKET, id: { in: entries }, userGroupId, channelId },
+    select: { id: true, createdAt: true, priority: true },
+  });
+  if (waiting.length === 0) return empty;
+  const ticketById = new Map(waiting.map(ticket => [ticket.id, ticket]));
+  const visible = entries.filter(ticketId => ticketById.has(ticketId));
+  const contexts = await client.hmget(contextKey(userGroupId), ...visible);
+  const queued = visible.map((ticketId, index) => {
+    const ticket = ticketById.get(ticketId)!;
+    return {
+      ticketId,
+      priority: ticket.priority,
+      queuedAt: readAutoAssignContext(contexts[index]).enqueuedAt ?? ticket.createdAt.getTime(),
+    };
+  });
+
+  const counts = new Map<string, number>();
+  for (const { priority } of queued) counts.set(priority, (counts.get(priority) ?? 0) + 1);
+  return {
+    total: queued.length,
+    oldestQueuedAt: Math.min(...queued.map(item => item.queuedAt)),
+    byPriority: Object.keys(PRIORITY_BANDS)
+      .filter(priority => counts.has(priority))
+      .map(priority => ({ priority, count: counts.get(priority)! })),
+    items: queued.slice(0, limit),
+  };
+}
+
+/** The lowest priority a group assigns past its limit, or null when it has none. */
+export const overLimitPriorityOf = (group: Pick<AutoAssignGroup, 'maxWorkload' | 'metadata'>): string | null => {
+  const level = (group.metadata as { capOverflowPriority?: string } | null)?.capOverflowPriority;
+  return group.maxWorkload !== null && level && Object.prototype.hasOwnProperty.call(PRIORITY_BANDS, level) ? level : null;
+};
+
 export function drainGroup(
   userGroupId: string,
   workspaceId: string,

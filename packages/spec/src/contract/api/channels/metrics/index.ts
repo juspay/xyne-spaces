@@ -93,4 +93,75 @@ export const metrics = route('/:channelId/metrics', {
     query: deskMetricsQuery,
     response: deskMetricsResponse,
   },
+  // The desk's queue view: per group, the tickets waiting for an agent and each member's state,
+  // open tickets, tickets received and time away. Same callers as `get`, guests excluded.
+  assignment: {
+    method: 'GET',
+    path: '/assignment',
+    params: z.object({ channelId: z.string().min(1) }),
+    /** `startMs_endMs`, as on `get`. Default: the last 7 days. */
+    query: z.object({ timeRange: z.string().optional() }),
+    response: z.object({
+      range: z.object({ from: z.string(), to: z.string() }),
+      groups: z.array(
+        z.object({
+          userGroupId: z.string(),
+          name: z.string(),
+          maxWorkload: z.number().nullable(),
+          overLimitPriority: z.string().nullable(),
+          waiting: z.object({
+            total: z.number(),
+            oldestQueuedAt: z.number().nullable(),
+            byPriority: z.array(z.object({ priority: z.string(), count: z.number() })),
+            items: z.array(z.object({ ticketId: z.string(), priority: z.string(), queuedAt: z.number() })),
+          }),
+          agents: z.array(
+            z.object({
+              userId: z.string(),
+              name: z.string().nullable(),
+              state: z.enum(['ONLINE', 'BREAK', 'OFFLINE', 'INACTIVE']),
+              breakUntil: z.number().nullable(),
+              openOnDesk: z.number(),
+              openInGroup: z.number(),
+              assignedInRange: z.number(),
+              breakSeconds: z.number(),
+              offlineSeconds: z.number(),
+              otherAwaySeconds: z.number(),
+              awayPeriods: z.array(
+                z.object({
+                  kind: z.enum(['BREAK', 'OFFLINE', 'OTHER']),
+                  from: z.number(),
+                  to: z.number(),
+                  startedBeforeRange: z.boolean(),
+                  ongoing: z.boolean(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // Tickets resolved or closed on one day, by agent and by hour. Same callers as `assignment`.
+  agentHours: {
+    method: 'GET',
+    path: '/agent-hours',
+    params: z.object({ channelId: z.string().min(1) }),
+    /** dayStart: epoch ms of the day's first instant in the viewer's timezone. */
+    query: z.object({ dayStart: z.coerce.number().int().positive() }),
+    response: z.object({
+      dayStartMs: z.number(),
+      agents: z.array(
+        z.object({
+          userId: z.string().nullable(),
+          name: z.string().nullable(),
+          groupName: z.string().nullable(),
+          hours: z.array(z.number()),
+          total: z.number(),
+          previousDayTotal: z.number(),
+          previousWeekTotal: z.number(),
+        }),
+      ),
+    }),
+  },
 });

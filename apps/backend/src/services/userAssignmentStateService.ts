@@ -6,7 +6,15 @@ import { requestGroupDrain } from '@/queues/assignmentDrainQueue';
 import { redisService } from './redisService';
 import { activityService } from '@/services/activity/activityService';
 import { notificationService } from '@/services/notificationService';
-import { ActivityClassification, isAssignmentOfflineUntil } from '@xyne/shared';
+import {
+  ActivityClassification,
+  ASSIGNMENT_AVAILABILITY_AUDIT_FIELD,
+  ASSIGNMENT_AVAILABILITY_LABELS,
+  AuditAction,
+  AuditEntityType,
+  isAssignmentOfflineUntil,
+  type AssignmentAvailability,
+} from '@xyne/shared';
 import { v4 as uuidv4 } from 'uuid';
 import type { UpdateUserPresenceInput } from '@/types/database';
 
@@ -121,6 +129,12 @@ export class UserAssignmentStateService {
 
       // Offline has no end time: only the user brings themselves back online.
       const isOffline = isAssignmentOfflineUntil(unavailableUntil);
+      await this.recordAvailabilityChange(
+        userId,
+        currentStates,
+        this.pausedAs(pausedUser?.assignmentUnavailableUntil),
+        isOffline ? 'OFFLINE' : 'BREAK',
+      );
       if (isOffline) {
         await assignmentReactivationQueue.cancelReactivation(userId);
       } else {
@@ -340,6 +354,11 @@ export class UserAssignmentStateService {
         return [];
       }
 
+      const pausedUser = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { assignmentUnavailableUntil: true },
+      });
+
       // Clear the pause marker in BOTH places. The Zero presence mutator dual-writes it to
       // users and user_presence, so clearing only user_presence leaves a stale timestamp on
       // users forever.
@@ -356,6 +375,13 @@ export class UserAssignmentStateService {
           data: { assignmentUnavailableUntil: null },
         }),
       ]);
+
+      await this.recordAvailabilityChange(
+        userId,
+        currentStates,
+        this.pausedAs(pausedUser?.assignmentUnavailableUntil),
+        'ONLINE',
+      );
 
       // Cancel any scheduled restoration job
       await assignmentReactivationQueue.cancelReactivation(userId);
@@ -377,6 +403,63 @@ export class UserAssignmentStateService {
     } catch (error) {
       logger.error(`❌ [ASSIGNMENT-STATE] Error setting user available:`, error);
       throw error;
+    }
+  }
+
+  /** Break or Offline while the pause marker is set (a Break keeps it until the restore runs). */
+  private pausedAs(until: Date | null | undefined): AssignmentAvailability {
+    if (!until) return 'ONLINE';
+    return isAssignmentOfflineUntil(until.getTime()) ? 'OFFLINE' : 'BREAK';
+  }
+
+  /**
+   * Writes the member's move between Online, Break and Offline to each group's audit log. The
+   * audited isActiveForAssignment flip gives the time; this entry says which kind of pause it was.
+   */
+  private async recordAvailabilityChange(
+    userId: string,
+    states: Array<{ id: string; userGroupId: string; workspaceId: string }>,
+    from: AssignmentAvailability,
+    to: AssignmentAvailability,
+  ): Promise<void> {
+    if (from === to || states.length === 0) return;
+    try {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { name: true, email: true },
+      });
+      const targetName = user?.name || user?.email || userId;
+      await Promise.all(
+        states.map((state) =>
+          this.prisma.auditLog.create({
+            data: {
+              id: uuidv4(),
+              workspaceId: state.workspaceId,
+              actorUserId: userId,
+              entityType: AuditEntityType.USER_GROUP_ASSIGNMENT_CONFIG,
+              entityId: state.userGroupId,
+              changes: {
+                create: [
+                  {
+                    id: uuidv4(),
+                    workspaceId: state.workspaceId,
+                    action: AuditAction.UPDATE,
+                    tableName: 'user_assignment_states',
+                    recordId: state.id,
+                    targetName,
+                    field: ASSIGNMENT_AVAILABILITY_AUDIT_FIELD,
+                    oldValue: ASSIGNMENT_AVAILABILITY_LABELS[from],
+                    newValue: ASSIGNMENT_AVAILABILITY_LABELS[to],
+                  },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+    } catch (error) {
+      // The pause itself already happened: a missing audit entry must not undo it.
+      logger.error(`❌ [ASSIGNMENT-STATE] Error recording availability change for user ${userId}:`, error);
     }
   }
 
