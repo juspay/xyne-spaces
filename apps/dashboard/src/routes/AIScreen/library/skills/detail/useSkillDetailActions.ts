@@ -81,7 +81,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || toggling) return;
     setToggling(true);
     try {
-      await updateSkill(skill.slug, { enabled: next }, userId);
+      await updateSkill(skill, { enabled: next }, userId);
       refresh();
       toast.success(
         next ? `${skill.label || skill.name} enabled` : `${skill.label || skill.name} disabled`,
@@ -97,7 +97,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return;
     setUploading(true);
     try {
-      await updateSkill(skill.slug, { content }, userId);
+      await updateSkill(skill, { content }, userId);
       refresh();
       toast.success('Instructions updated');
     } catch (err) {
@@ -111,7 +111,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return false;
     setUploading(true);
     try {
-      await updateSkill(skill.slug, patch, userId);
+      await updateSkill(skill, patch, userId);
       refresh();
       toast.success('Skill details updated');
       return true;
@@ -145,7 +145,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || uploading) return;
     setUploading(true);
     try {
-      await replaceSkillFiles(skill.slug, files, userId);
+      await replaceSkillFiles(skill, files, userId);
       refresh();
       toast.success(files.length === 1 ? '1 file uploaded' : `${files.length} files uploaded`);
     } catch (err) {
@@ -159,7 +159,7 @@ export function useSkillDetailActions(
     if (!skill || !userId || deleting) return;
     setDeleting(true);
     try {
-      await deleteSkill(skill.slug, userId);
+      await deleteSkill(skill, userId);
       refresh();
       // A hub lists the skill as linked until its own data is read again.
       void queryClient.invalidateQueries({ queryKey: ['sdlc-hub-knowledge'] });

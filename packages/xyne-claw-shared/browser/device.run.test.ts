@@ -17,7 +17,7 @@ vi.mock("./util", async (importOriginal) => ({
   }),
 }));
 
-const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
+const { cardRunSignature, cardValuesHash, credentialPlace, CredentialPlaceError, DELEGATION_SECONDS, deviceClient, boundChallenge, canonicalJson, forgetTaskIntake, listTarget, messageRunSignature, prepareChatTurn, runSignature, runSignatureHeaders, sealedRunSignatureHeaders, sha256Hex } =
   await import("./device");
 
 let publicKey: CryptoKey;
@@ -272,12 +272,13 @@ describe("deviceClient: what needs a passkey", () => {
     if (op === "list") return [200, { passkeys: passkeys.map((id) => ({ id, name: "", createdAt: 1 })), devices: [], delegations: [] }];
     if (op === "register") return [200, register];
     if (op === "sandbox-repos-change") return [200, { profiles: [] }];
+    if (op === "admins-change") return [200, { admins: [] }];
     if (op !== "challenge") return [200, {}];
     const purpose = body["purpose"] as string;
     if (purpose === "register") return [200, { challenge: "cmVnaXN0ZXI" }];
     if (!passkeys.length) return [409, "no-passkey"];
-    const bound = body["passkey"] ?? (body["target"] ? undefined : await sha256Hex(canonicalJson(body["delegation"] ?? body["share"])));
-    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(body["action"] ? [body["action"] as string] : []), body["target"] as string];
+    const bound = body["passkey"] ?? (body["target"] || body["targets"] ? undefined : await sha256Hex(canonicalJson(body["delegation"] ?? body["share"])));
+    const approved = bound ? [bound as string] : purpose === "revoke" ? [body["target"] as string] : ["org-1", ...(body["action"] ? [body["action"] as string] : []), body["targets"] ? await listTarget(body["targets"] as string[]) : body["target"] as string];
     return [200, { challenge: await boundChallenge(purpose as "add-passkey", approved, "n"), nonce: "n", credentialIds: passkeys }];
   };
   beforeEach(() => {
@@ -390,6 +391,27 @@ describe("deviceClient: what needs a passkey", () => {
     // The data plane's challenge names org-1, so for another org nothing is signed.
     await expect(client().connectorAddressPasskey(user, "org-2", target)).rejects.toMatchObject({ reason: "challenge-not-bound" });
     expect(signed).toHaveLength(1);
+  });
+
+  it("an agent admin's action, for the org it is in", async () => {
+    const header = await client().agentAdminPasskey(user, "org-1", "agent-promote", "helper");
+    expect(sent("challenge")).toEqual([{ purpose: "agent-admin", action: "agent-promote", target: "helper" }]);
+    // The same lines as the data plane's bound_challenge: the purpose, the org, the action, the target, the nonce.
+    const text = "claw-webauthn/v1\nagent-admin\norg-1\nagent-promote\nhelper\nn";
+    expect(signed).toEqual([Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).toString("base64url")]);
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ challenge: signed[0], assertion: { id: "b2xk" } });
+    await expect(client().agentAdminPasskey(user, "org-2", "agent-promote", "helper")).rejects.toMatchObject({ reason: "challenge-not-bound" });
+  });
+
+  it("several admins added with one approval, which names how many and the hash of who", async () => {
+    const targets = ["user-3", "user-2"];
+    await client().addOrgAdmins(user, "org-1", targets);
+    expect(sent("challenge")).toEqual([{ purpose: "org-admin", action: "org-admin-add-list", targets }]);
+    const sha256 = async (text: string) => Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+    // The same lines as the data plane's: sorted ids, one per line.
+    const list = `2 ${(await sha256("user-2\nuser-3")).toString("hex")}`;
+    expect(signed).toEqual([(await sha256(`claw-webauthn/v1\norg-admin\norg-1\norg-admin-add-list\n${list}\nn`)).toString("base64url")]);
+    expect(sent("admins-change")).toEqual([expect.objectContaining({ action: "org-admin-add-list", targets, challenge: signed[0] })]);
   });
 
   it("each revoke names the one thing it ends", async () => {

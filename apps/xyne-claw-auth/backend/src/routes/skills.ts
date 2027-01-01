@@ -8,6 +8,7 @@ import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import * as skillAcl from "../acl/policies/skill.js";
 import { requireAgentRun } from "../middleware/require-auth.js";
+import { personLimiter } from "../middleware/rate-limiters.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { getWorkspaceIdForUser } from "../lib/spaces-db.js";
 import { findUserByAnyId, spacesUserIdForClawUser } from "../lib/users-jit.js";
@@ -31,13 +32,14 @@ import {
   searchSkillsSh,
   topSkillsSh,
 } from "../lib/skill-import.js";
-import { asyncHandler, ok, badRequest, notFound, conflict, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, notFound, conflict, HttpError, publicError } from "../lib/http.js";
 import { TEXT_AGENT, activateText, ensureText, rejectText } from "../lib/data-plane.js";
 import { DeviceSignature } from "../lib/transit.js";
 import { TextInput, textSource } from "./texts.js";
 import type { SkillFileInput } from "../repositories/skillRepository.js";
 import { isTextMarker, parseTextMarker, textMarker } from "xyne-claw-shared/text-refs";
 
+import { contentTarget, handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { createLogger } from "../logger.js";
 import { getAgentBotAuth, type BotRef } from "../lib/spaces-bot.js";
 const log = createLogger("skills");
@@ -115,7 +117,12 @@ async function importContext(req: Request) {
   };
 }
 
-router.post("/import/preview", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+// Both read GitHub, whose limit for this server is per address. A one-click import previews
+// first, and the add-skill box previews a link again at each pause in typing.
+const previewLimiter = personLimiter(30);
+const importLimiter = personLimiter(10);
+
+router.post("/import/preview", previewLimiter, guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { url } = req.body as { url?: string };
   if (!url) throw badRequest("url is required");
   const ctx = await importContext(req);
@@ -142,7 +149,7 @@ router.post("/import/preview", guard({ who: ["user"], check: org.member }), asyn
   ok(res, { owner: ref.owner, repo: ref.repo, sha, skills, ...(ref.skill ? { skill: ref.skill } : {}) });
 }));
 
-router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
+router.post("/import", importLimiter, guard({ who: ["user"], check: org.member }), asyncHandler(async (req: Request, res: Response) => {
   const { url, sha, skills: picks } = req.body as {
     url?: string;
     sha?: string;
@@ -198,7 +205,8 @@ router.post("/import", guard({ who: ["user"], check: org.member }), asyncHandler
       await skillRepository.replaceFiles(actor, created, files.map((f) => ({ ...f, content: { plain: f.content, reason: "skill-import" as const } })));
     } catch (err) {
       await skillRepository.delete(slug, ctx.orgId);
-      fail(errMsg(err));
+      log.error(`[skills] import of ${created.id} failed: ${errMsg(err)}`);
+      fail(publicError(err, "Could not import this skill"));
       continue;
     }
     imported.push(created);
@@ -297,6 +305,12 @@ router.post("/", guard({ who: ["user"], check: org.member }), asyncHandler(async
   ok(res, skill);
 }));
 
+/** An agent admin changing another person's skill that everyone uses: their passkey for exactly this `content`. */
+async function requireOthersGlobal(req: Request, skill: { id: string; slug: string; scope: string; ownerUserId: string | null }, action: string, content: unknown): Promise<void> {
+  if (skill.scope !== "global" || isSelf(principalOf(req), skill.ownerUserId)) return;
+  await requireAdminPasskey(req, action, `${handleTarget(skill)} ${contentTarget(content)}`, "agent-admin");
+}
+
 // Update a skill (owner or admin)
 router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), asyncHandler(async (req: Request<{ slug: string }>, res: Response) => {
   const existing = await skillRepository.findBySlug(req.params.slug, getOrgId(req));
@@ -319,6 +333,7 @@ router.put("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }), 
   // A legacy client resends an unchanged legacy body with every save: no new version for it.
   const contentInput = content === undefined ? undefined : TextInput.safeParse(typeof content === "string" ? content.trim() : content);
   if (contentInput && !contentInput.success) throw badRequest("content must be text or a sealed text");
+  await requireOthersGlobal(req, existing, "skill-edit", { name, description, content, enabled });
   if (contentInput?.success && contentInput.data !== existing.content) {
     const { source, base } = textSource(req, contentInput.data);
     await skillRepository.putBody({ orgId: existing.orgId, userId: getRequesterId(req) ?? TEXT_AGENT }, existing, source, base);
@@ -339,6 +354,8 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
     }
 
     const requesterId = getRequesterId(req);
+    // An agent admin deleting another person's skill.
+    if (!isSelf(principalOf(req), existing.ownerUserId)) await requireAdminPasskey(req, "skill-delete", handleTarget(existing), "agent-admin");
 
     // Rows keep no FK to the skill, so close its share request or it lingers in the admin queue.
     const closed = await agentRequestRepository.closePendingSkill(existing.id, "Skill deleted");
@@ -353,6 +370,10 @@ router.delete("/:slug", guard({ who: ["user"], params: { slug: skillAcl.edit } }
     }
     res.json({ success: true });
   } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      res.status(err.status).json({ success: false, error: err.message, ...err.extra });
+      return;
+    }
     if (err instanceof Error && "code" in err && (err as { code: string }).code === "P2025") {
       res.status(404).json({ success: false, error: "Skill not found" });
       return;
@@ -372,6 +393,7 @@ router.post("/:slug/promote", guard({ who: ["user"], params: { slug: skillAcl.ad
   }
   if (skill.scope === "global") throw badRequest("Skill is already global");
 
+  await requireAdminPasskey(req, "skill-promote", handleTarget(skill), "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "global", promotedBy: requesterId, promotedAt: new Date() });
 
   await writeAuditLog({
@@ -394,6 +416,7 @@ router.post("/:slug/demote", guard({ who: ["user"], params: { slug: skillAcl.adm
   }
   if (skill.scope !== "global") throw badRequest("Skill is not global");
 
+  await requireAdminPasskey(req, "skill-demote", handleTarget(skill), "agent-admin");
   const updated = await skillRepository.update(req.params.slug, skill.orgId, { scope: "personal", promotedBy: null, promotedAt: null });
 
   await writeAuditLog({
@@ -545,11 +568,8 @@ router.put("/:slug/files", guard({ who: ["user"], params: { slug: skillAcl.edit 
     throw new HttpError(413, `total bundle exceeds the ${MAX_BUNDLE_BYTES}-byte limit`);
   }
 
-  try {
-    await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized, deleteSignature.data);
-  } catch (err) {
-    throw badRequest(errMsg(err));
-  }
+  await requireOthersGlobal(req, skill, "skill-files", rawFiles);
+  await skillRepository.replaceFiles({ orgId: skill.orgId, userId: requesterId }, skill, sanitized, deleteSignature.data);
 
   const files = await skillRepository.listFiles(skill.id);
   ok(res, files.map((f) => ({
@@ -783,6 +803,8 @@ export async function resolveSkillUpdateRequest(
   decision: "approve" | "reject",
   /** The approver's device signature (op text-activate / text-reject): the data plane decides the version on it. */
   deviceSignature: string | undefined,
+  /** Throws unless the admin's passkey approved `target`, the proposed version: asked for a skill everyone uses. */
+  requirePasskey: (target: string) => Promise<void>,
 ): Promise<
   | { ok: true; status: "approved" | "rejected"; alreadyResolved?: boolean }
   | { ok: false; code: 400 | 403 | 404 | 409; error: string }
@@ -827,6 +849,8 @@ export async function resolveSkillUpdateRequest(
     return { ok: true, status: "rejected" };
   }
 
+  if (skill.scope === "global") await requirePasskey(`${handleTarget(skill)} ${proposal.id}@${proposal.version}`);
+
   // approve → claim first so two concurrent approvals can't double-apply.
   const claim = await agentRequestRepository.claimPendingSkillUpdate(request.id, "approved", callerUserId);
   if (claim.count === 0) return alreadyResolved();
@@ -855,14 +879,15 @@ const deviceSignatureIn = (req: Request): string | undefined => {
 // flow-action.ts calls resolveSkillUpdateRequest directly.
 router.post("/skill-update-requests/:requestId/approve", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve", deviceSignatureIn(req));
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "approve", deviceSignatureIn(req), (target) =>
+    requireAdminPasskey(req, "skill-update-approve", target, "agent-admin"));
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));
 
 router.post("/skill-update-requests/:requestId/reject", guard({ who: ["user"], params: { requestId: skillAcl.updateRequest } }), asyncHandler(async (req: Request<{ requestId: string }>, res: Response) => {
   const callerUserId = requireRequester(req, "x-user-id required");
-  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject", deviceSignatureIn(req));
+  const result = await resolveSkillUpdateRequest(req.params.requestId, callerUserId, "reject", deviceSignatureIn(req), () => Promise.resolve());
   if (!result.ok) throw new HttpError(result.code, result.error);
   ok(res, { alreadyResolved: result.alreadyResolved ?? false });
 }));

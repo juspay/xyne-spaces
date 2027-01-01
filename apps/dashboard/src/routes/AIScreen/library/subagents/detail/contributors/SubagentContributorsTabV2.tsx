@@ -34,7 +34,7 @@ export function SubagentContributorsTabV2({
   canShare: boolean;
   isBuiltIn: boolean;
 }): ReactElement {
-  const shares = useClawSubagentShares(subagent.name);
+  const shares = useClawSubagentShares(subagent);
 
   const [addOpen, setAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

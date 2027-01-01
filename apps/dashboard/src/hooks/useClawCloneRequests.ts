@@ -35,7 +35,7 @@ export const useClawCloneRequests = (
   });
 
   const approve = useMutation<Agent | null, Error, CloneRequestItem>({
-    mutationFn: request => approveCloneRequest(request.id, userId!),
+    mutationFn: request => approveCloneRequest(request, userId!),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: clawCloneRequestsKey(userId) });
       void queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] });

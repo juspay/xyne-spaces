@@ -26,6 +26,7 @@ import {
   isClawDeviceNotApproved,
   signedInPasskeyUser,
 } from '@/services/claw/clawDevice';
+import { clawErrorText } from '@/services/claw/clawRequest';
 import { McpConnectionDelegations } from './McpConnectionDelegations';
 import { useClawUserId } from '@/hooks/useIsAgentAdmin';
 import { useClawAdminAccessQuery } from '@/hooks/useClawAdminAccess';
@@ -167,11 +168,11 @@ const ClawMcpDetailV2 = (): ReactElement => {
     if (!server || !user?.id) return;
     setDeleting(true);
     try {
-      await deleteMcpServer(user.id, server.id);
+      await deleteMcpServer(user.id, server);
       refetch();
       void navigate(`${libraryPath}?tab=mcp`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not delete this connector.');
+      toast.error(clawErrorText(err, 'Could not delete this connector.'));
       setDeleting(false);
       setDeleteOpen(false);
     }

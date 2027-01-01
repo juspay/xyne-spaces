@@ -22,7 +22,7 @@ type transcript struct {
 	services *services
 	object   *storage.ObjectHandle
 	path     string
-	grant    string
+	auth     *callAuth
 
 	mu      sync.Mutex
 	pending []string // encrypted entries not in the stored object yet
@@ -36,9 +36,9 @@ type transcript struct {
 // How the transcription agent names its objects, which the backend reads by the same rule.
 var unsafeInPath = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
-func newTranscript(s *services, bucket *storage.BucketHandle, callID, grant string) *transcript {
+func newTranscript(s *services, bucket *storage.BucketHandle, callID string, auth *callAuth) *transcript {
 	path := "transcriptions/" + unsafeInPath.ReplaceAllString(callID, "_") + ".sealed"
-	return &transcript{services: s, object: bucket.Object(path), path: path, grant: grant}
+	return &transcript{services: s, object: bucket.Object(path), path: path, auth: auth}
 }
 
 func (t *transcript) add(entry string) {
@@ -78,7 +78,7 @@ func (t *transcript) save(ctx context.Context) error {
 		if len(entries) == 0 && (t.stored == nil || t.latest.Stats != nil) {
 			return nil
 		}
-		next, err := t.services.updateTranscript(ctx, t.grant, t.stored, entries)
+		next, err := t.services.updateTranscript(ctx, t.auth, t.stored, entries)
 		if err != nil {
 			return err
 		}

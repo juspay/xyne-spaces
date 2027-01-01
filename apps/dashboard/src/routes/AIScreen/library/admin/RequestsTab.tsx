@@ -398,8 +398,8 @@ export function RequestsTab({
   const approveSkill = useMutation({
     mutationFn: (request: AgentRequestItem) =>
       request.requestType === 'skill_update'
-        ? resolveSkillUpdateRequest(userId, request.id, 'approve', request.proposedTextKey)
-        : approveAgentRequest(userId, request.id),
+        ? resolveSkillUpdateRequest(userId, request, 'approve')
+        : approveAgentRequest(userId, request),
     onSuccess: () => {
       toast.success('Skill approved');
       refreshAgents();
@@ -408,8 +408,8 @@ export function RequestsTab({
   });
 
   const approveAndSetup = useMutation({
-    mutationFn: async ({ requestId, slug }: { requestId: string; slug: string }) => {
-      await approveAgentRequest(userId, requestId);
+    mutationFn: async ({ request, slug }: { request: AgentRequestItem; slug: string }) => {
+      await approveAgentRequest(userId, request);
       await registration.startForSlug(userId, slug);
     },
     onSuccess: () => {
@@ -422,7 +422,7 @@ export function RequestsTab({
   const rejectAgent = useMutation({
     mutationFn: ({ request, note }: { request: AgentRequestItem; note?: string }) =>
       request.requestType === 'skill_update'
-        ? resolveSkillUpdateRequest(userId, request.id, 'reject', request.proposedTextKey)
+        ? resolveSkillUpdateRequest(userId, request, 'reject')
         : rejectAgentRequest(userId, request.id, note),
     onSuccess: () => {
       toast.success('Request rejected');
@@ -492,7 +492,7 @@ export function RequestsTab({
         onApprove: () =>
           isSkill
             ? runApproveSkill(request)
-            : runApproveAndSetup({ requestId: request.id, slug: slug as string }),
+            : runApproveAndSetup({ request, slug: slug as string }),
         onReject: note => runRejectAgent({ request, ...(note ? { note } : {}) }),
         ...(request.requestType === 'skill_update' && request.proposedContent
           ? {

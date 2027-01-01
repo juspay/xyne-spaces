@@ -4,6 +4,7 @@ import { isPersonInOrg, principalOf } from "../acl/principal.js";
 import * as org from "../acl/policies/org.js";
 import { hiddenToolSources } from "./tools.js";
 import { errMsg } from "../lib/errors.js";
+import { publicError, refusalStatus } from "../lib/http.js";
 import { createLogger } from "../logger.js";
 import { prisma } from "../db.js";
 import {
@@ -31,7 +32,7 @@ export const toolIndexRouter: Router = Router();
 
 function fail(res: Response, err: unknown, what: string): void {
   log.warn(`[tool-index] ${what} failed: ${errMsg(err)}`);
-  res.status(500).json({ success: false, error: errMsg(err) });
+  res.status(refusalStatus(err) ?? 500).json({ success: false, error: publicError(err) });
 }
 
 /** Catalog size against what the bank holds, plus the bank's resolved config. */

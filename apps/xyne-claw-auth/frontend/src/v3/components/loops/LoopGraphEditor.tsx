@@ -180,7 +180,7 @@ function EditorInner() {
   const togglePublish = async () => {
     if (!row) return;
     try {
-      setRow(await publishLoopCommand(row.id, !row.published));
+      setRow(await publishLoopCommand(row, !row.published));
     } catch (err) {
       showSnackbar({ variant: "error", title: "Could not change visibility", description: err instanceof Error ? err.message : undefined });
     }

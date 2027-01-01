@@ -35,7 +35,7 @@ export function passkeyFailureText(err: unknown, fallback: string): string | nul
 export function sendFailureText(err: unknown): string {
   if (err instanceof HttpError) return REASONS[err.reason] ?? `Couldn't send (${err.reason}). Try again.`;
   const message = err instanceof Error ? err.message : String(err);
-  return `Couldn't send: ${message}. Try again.`;
+  return `Couldn't send: ${message.replace(/\.$/, "")}. Try again.`;
 }
 
 /**

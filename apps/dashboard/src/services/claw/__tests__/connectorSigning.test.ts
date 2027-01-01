@@ -2,6 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ box: vi.fn(), sign: vi.fn(), request: vi.fn() }));
 vi.mock('../clawDevice', () => ({
+  clawAdminRequest: (_userId: string, _change: unknown, path: string, init: RequestInit): unknown =>
+    mocks.request(path, init),
   clawConnectionHeaders: vi.fn(),
   clawConnectorBox: mocks.box,
   clawOAuthStartSignature: mocks.sign,

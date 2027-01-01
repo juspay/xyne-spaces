@@ -96,16 +96,16 @@ export const useUpdateClawSubagent = (
 export const useToggleClawSubagent = (): UseMutationResult<
   SubagentDef | null,
   Error,
-  { name: string; enabled: boolean }
+  Pick<SubagentDef, 'id' | 'name'> & { enabled: boolean }
 > => {
   const { user } = useAuth();
   const invalidate = useInvalidateSubagents();
   const queryClient = useQueryClient();
   const userId = user?.id;
   return useMutation({
-    mutationFn: async ({ name, enabled }) => {
-      if (enabled) return enableClawSubagent(name, user!.id);
-      await disableClawSubagent(name, user!.id);
+    mutationFn: async ({ enabled, ...subagent }) => {
+      if (enabled) return enableClawSubagent(subagent.name, user!.id);
+      await disableClawSubagent(subagent, user!.id);
       return null;
     },
     onSuccess: async (_, variables) => {
@@ -118,16 +118,17 @@ export const useToggleClawSubagent = (): UseMutationResult<
 };
 
 export const useClawSubagentShares = (
-  name: string,
+  subagent: Pick<SubagentDef, 'id' | 'name'>,
 ): {
   add: UseMutationResult<SubagentShareEntry, Error, string>;
   remove: UseMutationResult<void, Error, string>;
 } => {
   const { user } = useAuth();
   const userId = user?.id;
+  const { name } = subagent;
   const invalidate = useInvalidateSubagents(name);
   const add = useMutation<SubagentShareEntry, Error, string>({
-    mutationFn: userIdOrEmail => addClawSubagentShare(name, userIdOrEmail, userId!),
+    mutationFn: userIdOrEmail => addClawSubagentShare(subagent, userIdOrEmail, userId!),
     onSuccess: invalidate,
   });
   const remove = useMutation<void, Error, string>({

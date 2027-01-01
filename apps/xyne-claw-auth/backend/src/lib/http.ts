@@ -64,6 +64,24 @@ export function refusalStatus(err: unknown): number | undefined {
   return plane?.name === "DataPlaneError" && typeof plane.status === "number" && plane.status >= 400 && plane.status < 500 ? plane.status : undefined;
 }
 
+/**
+ * What a failed request answers with: a refusal's own text (an HttpError's message, or the data
+ * plane's reason), else `fallback`. The full error goes to the log.
+ */
+export function publicError(err: unknown, fallback = "Internal server error"): string {
+  if (err instanceof HttpError) return err.message;
+  if (!refusalStatus(err)) return fallback;
+  const { reason } = err as { reason?: unknown };
+  return typeof reason === "string" ? reason : "refused";
+}
+
+/** The 4xx of a body the parsers refused (http/parsers.ts); body-parser's errors have a `type` like "entity.too.large", or zlib's `code` for a body it can't decompress. */
+function refusedBodyStatus(err: unknown): number | undefined {
+  const { type, code, status, expose } = (err ?? {}) as { type?: unknown; code?: unknown; status?: unknown; expose?: unknown };
+  const refused = /^(entity|encoding|charset|parameters|request)\./.test(String(type)) || (status === 400 && /^(Z_|ERR__)/.test(String(code)));
+  return expose === true && refused && typeof status === "number" ? status : undefined;
+}
+
 export function errorMiddleware(err: unknown, req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);
@@ -80,9 +98,19 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
   }
   const status = refusalStatus(err);
   if (status) {
-    const reason = (err as { reason?: unknown }).reason;
-    const code = typeof reason === "string" ? reason : "refused";
+    const code = publicError(err);
     res.status(status).json({ success: false, error: code, code });
+    return;
+  }
+  // An upload over its route's multer limits.
+  if (err instanceof Error && err.name === "MulterError") {
+    const tooLarge = (err as Error & { code?: string }).code === "LIMIT_FILE_SIZE";
+    res.status(tooLarge ? 413 : 400).json({ success: false, error: tooLarge ? "A file is too large" : "Too many files" });
+    return;
+  }
+  const bodyStatus = refusedBodyStatus(err);
+  if (bodyStatus) {
+    res.status(bodyStatus).json({ success: false, error: bodyStatus === 413 ? "Request body too large" : "Invalid request body" });
     return;
   }
   log.error(`[unhandled] ${req.method} ${requestPath(req)}: ${errMsg(err)}`, err instanceof Error ? err.stack : undefined);

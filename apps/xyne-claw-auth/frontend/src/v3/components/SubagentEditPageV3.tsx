@@ -311,7 +311,7 @@ export function SubagentEditPageV3({
         if (value) {
           await enableSubagent(subagent.name);
         } else {
-          await disableSubagent(subagent.name);
+          await disableSubagent(subagent);
         }
         setSubagent((prev) =>
           prev ? { ...prev, enabled: value } : null,
@@ -354,7 +354,7 @@ export function SubagentEditPageV3({
       setAddingShare(true);
       try {
         const entry = await addSubagentShare(
-          subagent.name,
+          subagent,
           userIdOrEmail,
         );
         setShares((prev) => [...prev, entry]);

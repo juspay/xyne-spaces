@@ -51,8 +51,9 @@ async function proxyOptions(path: string, res: Response): Promise<void> {
     });
 
     if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      res.status(response.status).json({ success: false, error: text || `Research Agent returned ${response.status}` });
+      await response.body?.cancel().catch(() => {});
+      log.warn(`[research-agent] ${path} answered ${response.status}`);
+      res.status(response.status).json({ success: false, error: `Research Agent returned ${response.status}` });
       return;
     }
 

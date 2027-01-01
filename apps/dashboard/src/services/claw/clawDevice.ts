@@ -4,6 +4,7 @@
  * (WebAuthn); the stream worker signs.
  */
 import axios from 'axios';
+import { toast } from 'sonner';
 import {
   aimAtRow,
   cardRunSignature,
@@ -49,7 +50,11 @@ import { apiInstance, tabWorkspaceId } from '../clients/apiClient';
 import { queryClient } from '../clients/queryClient';
 import { authActor } from '../../machines/authMachine';
 import { logger, Event as LogEvent } from '../../utils/logger';
-import { CLAW_API_BASE, clawApiRequest, clawErrorText } from './clawRequest';
+import {
+  adminPrompts,
+  type AdminRequest,
+} from '../../../../../packages/xyne-claw-shared/browser/admin-approval';
+import { CLAW_API_BASE, ClawApiError, clawApiRequest, clawErrorText } from './clawRequest';
 
 /** Spaces' vouch for the user's first passkey (asked of Spaces itself; claw-auth only carries it). */
 async function spacesVouch(challenge: string, passkey: string): Promise<string> {
@@ -598,25 +603,56 @@ export async function setClawConnectionDelegation(
   );
 }
 
-/** Admin actions claw-auth gates on the admin's passkey (lib/admin-passkey.ts). */
-export type ClawAdminAction = 'mcp-connector-on' | 'mcp-connector-off' | 'mcp-connector-revoke';
+/** An agent or skill as the page shows it: an approval names both its id and its handle. */
+export type ClawHandle = { readonly id: string; readonly slug: string };
 
-/**
- * The `x-claw-admin-passkey` header for one admin action on one target: asks for the admin's
- * passkey (Touch ID) every time. Call from the click that asked for the action.
- */
-export async function clawAdminPasskeyHeaders(
-  action: ClawAdminAction,
-  target: string,
-  user: ClawPasskeyUser = signedInPasskeyUser(),
-): Promise<Record<string, string>> {
-  const proof = await devices.adminPasskey(passkeyUser(user), action, target);
-  // eslint-disable-next-line @typescript-eslint/naming-convention -- an HTTP header name
-  return { 'x-claw-admin-passkey': proof };
+/** An admin's passkey prompts: what one approves is said while it is open. */
+const prompts = adminPrompts(
+  devices,
+  `${CLAW_API_BASE}/api/v1`,
+  () => passkeyUser(signedInPasskeyUser()),
+  words => {
+    const notice = toast.loading('Confirm with your passkey', {
+      description: `To ${words}.`,
+      classNames: { description: 'max-h-60 overflow-y-auto' },
+    });
+    return () => void toast.dismiss(notice);
+  },
+);
+
+/** clawErrorText puts the reason in words. */
+const asClawError = (err: unknown): never => {
+  throw err instanceof HttpError ? new ClawApiError(err.status, err.reason) : err;
+};
+
+/** The admin's passkey approval claw-auth asked for in `answer`, for clawRequest. */
+export const approveClawChange = (answer: unknown, request: AdminRequest): Promise<string> =>
+  prompts.approve(answer, request).catch(asClawError);
+
+/** Put `people` (`name`: who, for the admin to read) on the org's list of admins with one approval, or take one off it. */
+export async function changeClawOrgAdmins(
+  orgId: string,
+  change: 'add' | 'remove',
+  people: { id: string; name: string }[],
+): Promise<void> {
+  const who = people.map(({ name }) => name).join(', ');
+  const several = people.length > 1;
+  const words =
+    change === 'remove'
+      ? `stop ${who} being an admin of the organization`
+      : `make ${several ? `${people.length} people admins` : `${who} an admin`} of the organization${several ? `: ${who}` : ''}`;
+  await prompts
+    .ask(words, async () => {
+      const user = passkeyUser(signedInPasskeyUser());
+      const ids = people.map(({ id }) => id);
+      if (several && change === 'add') await devices.addOrgAdmins(user, orgId, ids);
+      else for (const id of ids) await devices.changeOrgAdmin(user, orgId, change, id);
+    })
+    .catch(asClawError);
 }
 
 /**
- * The same header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
+ * The `x-claw-admin-passkey` header for approving where a connector of `orgId` goes (`target`: connectorApprovalTarget):
  * the passkey approves it for that org.
  */
 export async function clawConnectorAddressPasskeyHeaders(

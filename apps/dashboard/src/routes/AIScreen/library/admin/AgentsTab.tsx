@@ -240,7 +240,7 @@ export function AgentsTab({
   };
 
   const promote = useMutation({
-    mutationFn: (slug: string) => promoteAgent(userId, slug),
+    mutationFn: (agent: Agent) => promoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent promoted to global');
       refresh();
@@ -249,7 +249,7 @@ export function AgentsTab({
   });
 
   const demote = useMutation({
-    mutationFn: (slug: string) => demoteAgent(userId, slug),
+    mutationFn: (agent: Agent) => demoteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent demoted');
       refresh();
@@ -258,7 +258,7 @@ export function AgentsTab({
   });
 
   const remove = useMutation({
-    mutationFn: (slug: string) => deleteAgent(userId, slug),
+    mutationFn: (agent: Agent) => deleteAgent(userId, agent),
     onSuccess: () => {
       toast.success('Agent deleted');
       setDeleteTarget(null);
@@ -408,7 +408,7 @@ export function AgentsTab({
             {iconAction(
               'Demote',
               <UserArrowDown className='size-4' />,
-              () => demote.mutate(agent.slug),
+              () => demote.mutate(agent),
               { showLabel: true },
             )}
             {slack.byAgentId[agent.id]?.manifestStale &&
@@ -455,7 +455,7 @@ export function AgentsTab({
             {iconAction(
               'Promote',
               <UserArrowUp className='size-4' />,
-              () => promote.mutate(agent.slug),
+              () => promote.mutate(agent),
               { showLabel: true },
             )}
             {slack.byAgentId[agent.id]?.manifestStale &&
@@ -534,7 +534,7 @@ export function AgentsTab({
         danger
         loading={remove.isPending}
         onConfirm={() => {
-          if (deleteTarget) remove.mutate(deleteTarget.slug);
+          if (deleteTarget) remove.mutate(deleteTarget);
         }}
       />
     </div>
