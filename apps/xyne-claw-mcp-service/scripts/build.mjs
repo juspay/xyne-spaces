@@ -1,6 +1,6 @@
 /**
  * Production build into dist/: the service (main.mjs), the reader and each builtin MCP server
- * (servers/<name>.mjs), each one file with its dependencies. The runtime image ships dist/ only.
+ * (servers/<name>.mjs), each one minified file with its dependencies. The runtime image ships dist/ only.
  */
 import { readdirSync } from "node:fs";
 import path from "node:path";
@@ -12,4 +12,4 @@ const servers = readdirSync(path.join(root, "src/servers"))
   .filter((f) => f.endsWith("-server.ts"))
   .map((f) => [`servers/${path.basename(f, ".ts")}`, `src/servers/${f}`]);
 
-await bundleService({ root, entries: { main: "src/main.ts", ...Object.fromEntries(servers) } });
+await bundleService({ root, entries: { main: "src/main.ts", ...Object.fromEntries(servers) }, minify: true });

@@ -1,8 +1,8 @@
 /**
  * The production build of claw-auth, the runtime and the MCP service: each one's scripts/build.mjs
  * calls this with its entries, and esbuild bundles them with their dependencies as ESM into dist/.
- * Nothing is minified and there are no source maps: a stack keeps its function names, and its line
- * is the one in dist/, which the same build of that commit gives again.
+ * There are no source maps. Without `minify` a stack keeps its function names, and its line is the
+ * one in dist/, which the same build of that commit gives again.
  */
 import { spawnSync } from "node:child_process";
 import { cpSync, rmSync } from "node:fs";
@@ -21,13 +21,14 @@ const reader = path.join(shared, "src/reader/main.ts");
  * entries in one process is one instance. `files`: what the code reads next to itself, as
  * { "path under dist/": source }.
  */
-export async function bundleService({ root, entries, external = [], splitting = false, files = {} }) {
+export async function bundleService({ root, entries, external = [], splitting = false, minify = false, files = {} }) {
   const outdir = path.join(root, "dist");
   rmSync(outdir, { recursive: true, force: true });
   const options = {
     absWorkingDir: root,
     outdir,
     bundle: true,
+    minify,
     platform: "node",
     format: "esm",
     target: "node22",

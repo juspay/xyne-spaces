@@ -262,6 +262,7 @@ migrations:
   env:
     NODE_ENV: production
     NODE_OPTIONS: ""
+    TSX: node
     DEFAULT_ADMIN_EMAIL: admin@xyne.ai
     # The Spaces workspace the default org links to. claw-auth has no access to the Spaces database.
     SPACES_DEFAULT_WORKSPACE_ID: ""
@@ -269,7 +270,7 @@ migrations:
     - path: prisma/schema.prisma
       reseed: true
       seeds:
-        - prisma/seed.ts
+        - dist/seed.mjs
   skillsImage:
     registry: ""
     repository: juspay/xyne-spaces-claw
