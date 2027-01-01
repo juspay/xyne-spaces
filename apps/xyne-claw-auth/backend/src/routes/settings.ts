@@ -4,7 +4,7 @@ import { DataPlaneError } from "../lib/data-plane.js";
 import { copyToShared, credentialIntake, dataPlaneStatus, finishConnect, IntakeQuery, SaveCredentialBody, saveBodyError, saveTypedKey, startConnect } from "../lib/model-credential-flows.js";
 import { z } from "zod";
 import crypto from "node:crypto";
-import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, HttpError, publicError } from "../lib/http.js";
 import {
   userProviderCredentialsRepository,
   sharedProviderCredentialRepository,
@@ -26,7 +26,7 @@ import {
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { guard } from "../acl/guard.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { sharesWithOthers, shareTarget } from "../lib/shared-key-share.js";
@@ -410,7 +410,8 @@ router.get("/claude/models", guard({ who: ["user"], check: org.member }), asyncH
     const models = await fetchAnthropicModels({ orgId: cred.vaultScope.org, userId }, cred);
     ok(res, models);
   } catch (err) {
-    throw badRequest(err instanceof Error ? err.message : "Failed to fetch Claude models");
+    log.error("[settings] listing Claude models failed:", err);
+    throw badRequest(publicError(err, "Failed to fetch Claude models"));
   }
 }));
 
@@ -478,17 +479,13 @@ router.post("/provider-credentials/litellm/models", guard({ who: ["user"], check
   if ((req.body as { apiKey?: string } | undefined)?.apiKey) throw badRequest("Save the key first; it is never sent to the server in plain text.");
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "litellm");
   if (!cred?.encryptedKey) throw badRequest("LiteLLM is not configured. Save an API key first.");
-  try {
-    await assertLlmEndpointUsable(await userOrgId(userId), "litellm", cred.baseUrl ?? null);
-  } catch (err) {
-    if (err instanceof LlmEndpointNotApprovedError) throw badRequest(err.message);
-    throw err;
-  }
+  await assertLlmEndpointUsable(await userOrgId(userId), "litellm", cred.baseUrl ?? null);
   try {
     const models = (await listStoredModels({ orgId: cred.vaultScope.org, userId }, "litellm", cred)).sort((a, b) => a.name.localeCompare(b.name));
     ok(res, models);
   } catch (err) {
-    throw new HttpError(502, err instanceof Error ? err.message : "Failed to fetch LiteLLM models");
+    log.error("[settings] listing LiteLLM models failed:", err);
+    throw new HttpError(502, publicError(err, "Failed to fetch LiteLLM models"));
   }
 }));
 

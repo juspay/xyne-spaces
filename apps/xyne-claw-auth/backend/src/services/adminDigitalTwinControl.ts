@@ -120,6 +120,8 @@ async function requireTargetUser(userId: string): Promise<void> {
 export async function adminEnableDigitalTwin(input: {
   userId: string;
   backfill?: AdminBackfillWindowInput | null;
+  /** Called once the change is saved, before its jobs are queued. */
+  onSaved?: () => Promise<void>;
 }): Promise<{ enabledAt: Date; backfillJobIds: string[] }> {
   await requireTargetUser(input.userId);
   const now = new Date();
@@ -128,6 +130,7 @@ export async function adminEnableDigitalTwin(input: {
 
   await cancelDigitalTwinBackfill(input.userId);
   await writeBackfillState(input.userId, state, { digitalTwinEnabled: true, digitalTwinEnabledAt: now });
+  await input.onSaved?.();
 
   await ensureTwinBank();
   await ensureDefaultFiles(TWIN_AGENT_SLUG, input.userId).catch((error) => {
@@ -151,6 +154,7 @@ export async function adminDisableDigitalTwin(userId: string): Promise<{ cancell
 export async function adminStartDigitalTwinBackfill(input: {
   userId: string;
   backfill: AdminBackfillWindowInput;
+  onSaved?: () => Promise<void>;
 }): Promise<{ backfillJobIds: string[] }> {
   const user = await prisma.user.findUnique({
     where: { id: input.userId },
@@ -169,6 +173,7 @@ export async function adminStartDigitalTwinBackfill(input: {
   const state = buildBackfillState(window, new Date());
   await cancelDigitalTwinBackfill(input.userId);
   await writeBackfillState(input.userId, state);
+  await input.onSaved?.();
   await ensureTwinBank();
   return { backfillJobIds: await enqueueBackfillForAllSources(input.userId, window) };
 }

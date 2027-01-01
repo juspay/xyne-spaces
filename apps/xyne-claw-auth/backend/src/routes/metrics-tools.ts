@@ -58,7 +58,7 @@ function sendError(res: Response, tag: string, err: unknown): void {
     ? 400
     : message === "x-user-id header is required" ? 401 : message === "orgId is required" ? 400 : 500;
   if (status === 500) log.error(`[metrics${tag}] error:`, err);
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: status === 500 ? "Internal server error" : message });
 }
 
 const flag = (v: unknown): boolean => v === "1" || v === "true";

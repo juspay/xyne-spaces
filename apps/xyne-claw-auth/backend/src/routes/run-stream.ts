@@ -1,5 +1,6 @@
 import { replyForLog } from "xyne-claw-shared/log-fields";
 import { Router, type Request, type Response } from "express";
+import { publicError } from "../lib/http.js";
 import { normalizeAttachmentBase64 } from "xyne-claw-shared/attachments";
 import { screenUploadFiles } from "../lib/upload-screening.js";
 import { errKind, errMsg } from "../lib/errors.js";
@@ -2094,7 +2095,7 @@ publicRouter.post(
     if (!res.headersSent) {
       res.status(500).json({ success: false, error: "Internal server error" });
     } else if (!res.writableEnded) {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: err instanceof Error ? err.message : "Internal error" })}\n\n`);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: publicError(err, "Internal error") })}\n\n`);
       res.end();
     }
   } finally {
@@ -2148,7 +2149,8 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
     const cancelled = await cancelRun(sessionId, run.userId);
     if (cancelled.status !== 200) {
       const error = typeof cancelled.body["error"] === "string" ? cancelled.body["error"] : undefined;
-      res.status(502).json({ success: false, error: error ?? `Cancel failed: HTTP ${cancelled.status}` });
+      log.error(`[run-stream] cancel failed session=${sessionId}: ${error ?? `HTTP ${cancelled.status}`}`);
+      res.status(502).json({ success: false, error: "Could not stop the run. Try again." });
       return;
     }
 

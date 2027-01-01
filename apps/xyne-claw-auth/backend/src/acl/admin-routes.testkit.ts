@@ -1,6 +1,6 @@
 /**
  * Which routes an org admin or agent admin may use through that role, and which of them ask for the
- * passkey, read from the source: what each route's guard, middleware and handler can reach by name.
+ * passkey and write an audit row, read from the source: what each route's guard, middleware and handler can reach by name.
  * Not read: a function given to an object after its declaration, and what `import("./x.js").then(…)` uses of it.
  * For acl/coverage.test.ts.
  */
@@ -34,6 +34,7 @@ export interface AdminRoute {
   /** How it reaches a role: the names on the way, the last one a role. */
   byRole: Id[] | undefined;
   asks: boolean;
+  audits: boolean;
 }
 
 function sources(dir = SRC): string[] {
@@ -129,9 +130,9 @@ function paths(node: ts.Expression, m: Module, modules: ReadonlyMap<string, Modu
 }
 
 /** Every mounted route that changes something, by the names its guard, middleware and handler reach. */
-export function adminRoutes(roles: readonly Id[], asks: Id, onlySees: readonly Id[], src = SRC): AdminRoute[] {
+export function adminRoutes(roles: readonly Id[], asks: Id, audits: Id, onlySees: readonly Id[], src = SRC): AdminRoute[] {
   const abs = (id: Id) => path.join(src, id);
-  const targets = { roles: new Set(roles.map(abs)), asks: new Set([abs(asks)]), onlySees: new Set(onlySees.map(abs)) };
+  const targets = { roles: new Set(roles.map(abs)), asks: new Set([abs(asks)]), audits: new Set([abs(audits)]), onlySees: new Set(onlySees.map(abs)) };
   const modules = new Map(sources(src).map((file) => [file, read(file)]));
   const home = (id: Id, seen = new Set<Id>()): Id | undefined => {
     const [file = "", name = ""] = id.split("#");
@@ -199,6 +200,6 @@ export function adminRoutes(roles: readonly Id[], asks: Id, onlySees: readonly I
     const above = behind(router);
     if (!above) return [];
     const all = [...ids, ...above];
-    return [{ route: `${path.relative(src, file)} ${verb} ${at}`, verb, path: at, byRole: reach(all, targets.roles, targets.onlySees), asks: !!reach(all, targets.asks) }];
+    return [{ route: `${path.relative(src, file)} ${verb} ${at}`, verb, path: at, byRole: reach(all, targets.roles, targets.onlySees), asks: !!reach(all, targets.asks), audits: !!reach(all, targets.audits) }];
   });
 }

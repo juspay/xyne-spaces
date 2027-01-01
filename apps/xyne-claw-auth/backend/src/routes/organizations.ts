@@ -73,6 +73,20 @@ async function requireListAgrees(orgId: string, requesterId: string, targetUserI
 
 type OrgRole = "OWNER" | "ADMIN" | "MEMBER";
 
+/** One audit row for a change to an org's membership: ids and roles. */
+async function audit(orgId: string, actorUserId: string, targetId: string, granted: boolean, change: "added" | "role" | "agent-admin" | "removed", detail: Record<string, string | boolean>): Promise<void> {
+  await writeAuditLog({
+    orgId,
+    actorUserId,
+    eventType: granted ? "ROLE_GRANTED" : "ROLE_REVOKED",
+    targetId,
+    description: `Org member ${targetId}: ${change} (${Object.entries(detail).map(([k, v]) => `${k} ${v}`).join(", ")})`,
+    metadata: { kind: "orgMember", change, ...detail },
+  });
+}
+
+const RANK: Record<OrgRole, number> = { MEMBER: 0, ADMIN: 1, OWNER: 2 };
+
 /** True if `userId` is a current (non-left) member of `orgId`. */
 export async function isOrgMember(userId: string, orgId: string): Promise<boolean> {
   const member = await prisma.orgMember.findUnique({
@@ -238,14 +252,7 @@ async function addMember(orgId: string, requesterId: string, targetUserId: strin
     update: { role: requestedRole, leftAt: null },
   });
 
-  await writeAuditLog({
-    orgId,
-    actorUserId: requesterId,
-    eventType: "ROLE_GRANTED",
-    targetId: targetUserId,
-    description: `Org member ${targetUserId}: added (role ${requestedRole})`,
-    metadata: { kind: "orgMember", change: "added", role: requestedRole },
-  });
+  await audit(orgId, requesterId, targetUserId, true, "added", { role: requestedRole });
   log.info(`[organizations] user ${targetUserId} added to org ${orgId} as ${requestedRole} by ${requesterId}`);
   return member;
 }
@@ -401,6 +408,7 @@ router.patch("/:id/members/:userId", guard({ who: ["user"], params: { id: org.ow
     data: { role },
   });
 
+  if (role !== existing.role) await audit(orgId, requesterId, targetUserId, RANK[role] > RANK[existing.role as OrgRole], "role", { from: existing.role, to: role });
   log.info(`[organizations] role of ${targetUserId} in org ${orgId} set to ${role} by ${requesterId}`);
   ok(res, member);
 }));
@@ -426,7 +434,7 @@ router.put("/:id/members/:userId/agent-admin", guard({ who: ["user"], params: { 
   const targetUserId = await resolveCanonicalUserIdOrSelf(req.params["userId"] as string);
   const target = await prisma.orgMember.findUnique({
     where: { userId_orgId: { userId: targetUserId, orgId } },
-    select: { leftAt: true },
+    select: { leftAt: true, agentAdmin: true },
   });
   if (!target || target.leftAt !== null) {
     throw notFound("Member not found in this organization");
@@ -436,6 +444,7 @@ router.put("/:id/members/:userId/agent-admin", guard({ who: ["user"], params: { 
     where: { userId_orgId: { userId: targetUserId, orgId } },
     data: { agentAdmin },
   });
+  if (agentAdmin !== target.agentAdmin) await audit(orgId, requesterId, targetUserId, agentAdmin, "agent-admin", { agentAdmin });
   log.info(`[organizations] agent admin of ${targetUserId} in org ${orgId} set to ${agentAdmin} by ${requesterId}`);
   ok(res, member);
 }));
@@ -491,6 +500,7 @@ router.delete("/:id/members/:userId", guard({ who: ["user"], params: { id: org.o
     data: { leftAt: new Date(), agentAdmin: false },
   });
 
+  await audit(orgId, requesterId, targetUserId, false, "removed", { role: target.role });
   log.info(`[organizations] ${targetUserId} removed from org ${orgId} by ${requesterId}`);
   ok(res);
 }));

@@ -103,12 +103,14 @@ describe("admin Digital Twin lifecycle controls", () => {
   });
 
   it("enable only writes Digital Twin lifecycle columns and queues all selected sources", async () => {
+    const onSaved = vi.fn(async () => { expect(mocks.enqueueBackfill).not.toHaveBeenCalled(); });
     await expect(adminEnableDigitalTwin({
       userId: "user-1",
       backfill: {
         from: "2026-05-15T00:00:00.000Z",
         to: "2026-08-15T00:00:00.000Z",
       },
+      onSaved,
     })).resolves.toMatchObject({
       backfillJobIds: ["job-messages", "job-calls", "job-canvases"],
     });
@@ -121,6 +123,7 @@ describe("admin Digital Twin lifecycle controls", () => {
     ]);
     expect(mocks.ensureDefaultFiles).toHaveBeenCalledWith("digital-twin", "user-1");
     expect(mocks.enqueueBackfill).toHaveBeenCalledTimes(3);
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("summarizes list-row progress without exposing the raw state", () => {

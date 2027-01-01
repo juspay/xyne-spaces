@@ -7,6 +7,7 @@
  *
  * Optional auth envs mirror routes/agents.ts configure-webhook:
  *   SPACES_USER_TOKEN / SPACES_SESSION_ID / SPACES_WORKSPACE_ID
+ * The token and the session id are read from the environment only.
  */
 import { PrismaClient } from "@prisma/client";
 import { CONFIG } from "../src/config.js";
@@ -32,12 +33,12 @@ function authHeaders(userToken: string, sessionId?: string, workspaceId?: string
 
 async function main(): Promise<void> {
   const dryRun = process.argv.includes("--dry-run");
-  const userToken = arg("--user-token") ?? process.env["SPACES_USER_TOKEN"];
-  const sessionId = arg("--session-id") ?? process.env["SPACES_SESSION_ID"];
+  const userToken = process.env["SPACES_USER_TOKEN"];
+  const sessionId = process.env["SPACES_SESSION_ID"];
   const workspaceId = arg("--workspace-id") ?? process.env["SPACES_WORKSPACE_ID"];
 
   if (!dryRun && !userToken) {
-    throw new Error("SPACES_USER_TOKEN (or --user-token=...) is required unless --dry-run is set");
+    throw new Error("SPACES_USER_TOKEN is required unless --dry-run is set");
   }
 
   const agents = await prisma.agent.findMany({

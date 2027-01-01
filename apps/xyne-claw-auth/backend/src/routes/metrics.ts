@@ -77,7 +77,7 @@ function sendError(res: Response, tag: string, err: unknown): void {
   const message = err instanceof Error ? err.message : "Internal server error";
   const status = message === "x-user-id header is required" ? 401 : message === "orgId is required" ? 400 : 500;
   if (status === 500) log.error(`[metrics${tag}] error:`, err);
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: status === 500 ? "Internal server error" : message });
 }
 
 const summaryBlock = (w: AnalyticsWindow) => cachedMetric({ endpoint: KEY.summary, window: w }, METRIC_TTL.current, () => fetchRunSummary(w));

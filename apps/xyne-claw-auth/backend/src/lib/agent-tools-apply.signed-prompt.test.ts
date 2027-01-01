@@ -1,7 +1,7 @@
 /** A prompt an approved agent tool changes is put with the approver's signature over the call. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const m = vi.hoisted(() => ({ storeText: vi.fn(), update: vi.fn(async () => ({})) }));
+const m = vi.hoisted(() => ({ storeText: vi.fn(), update: vi.fn(async () => ({})), audit: vi.fn(async () => undefined) }));
 
 vi.mock("../db.js", () => ({ prisma: { user: { findUnique: async () => ({ orgId: "org-1" }) } } }));
 vi.mock("../config.js", () => ({ CONFIG: {} }));
@@ -12,8 +12,10 @@ vi.mock("../repositories/index.js", () => ({
     update: m.update,
   },
   agentShareRepository: { findByAgentAndUser: async () => null },
+  subagentDefinitionRepository: { findByName: async () => ({ id: "sub-1", orgId: "org-1", createdByUserId: "user-1" }), update: async () => ({}) },
+  subagentShareRepository: { findBySubagentAndUser: async () => null },
 }));
-vi.mock("./audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
+vi.mock("./audit.js", () => ({ writeAuditLog: m.audit }));
 vi.mock("./data-plane.js", () => {
   class DataPlaneError extends Error {
     constructor(readonly status: number, readonly reason: string) { super(reason); }
@@ -50,5 +52,16 @@ describe("update-agent", () => {
     expect(await applyAgentToolAction("update-agent", params, "user-1")).toMatchObject({ ok: false, reason: "device-unknown" });
     refuse(503, "vault unavailable");
     expect(await applyAgentToolAction("update-agent", params, "user-1")).not.toHaveProperty("reason");
+  });
+});
+
+describe("update-subagent", () => {
+  it("writes the same audit row as the subagent's page, marked as from a card", async () => {
+    m.audit.mockClear();
+    expect(await applyAgentToolAction("update-subagent", { name: "reviewer", description: "Reviews plans" }, "user-1")).toMatchObject({ ok: true });
+    expect(m.audit.mock.calls).toEqual([[{
+      orgId: "org-1", actorUserId: "user-1", eventType: "SUBAGENT_UPDATED", targetId: "sub-1", description: "Subagent sub-1: update description",
+      metadata: { kind: "subagent", action: "update", card: true, changed: ["description"] },
+    }]]);
   });
 });

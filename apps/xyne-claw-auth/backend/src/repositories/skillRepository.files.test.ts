@@ -36,3 +36,8 @@ it("saves the files when the data plane refuses the deletion, and fails on anyth
   m.deleteTexts.mockRejectedValueOnce(new DataPlaneError(503, "down"));
   await expect(skillRepository.replaceFiles(actor, skill, keepA)).rejects.toThrow("down");
 });
+
+it("refuses two files with the same path", async () => {
+  await expect(skillRepository.replaceFiles(actor, skill, [...keepA, ...keepA])).rejects.toMatchObject({ status: 400 });
+  expect(m.saved).not.toHaveBeenCalled();
+});

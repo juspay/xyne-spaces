@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NextFunction, Request, Response } from "express";
-import { asyncHandler, ok, errMsg, HttpError, badRequest, unauthorized, forbidden, notFound, conflict, errorMiddleware } from "./http.js";
+import { asyncHandler, ok, errMsg, HttpError, badRequest, unauthorized, forbidden, notFound, conflict, errorMiddleware, publicError } from "./http.js";
 
 function mockRes(): Response & { _status?: number; _json?: unknown } {
   const res = {} as Response & { _status?: number; _json?: unknown };
@@ -110,6 +110,28 @@ describe("errorMiddleware", () => {
     errorMiddleware(new Error("late"), {} as Request, res, next as NextFunction);
     expect(next).toHaveBeenCalledOnce();
     expect(res.json).not.toHaveBeenCalled();
+  });
+});
+
+describe("publicError", () => {
+  it("answers with a refusal's own text", () => {
+    expect(publicError(badRequest("pick a model"))).toBe("pick a model");
+    expect(publicError(new HttpError(502, "The gateway rejected this key (401)."))).toBe("The gateway rejected this key (401).");
+    const refused = Object.assign(new Error("data plane /v1/x 409: text-changed"), { name: "DataPlaneError", status: 409, reason: "text-changed" });
+    expect(publicError(refused)).toBe("text-changed");
+  });
+  it("leaves an answer that asks for the admin's passkey as it is", () => {
+    const ask = { action: "org-member-remove", target: "user-2", role: "org-admin", names: { "user-2": "Two" } };
+    const err = new HttpError(403, "admin-passkey-required", undefined, ask);
+    expect(publicError(err, "Something failed")).toBe("admin-passkey-required");
+    const res = mockRes();
+    errorMiddleware(err, {} as Request, res, vi.fn() as NextFunction);
+    expect([res._status, res._json]).toEqual([403, { success: false, error: "admin-passkey-required", ...ask }]);
+  });
+  it("answers any other failure with the fallback", () => {
+    expect(publicError(new Error("connect ECONNREFUSED 10.0.0.1:5432"))).toBe("Internal server error");
+    expect(publicError(new Error("boom"), "Upload failed")).toBe("Upload failed");
+    expect(publicError(undefined)).toBe("Internal server error");
   });
 });
 

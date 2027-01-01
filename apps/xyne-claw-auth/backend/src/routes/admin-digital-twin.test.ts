@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   enable: vi.fn(),
   disable: vi.fn(),
   backfill: vi.fn(),
+  audit: vi.fn(),
 }));
+
+vi.mock("../lib/audit.js", () => ({ writeAuditLog: mocks.audit }));
 
 vi.mock("../db.js", () => ({
   prisma: {
@@ -35,11 +38,12 @@ vi.mock("../services/adminDigitalTwinControl.js", () => ({
   adminEnableDigitalTwin: mocks.enable,
   adminDisableDigitalTwin: mocks.disable,
   adminStartDigitalTwinBackfill: mocks.backfill,
+  parseAdminBackfillWindow: () => ({}),
   summarizeAdminBackfill: () => ({ status: "not_started" }),
 }));
 
 // Every change here asks for it: admin-passkey.routes.test.ts.
-vi.mock("../lib/admin-passkey.js", () => ({ requireAdminPasskey: vi.fn(async () => undefined) }));
+vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: async () => undefined }));
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
@@ -56,7 +60,10 @@ describe("admin Digital Twin router security", () => {
       where.orgId === "org-1" && ["user-1", "user-2"].includes(where.id) ? { id: where.id } : null);
     mocks.userCount.mockResolvedValue(0);
     mocks.organizationFindMany.mockResolvedValue([]);
-    mocks.enable.mockResolvedValue({ enabledAt: new Date("2026-08-15T00:00:00.000Z"), backfillJobIds: [] });
+    // The service saves the change, then queues its jobs.
+    const saved = (result: object) => async ({ onSaved }: { onSaved?: () => Promise<void> }) => (await onSaved?.(), result);
+    mocks.enable.mockImplementation(saved({ enabledAt: new Date("2026-08-15T00:00:00.000Z"), backfillJobIds: [] }));
+    mocks.backfill.mockImplementation(saved({ backfillJobIds: [] }));
     mocks.disable.mockResolvedValue({ cancelledJobs: 0 });
   });
 
@@ -138,7 +145,7 @@ describe("admin Digital Twin router security", () => {
 
     expect(status).not.toHaveBeenCalled();
     expect(mocks.enable).toHaveBeenCalledOnce();
-    expect(mocks.enable).toHaveBeenCalledWith({ userId: "user-2", backfill: null });
+    expect(mocks.enable).toHaveBeenCalledWith({ userId: "user-2", backfill: null, onSaved: expect.any(Function) });
   });
 
   it("answers 409 to a backfill while memory curation is paused, and still enables without one", () => {
@@ -219,5 +226,56 @@ describe("admin Digital Twin router security", () => {
 
     expect(mocks.disable).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalled();
+  });
+
+  const window = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
+  async function change(action: string, userId: string, body: unknown = {}): Promise<void> {
+    const handler = layers.find((candidate) => candidate.route?.path === `/users/:userId/${action}`)?.route?.stack.at(-1)?.handle;
+    await handler!(
+      { params: { userId }, headers: { "x-user-id": "admin-1", "x-org-id": "org-1" }, body } as unknown as Request,
+      responseProbe().response,
+      vi.fn(),
+    );
+  }
+
+  it.each([
+    ["enable", { backfill: window }, window],
+    ["disable", {}, {}],
+    ["backfill", { backfill: window }, window],
+  ])("records %s with the admin and the person", async (action, body, dates) => {
+    await change(action, "user-1", body);
+    expect(mocks.audit).toHaveBeenCalledOnce();
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: "admin-1",
+      eventType: "AGENT_CONFIG_UPDATED",
+      targetId: "user-1",
+      metadata: { kind: "digitalTwin", action, ...dates },
+    }));
+  });
+
+  it("records nothing when the change is refused", async () => {
+    await change("disable", "user-elsewhere");
+    mocks.enable.mockRejectedValueOnce(new Error("no"));
+    await change("enable", "user-1");
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  async function changeList(body: { change: string; userIds: string[]; backfill?: unknown }): Promise<void> {
+    mocks.userFindMany.mockResolvedValue(body.userIds.map((id) => ({ id, name: id, digitalTwinEnabled: body.change !== "enable" })));
+    const handler = layers.find((candidate) => candidate.route?.path === "/users/list")?.route?.stack.at(-1)?.handle;
+    await handler!({ params: {}, headers: { "x-user-id": "admin-1", "x-org-id": "org-1" }, body } as unknown as Request, responseProbe().response, vi.fn());
+  }
+
+  it.each([
+    ["enable", undefined, {}],
+    ["disable", undefined, {}],
+    ["backfill", window, window],
+  ])("records %s of a list once per person, only for those it worked for", async (action, backfill, dates) => {
+    const service = { enable: mocks.enable, disable: mocks.disable, backfill: mocks.backfill }[action]!;
+    service.mockRejectedValueOnce(new Error("no"));
+    await changeList({ change: action, userIds: ["user-1", "user-2", "user-3"], backfill });
+    expect(mocks.audit.mock.calls.map(([row]) => [row.actorUserId, row.targetId, row.metadata])).toEqual(
+      ["user-2", "user-3"].map((id) => ["admin-1", id, { kind: "digitalTwin", action, ...dates }]),
+    );
   });
 });

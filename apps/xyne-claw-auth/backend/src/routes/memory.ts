@@ -688,8 +688,8 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], pa
   } catch (err) {
     const message = errMsg(err);
     logger.error("[memory] POST retention-sweep failed", { err: message });
-    res.status(message.startsWith("Refusing") || message.includes("disabled") || message.includes("not opted in") ? 400 : 500)
-      .json({ success: false, error: message });
+    const refused = message.startsWith("Refusing") || message.includes("disabled") || message.includes("not opted in");
+    res.status(refused ? 400 : 500).json({ success: false, error: refused ? message : "Internal server error" });
   }
 });
 
