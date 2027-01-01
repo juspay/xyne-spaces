@@ -32,6 +32,82 @@ impl TableName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The name of table `table` in PostgreSQL schema `schema`: bare in
+    /// `public` (`tickets`), `schema.table` elsewhere
+    /// (`billing.invoices`), and both double-quoted as SQL quotes them
+    /// when either holds a `.` or a `"` (`"public"."a.b"`). No two
+    /// tables share a name: a quoted name starts with `"`, which the
+    /// others never hold, and a bare name has no dot where
+    /// `schema.table` has one. [`TableName::source`] is its inverse.
+    pub fn of(schema: &str, table: &str) -> TableName {
+        let plain = |name: &str| !name.contains(['.', '"']);
+        let name = if !plain(schema) || !plain(table) {
+            format!("{}.{}", quote_ident(schema), quote_ident(table))
+        } else if schema == "public" {
+            table.to_owned()
+        } else {
+            format!("{schema}.{table}")
+        };
+        TableName::from(name)
+    }
+
+    /// The PostgreSQL schema and table this name stands for: the exact
+    /// inverse of [`TableName::of`].
+    ///
+    /// - `tickets` → (`public`, `tickets`)
+    /// - `billing.invoices` → (`billing`, `invoices`)
+    /// - `"public"."a.b"` → (`public`, `a.b`)
+    ///
+    /// A name built by hand rather than by [`TableName::of`] still gets an
+    /// answer: unquoted, it splits at the first dot (`a.b.c` → (`a`, `b.c`));
+    /// starting with a quote it never closes, it is a bare name in `public`.
+    pub fn source(&self) -> (Cow<'_, str>, Cow<'_, str>) {
+        if let Some((schema, table)) = unquoted_pair(&self.0) {
+            return (Cow::Owned(schema), Cow::Owned(table));
+        }
+        match self.0.split_once('.') {
+            Some((schema, table)) if !self.0.starts_with('"') => {
+                (Cow::Borrowed(schema), Cow::Borrowed(table))
+            }
+            _ => (Cow::Borrowed("public"), Cow::Borrowed(&self.0)),
+        }
+    }
+}
+
+/// `name` double-quoted, with each `"` in it doubled: an SQL identifier,
+/// and each part of a [`TableName`] that needs quoting. The one quoting
+/// rule, so table names and the SQL built from them always agree.
+pub fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The schema and table of a name of the form `"schema"."table"`.
+fn unquoted_pair(name: &str) -> Option<(String, String)> {
+    let (schema, rest) = unquoted(name)?;
+    let (table, rest) = unquoted(rest.strip_prefix('.')?)?;
+    rest.is_empty().then_some((schema, table))
+}
+
+/// The identifier a double-quoted `text` starts with, and what follows
+/// its closing quote.
+fn unquoted(text: &str) -> Option<(String, &str)> {
+    let mut chars = text.strip_prefix('"')?.char_indices();
+    let mut name = String::new();
+    while let Some((index, c)) = chars.next() {
+        if c != '"' {
+            name.push(c);
+            continue;
+        }
+        let after = &text[index + 2..];
+        if after.starts_with('"') {
+            name.push('"');
+            chars.next();
+        } else {
+            return Some((name, after));
+        }
+    }
+    None
 }
 
 impl From<&str> for TableName {
@@ -238,6 +314,15 @@ pub struct DbColumn {
     pub table: TableName,
     pub name: ColumnName,
     pub r#type: ValueType,
+    /// The OID of the column's type at the source, its base type for a
+    /// domain; 0 when the column was declared by hand.
+    pub type_oid: u32,
+    /// For an array column, the OID of its element type; 0 otherwise or
+    /// when it is not known.
+    pub element_oid: u32,
+    /// Whether the column's declared type is a domain. Postgres reports its
+    /// base type in a result description, matching `type_oid` above.
+    pub is_domain: bool,
 }
 
 /// A table: its name, its columns resolvable by name, and the names of the
@@ -333,6 +418,7 @@ fn json_string(out: &mut Vec<u8>, text: &str) {
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     tables: HashMap<TableName, DbTable>,
+    money_scale: u8,
 }
 
 impl Catalog {
@@ -343,12 +429,32 @@ impl Catalog {
                 .into_iter()
                 .map(|table| (table.name.clone(), table))
                 .collect(),
+            money_scale: 2,
         }
+    }
+
+    /// The `lc_monetary` fraction digits of the source database.
+    pub fn money_scale(&self) -> u8 {
+        self.money_scale
+    }
+
+    /// This catalog with the source's money scale.
+    pub fn with_money_scale(mut self, scale: u8) -> Self {
+        self.money_scale = scale;
+        self
     }
 
     /// The schema of table `name`, if the catalog contains it.
     pub fn table(&self, name: &str) -> Option<&DbTable> {
         self.tables.get(name)
+    }
+
+    /// The table PostgreSQL knows as `table` in schema `schema`, if the
+    /// catalog contains it: for a caller that has the two apart, such as
+    /// the change feed or a client naming tables by schema and table,
+    /// and never needs [`TableName::of`]'s single-string form.
+    pub fn table_by_source(&self, schema: &str, table: &str) -> Option<&DbTable> {
+        self.tables.get(TableName::of(schema, table).as_str())
     }
 
     /// Every table, in no particular order.
@@ -364,7 +470,28 @@ impl DbColumn {
             table: TableName::from(""),
             name: name.into(),
             r#type,
+            type_oid: 0,
+            element_oid: 0,
+            is_domain: false,
         }
+    }
+
+    /// This column with its source type's OID.
+    pub fn with_type_oid(mut self, type_oid: u32) -> Self {
+        self.type_oid = type_oid;
+        self
+    }
+
+    /// This column with its array element type's OID.
+    pub fn with_element_oid(mut self, element_oid: u32) -> Self {
+        self.element_oid = element_oid;
+        self
+    }
+
+    /// This column flagged as a domain over its base type.
+    pub fn with_is_domain(mut self, is_domain: bool) -> Self {
+        self.is_domain = is_domain;
+        self
     }
 }
 
@@ -482,6 +609,60 @@ impl DbTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plain names keep today's form, a dot or quote in either part
+    /// quotes both, no two sources share a name, and each name reads
+    /// back as its source.
+    #[test]
+    fn a_table_name_is_unique_per_source_and_reads_back() {
+        let cases = [
+            ("public", "tickets", "tickets"),
+            ("billing", "invoices", "billing.invoices"),
+            ("public", "a.b", "\"public\".\"a.b\""),
+            ("a", "b", "a.b"),
+            ("a.b", "x", "\"a.b\".\"x\""),
+            ("public", "say\"hi", "\"public\".\"say\"\"hi\""),
+            ("we\"ird", "t.x", "\"we\"\"ird\".\"t.x\""),
+            ("Billing", "Invoices", "Billing.Invoices"),
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for (schema, table, name) in cases {
+            let made = TableName::of(schema, table);
+            assert_eq!(made.as_str(), name);
+            assert!(seen.insert(made.clone()), "{name} made twice");
+            let (back_schema, back_table) = made.source();
+            assert_eq!((&*back_schema, &*back_table), (schema, table), "{name}");
+        }
+        assert_eq!(
+            TableName::from("\"open").source(),
+            ("public".into(), "\"open".into())
+        );
+    }
+
+    /// The catalog finds a table by its schema and table apart, dots
+    /// included, and does not confuse `public."a.b"` with `a.b`.
+    #[test]
+    fn the_catalog_finds_a_table_by_its_source() {
+        let table =
+            |name: TableName| DbTable::new(name, ["id"], vec![DbColumn::new("id", ValueType::Int)]);
+        let catalog = Catalog::new([
+            table(TableName::of("public", "a.b")),
+            table(TableName::of("a", "b")),
+        ]);
+        assert_eq!(
+            catalog
+                .table_by_source("public", "a.b")
+                .unwrap()
+                .name
+                .as_str(),
+            "\"public\".\"a.b\""
+        );
+        assert_eq!(
+            catalog.table_by_source("a", "b").unwrap().name.as_str(),
+            "a.b"
+        );
+        assert!(catalog.table_by_source("public", "b").is_none());
+    }
 
     /// A table's log line names its key and lists every column with its
     /// type, the key first and the rest by name.

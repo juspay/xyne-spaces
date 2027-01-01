@@ -1028,7 +1028,9 @@ fn user_of(headers: &HeaderMap) -> String {
         .to_owned()
 }
 
-/// `POST /query`: `["transform", [{id, name, args}]]` to `["transformed", [{id, name, ast}]]`.
+/// `POST /query`: `["transform", [{id, name, args}]]` to a `QueryResponse` of
+/// `{id, name, ast}` per query, naming the user the token is: the `userID`
+/// the sync server admits the connection by.
 async fn transform(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -1062,7 +1064,7 @@ async fn transform(
             }
         }
     }
-    AxumJson(json!(["transformed", out]))
+    AxumJson(json!({"kind": "QueryResponse", "queries": out, "userID": user}))
 }
 
 /// `POST /push`: run the mutations, record the ids, answer a `MutateResponse`.
@@ -1744,8 +1746,8 @@ impl Conn {
         counter: u64,
         owed_from_ns: Option<u64>,
     ) -> Result<Arc<Conn>, String> {
-        let client_id = format!("lc-{counter}-{}", &name);
-        let group_id = format!("lg-{counter}-{}", &name);
+        let client_id = format!("lc-{counter}-{name}");
+        let group_id = format!("lg-{counter}-{name}");
         let patch = profile.patch(&shared.world);
         let wanted: HashSet<String> = patch
             .iter()
@@ -1902,14 +1904,11 @@ impl Conn {
                     .push(format!("transformError: {}", preview(&body.to_string())));
                 self.changed.notify_waiters();
             }
-            "pushResponse" => {
-                if body.get("error").is_some() {
-                    self.errors
-                        .lock()
-                        .unwrap()
-                        .push(format!("pushResponse: {}", preview(&body.to_string())));
-                }
-            }
+            "pushResponse" if body.get("error").is_some() => self
+                .errors
+                .lock()
+                .unwrap()
+                .push(format!("pushResponse: {}", preview(&body.to_string()))),
             _ => {}
         }
     }
@@ -2625,11 +2624,12 @@ async fn server_stats(http: &reqwest::Client, base: &str, reset: bool) -> Option
     } else {
         format!("{base}/stats")
     };
-    let mut request = http.get(url).timeout(Duration::from_secs(5));
-    if let Ok(token) = std::env::var("STREAMGRES_ADMIN_TOKEN") {
-        request = request.bearer_auth(token);
-    }
-    let response = request.send().await.ok()?;
+    let response = http
+        .get(url)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
     response.json().await.ok()
 }
 

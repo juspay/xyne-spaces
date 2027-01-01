@@ -23,10 +23,12 @@
 
 pub mod frame;
 pub mod ids;
+pub mod numeric;
 pub mod position;
 pub mod query;
 pub mod row;
 pub mod schema;
+pub mod time;
 pub mod value;
 
 pub use frame::{DataFrameKey, DataFrameOperation, DataFrameRow};
@@ -34,9 +36,11 @@ pub use ids::{IdMap, IdSet};
 pub use position::{Lsn, Snapshot};
 pub use query::{
     ComparisonOperator, Condition, DeleteQuery, Disjunct, Driver, InsertQuery, Join,
-    MultiTableReadQuery, Order, OrderBy, PageRead, SingleTableReadQuery, SubId, UpdateQuery, Where,
-    WriteQuery,
+    MultiTableReadQuery, Order, OrderBy, PageRead, QueryShape, SingleTableReadQuery, SubId,
+    UpdateQuery, Where, WriteQuery,
 };
+pub use numeric::Numeric;
 pub use row::{RowData, RowSchema};
 pub use schema::{Catalog, ColumnName, DbColumn, DbTable, PutPlan, TableName};
-pub use value::{SharedSet, Value, ValueType};
+pub use time::{Day, Time, Timestamp};
+pub use value::{Capability, JsonText, Raw, SharedSet, Value, ValueType, supports};

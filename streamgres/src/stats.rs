@@ -333,9 +333,21 @@ pub struct Stats {
     pub connections_closed_by_client: AtomicU64,
     pub connections_closed_by_error: AtomicU64,
     pub connections_closed_by_server: AtomicU64,
+    /// Connections closed because their credentials stopped holding while
+    /// they were open, or could not be checked for the whole grace.
+    pub connections_closed_by_revalidation: AtomicU64,
+    /// Checks of open connections' credentials, by the query endpoint's
+    /// answer; `unknown` is no answer, or one that is no verdict.
+    pub revalidations_ok: AtomicU64,
+    pub revalidations_refused: AtomicU64,
+    pub revalidations_unknown: AtomicU64,
     /// Connections refused because the client's schema names what the
     /// server cannot serve (`SchemaVersionNotSupported`).
     pub connections_refused_schema: AtomicU64,
+    /// Connections refused because the application server did not vouch
+    /// for the user they claim, or their client group belongs to another
+    /// user (`Unauthorized`).
+    pub connections_refused_user: AtomicU64,
     /// Connections by what they were owed since their cookie: nothing
     /// (the cookie was the group's version), the group's whole state (no
     /// cookie, the group under way), the logged pokes after an older
@@ -507,7 +519,12 @@ impl Stats {
             connections_closed_by_client: AtomicU64::new(0),
             connections_closed_by_error: AtomicU64::new(0),
             connections_closed_by_server: AtomicU64::new(0),
+            connections_closed_by_revalidation: AtomicU64::new(0),
+            revalidations_ok: AtomicU64::new(0),
+            revalidations_refused: AtomicU64::new(0),
+            revalidations_unknown: AtomicU64::new(0),
             connections_refused_schema: AtomicU64::new(0),
+            connections_refused_user: AtomicU64::new(0),
             connects_current: AtomicU64::new(0),
             connects_from_state: AtomicU64::new(0),
             connects_from_log: AtomicU64::new(0),
@@ -825,8 +842,19 @@ impl Stats {
                 load(&self.connections_closed_by_server),
             ),
             (
+                "connections_closed_by_revalidation",
+                load(&self.connections_closed_by_revalidation),
+            ),
+            ("revalidations_ok", load(&self.revalidations_ok)),
+            ("revalidations_refused", load(&self.revalidations_refused)),
+            ("revalidations_unknown", load(&self.revalidations_unknown)),
+            (
                 "connections_refused_schema",
                 load(&self.connections_refused_schema),
+            ),
+            (
+                "connections_refused_user",
+                load(&self.connections_refused_user),
             ),
             ("connects_current", load(&self.connects_current)),
             ("connects_from_state", load(&self.connects_from_state)),
@@ -1139,7 +1167,7 @@ impl Stats {
                     "name": name,
                     "table": entry.table,
                     "rows": entry.rows,
-                    "percent_of_limit": if limit == 0 { 0 } else { entry.rows.saturating_mul(100) / limit },
+                    "percent_of_limit": entry.rows.saturating_mul(100).checked_div(limit).unwrap_or(0),
                     "count": entry.count,
                     "last_ms": entry.last_ms,
                 })
@@ -1181,6 +1209,7 @@ impl Stats {
                 "page_lookups": engine.ivm.page_lookups,
                 "row_reads": engine.ivm.row_reads,
                 "snapshots_shared": engine.ivm.snapshots_shared,
+                "donors_shared": engine.ivm.donors_shared,
                 "reads_issued": engine.sync.reads_issued,
                 "reads_landed": engine.sync.reads_landed,
                 "reads_refused": engine.sync.reads_refused,
@@ -1385,6 +1414,7 @@ impl Stats {
             ("reads_landed_total", engine.sync.reads_landed),
             ("reads_refused_total", engine.sync.reads_refused),
             ("reads_shared_total", engine.ivm.snapshots_shared),
+            ("reads_shared_from_donors_total", engine.ivm.donors_shared),
             ("window_refills_total", engine.ivm.window_refills),
             ("page_rows_rejected_total", engine.ivm.window_rejections),
             ("pages_capped_total", engine.ivm.window_capped),
@@ -1709,9 +1739,19 @@ fn counter_name(name: &str, prefix: &str) -> (String, Vec<(&'static str, String)
         "connections_closed_by_server" => {
             ("connections", &[("event", "closed"), ("reason", "server")])
         }
+        "connections_closed_by_revalidation" => {
+            ("connections", &[("event", "closed"), ("reason", "revalidation")])
+        }
+        "revalidations_ok" => ("revalidations", &[("result", "ok")]),
+        "revalidations_refused" => ("revalidations", &[("result", "refused")]),
+        "revalidations_unknown" => ("revalidations", &[("result", "unknown")]),
         "connections_refused_schema" => (
             "connections",
             &[("event", "refused"), ("reason", "client_schema")],
+        ),
+        "connections_refused_user" => (
+            "connections",
+            &[("event", "refused"), ("reason", "user")],
         ),
         "connects_current" => ("connects", &[("owed", "nothing")]),
         "connects_from_state" => ("connects", &[("owed", "state")]),
@@ -1773,7 +1813,12 @@ fn measure_help(name: &str) -> &'static str {
         | "connections_closed_by_client"
         | "connections_closed_by_error"
         | "connections_closed_by_server"
-        | "connections_refused_schema" => "client connections by event and reason",
+        | "connections_closed_by_revalidation"
+        | "connections_refused_schema"
+        | "connections_refused_user" => "client connections by event and reason",
+        "revalidations_ok" | "revalidations_refused" | "revalidations_unknown" => {
+            "checks of open connections' credentials, by the query endpoint's answer"
+        }
         "connects_current" | "connects_from_state" | "connects_from_log" | "connects_reset" => {
             "connections by what they were owed since their cookie: nothing, the group's state, its logged pokes, or told to start over"
         }
@@ -1842,7 +1887,7 @@ mod tests {
         assert_eq!(bucket_of(5), 10);
         assert_eq!(bucket_of(7), 12);
         assert_eq!(bucket_of(8), 13);
-        let used = |index: usize| (index - 1) / 4 >= 2 || (index - 1) % 4 == 0;
+        let used = |index: usize| (index - 1) / 4 >= 2 || (index - 1).is_multiple_of(4);
         let mut previous = 0;
         for index in (1..BUCKETS).filter(|index| used(*index)) {
             assert!(lower_bound(index) > previous, "at {index}");

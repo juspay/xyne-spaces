@@ -29,8 +29,10 @@ use crate::model::{
 ///   it yet.
 /// - `ColumnAdded`: `column` joined `table`; `value` is what every row
 ///   the database already had holds for it (its default, or `NULL`), and
-///   `schema` the table's row layout with the column in it, so rewritten
-///   rows share one layout with the rows that arrive from now on.
+///   `schema` the table's row layout with the column in it. When a
+///   migration adds several columns, `schema` has the ones up to this
+///   change and none of those still to come; the last one's is the layout
+///   the rows that arrive from now on share.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SchemaChange {
     TableAdded {
@@ -67,6 +69,46 @@ impl fmt::Display for SchemaChange {
             ),
         }
     }
+}
+
+/// What a migration's changes add to one table: its columns with the
+/// value every row the database already had holds for each, and `schema`,
+/// the row layout with all of them in it.
+pub struct Widening<'a> {
+    pub table: &'a TableName,
+    pub schema: &'a Arc<RowSchema>,
+    pub added: Vec<(ColumnName, Value)>,
+}
+
+/// The columns `changes` add, gathered per table, so that a table's rows
+/// are laid out again once however many columns it gained. A table that
+/// gained none is not in it.
+pub fn widenings(changes: &[SchemaChange]) -> Vec<Widening<'_>> {
+    let mut widenings: Vec<Widening<'_>> = Vec::new();
+    for change in changes {
+        let SchemaChange::ColumnAdded {
+            table,
+            column,
+            value,
+            schema,
+        } = change
+        else {
+            continue;
+        };
+        let added = (column.name.clone(), value.clone());
+        match widenings.iter_mut().find(|held| held.table == table) {
+            Some(held) => {
+                held.schema = schema;
+                held.added.push(added);
+            }
+            None => widenings.push(Widening {
+                table,
+                schema,
+                added: vec![added],
+            }),
+        }
+    }
+    widenings
 }
 
 /// `image` laid out on `schema` with the `added` columns it lacks given
@@ -217,14 +259,16 @@ pub trait Engine {
     /// asked for.
     fn requests(&mut self) -> Vec<Fetch>;
 
-    /// A migration grew the schema: a table the engine may see rows of
-    /// from now on (nothing to do for it, its frame is made on first use),
-    /// or a column added to a table, which every row the engine holds of
-    /// that table gets with the value the database gave the existing rows,
-    /// and every row that enters later without it gets on entry. No delta
-    /// comes of it: what the clients hold is theirs on their own schema.
-    fn alter(&mut self, change: &SchemaChange) {
-        let _ = change;
+    /// A migration grew the schema by `changes`, in order: a table the
+    /// engine may see rows of from now on (nothing to do for it, its frame
+    /// is made on first use), or a column added to a table, which every row
+    /// the engine holds of that table gets with the value the database gave
+    /// the existing rows, and every row that enters later without it gets
+    /// on entry. Columns added together to a table reach its rows in one
+    /// pass. No delta comes of it: what the clients hold is theirs on their
+    /// own schema.
+    fn alter(&mut self, changes: &[SchemaChange]) {
+        let _ = changes;
     }
 
     /// Whether every row of `sub`'s initial result has arrived: no read it
