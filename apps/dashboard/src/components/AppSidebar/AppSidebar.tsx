@@ -18,6 +18,7 @@ import {
   ChatDefault,
   ClipboardCheck,
   FileText,
+  GridTable,
   MicMicrophone,
   ThreeDotsMenuHorizontal,
   BookmarkDefault,
@@ -124,6 +125,12 @@ const mobileNavigationItems = [
     icon: FileText,
   },
   {
+    path: '/chat/sheets',
+    label: 'Sheets',
+    description: 'Your spreadsheets',
+    icon: GridTable,
+  },
+  {
     path: '/recorder',
     label: 'Record',
     description: 'Record a meeting or note on this phone',
@@ -196,6 +203,7 @@ const getActiveRoute = (pathname: string): string => {
   if (pathname.startsWith('/chat/dm')) return '/chat/dm';
   if (pathname.startsWith('/chat/activity')) return '/chat/activity';
   if (pathname.startsWith('/chat/canvas')) return '/chat/canvas';
+  if (pathname.startsWith('/chat/sheets')) return '/chat/sheets';
   if (pathname.startsWith('/chat/drafts')) return '/chat/drafts';
   if (pathname.startsWith('/chat/sent')) return '/chat/sent';
   if (pathname.startsWith('/chat/scheduled')) return '/chat/scheduled';

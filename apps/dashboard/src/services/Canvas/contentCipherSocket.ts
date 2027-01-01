@@ -24,7 +24,7 @@ export interface CanvasSession {
   legacySv?: string;
 }
 
-async function unwrapCanvasContentKeys(
+export async function unwrapCanvasContentKeys(
   canvasContentKey: string,
   docId: string,
 ): Promise<CanvasContentKeys> {
@@ -34,7 +34,7 @@ async function unwrapCanvasContentKeys(
 }
 
 // The transit key opens `canvasContentKey`. A failed bootstrap still lets legacy canvases open.
-const encryptionReady = (): Promise<unknown> =>
+export const encryptionReady = (): Promise<unknown> =>
   waitFor(encryptionActor, s => s.matches('ready'), { timeout: 10_000 }).catch(() => undefined);
 
 async function fetchCanvasSession(request: CanvasOpenRequest): Promise<CanvasSession> {

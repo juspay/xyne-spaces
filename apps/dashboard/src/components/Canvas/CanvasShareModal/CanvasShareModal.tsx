@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { CanvasVisibility, CanvasRole, ChannelScopeType } from '@xyne/shared';
+import { CanvasVisibility, CanvasRole, ChannelScopeType, DocType } from '@xyne/shared';
 import type { Canvas, CanvasParticipant } from '../Canvas.types';
 import type { User } from '@xyne/shared';
 import {
@@ -399,9 +399,10 @@ export const CanvasShareModal: React.FC<CanvasShareModalProps> = ({
   };
 
   const handleCopyLink = (): void => {
-    void navigator.clipboard.writeText(`${shareableOrigin}/chat/canvas/${canvas.id}`);
+    const section = canvas.docType === DocType.Sheet ? 'sheets' : 'canvas';
+    void navigator.clipboard.writeText(`${shareableOrigin}/chat/${section}/${canvas.id}`);
     toast.success('Link copied', {
-      description: 'The canvas link is on your clipboard.',
+      description: `The ${section === 'sheets' ? 'sheet' : 'canvas'} link is on your clipboard.`,
       duration: 2000,
     });
   };

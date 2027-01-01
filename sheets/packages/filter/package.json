@@ -1,0 +1,22 @@
+{
+  "name": "@xyne-sheets/filter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./model": "./src/model.ts",
+    "./ui": "./src/ui.tsx"
+  },
+  "dependencies": {
+    "@xyne-sheets/core": "0.1.0",
+    "@xyne-sheets/model": "0.1.0",
+    "@xyne-sheets/react": "0.1.0"
+  },
+  "peerDependencies": {
+    "react": "^18 || ^19"
+  },
+  "devDependencies": {
+    "@xyne-sheets/engine": "0.1.0"
+  }
+}

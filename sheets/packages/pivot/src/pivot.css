@@ -1,0 +1,83 @@
+/* Styles for the pivot table side panel. Colours come from the shell's --ys-* variables. */
+.ys-pivot {
+  width: 260px;
+  flex: none;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--ys-bar);
+  border-left: 1px solid var(--ys-border);
+}
+.ys-pivot header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ys-pivot-src {
+  color: var(--ys-muted);
+  font-size: 12px;
+}
+.ys-pivot-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ys-pivot h4 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ys-muted);
+}
+.ys-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 8px;
+  background: var(--ys-bg, #fff);
+  border: 1px solid var(--ys-border);
+  border-radius: 6px;
+}
+.ys-chip > span,
+.xyne-sheets .ys-chip-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  padding: 0;
+}
+.ys-pivot select {
+  font: inherit;
+  height: 24px;
+  border: 1px solid var(--ys-border);
+  border-radius: 4px;
+  background: var(--ys-bg, #fff);
+  max-width: 120px;
+}
+.ys-pivot .ys-add-field {
+  max-width: none;
+  color: var(--ys-accent);
+}
+.ys-filter-values {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 6px 8px;
+}
+.ys-filter-values label,
+.ys-pivot-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.xyne-sheets button.ys-danger {
+  color: var(--ys-danger, #c5221f);
+  align-self: flex-start;
+}

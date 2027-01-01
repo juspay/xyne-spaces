@@ -13,6 +13,8 @@
         "src/routes/**/*.ts"
       ],
       "project": ["src/**/*.{ts,tsx}"],
+      // imported by the sheets source this app bundles (sheets/packages), not by this app.
+      "ignoreDependencies": ["fflate"],
       "ignore": [
         "**/*.test.{ts,tsx}",
         "**/*.spec.{ts,tsx}",

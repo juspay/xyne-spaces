@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import type { Canvas } from '../Canvas.types';
+import type { DocType } from '@xyne/shared';
 import { queries } from '../../../zero/queries';
 import { useQuery } from '../../../hooks/useQuery';
 import { useCachedQuery } from '@xyne/shared/hooks';
@@ -17,6 +18,7 @@ export const CanvasPageSubscription: React.FC<{
   includePublicChannelCanvases?: boolean | undefined;
   creatorFilter?: CanvasCreatorFilter | undefined;
   createdByUserId?: string | undefined;
+  docType?: DocType.Canvas | DocType.Sheet | undefined;
   onPageComplete: (page: Canvas[], previousPageIds: Set<string>, pageSize: number) => void;
   onLoadingChange: (isLoading: boolean) => void;
   onCachedPage?: ((page: Canvas[], previousPageIds: Set<string>) => void) | undefined;
@@ -30,6 +32,7 @@ export const CanvasPageSubscription: React.FC<{
   includePublicChannelCanvases,
   creatorFilter,
   createdByUserId,
+  docType,
   onPageComplete,
   onLoadingChange,
   onCachedPage,
@@ -56,12 +59,14 @@ export const CanvasPageSubscription: React.FC<{
       ...(creatorFilter ? { creatorFilter } : {}),
       ...(creatorFilter === 'others' && createdByUserId ? { createdByUserId } : {}),
       ...(trimmedSearchQuery ? { searchQuery: trimmedSearchQuery } : {}),
+      ...(docType ? { docType } : {}),
     });
   }, [
     channelId,
     createdByUserId,
     creatorFilter,
     cursor,
+    docType,
     includeArchived,
     includePublicChannelCanvases,
     onlyArchived,

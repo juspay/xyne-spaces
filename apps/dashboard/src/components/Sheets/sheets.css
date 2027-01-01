@@ -1,0 +1,28 @@
+/* The sheet library's colour variables, mapped to the dashboard tokens. Unlayered and two classes deep so it
+   beats the library's own unlayered defaults. Warn colours keep their defaults: notes stay yellow. */
+.sheet-editor .xyne-sheets {
+  --ys-font: var(--font-sans);
+  --ys-bg: hsl(var(--background));
+  --ys-bar: hsl(var(--background));
+  --ys-tools: hsl(var(--muted));
+  --ys-surface: hsl(var(--muted));
+  --ys-border: hsl(var(--border));
+  --ys-line: hsl(var(--border));
+  --ys-hover: hsl(var(--accent));
+  --ys-on: hsl(var(--muted));
+  --ys-on-text: hsl(var(--foreground));
+  --ys-text: hsl(var(--foreground));
+  --ys-ink: hsl(var(--foreground));
+  --ys-muted: hsl(var(--muted-foreground));
+  --ys-subtle: hsl(var(--muted-foreground));
+  --ys-faint: hsl(var(--muted-foreground) / 0.7);
+  --ys-accent: hsl(var(--primary));
+  --ys-brand: hsl(var(--primary));
+  --ys-primary: hsl(var(--primary));
+  --ys-primary-soft: hsl(var(--primary) / 0.14);
+  --ys-on-primary: hsl(var(--primary-foreground));
+  --ys-danger: hsl(var(--destructive));
+  --ys-danger-soft: hsl(var(--destructive) / 0.12);
+  --ys-success: hsl(var(--foreground));
+  accent-color: hsl(var(--primary));
+}
