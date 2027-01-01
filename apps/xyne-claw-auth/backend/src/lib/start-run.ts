@@ -733,7 +733,7 @@ async function prepare(input: StartRunInput): Promise<PrepareRunResult> {
     }
     const resolved = await resolveUserId(identityBody);
     if ("error" in resolved) {
-      return { ok: false, status: 400, code: resolved.code, error: resolved.error };
+      return { ok: false, status: 400, ...resolved };
     }
 
     const headerOrgId = input.headerOrgId;
@@ -751,7 +751,7 @@ async function prepare(input: StartRunInput): Promise<PrepareRunResult> {
     // never from request body.
     const agent = await resolveAgent(agentSlug, runtimeOrgId);
     if ("error" in agent) {
-      return { ok: false, status: 400, code: agent.code, error: agent.error };
+      return { ok: false, status: 400, ...agent };
     }
 
     // Invocation whitelist — the universal chokepoint for CLI / service-token /
