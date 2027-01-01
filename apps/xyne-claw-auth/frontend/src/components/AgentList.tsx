@@ -158,10 +158,10 @@ export function AgentList({ agents, loading, onUpdate, userId, isAgentAdmin }: P
     if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
     setDeleting(agent.slug);
     try {
-      await deleteAgent(agent.slug, userId);
+      await deleteAgent(agent, userId);
       onUpdate();
     } catch (err) {
-      console.error("[agents] delete error:", err);
+      alert(err instanceof Error ? err.message : "Failed to delete agent");
     } finally {
       setDeleting(null);
     }

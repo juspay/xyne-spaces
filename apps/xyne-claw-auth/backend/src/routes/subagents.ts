@@ -25,9 +25,10 @@ import {
   subagentShareRepository,
   userRepository,
 } from "../repositories/index.js";
-import { getRequesterId, getOrgId } from "../middleware/agent-acl.js";
+import { getRequesterId, getOrgId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
-import { isPersonInOrg, principalOf } from "../acl/principal.js";
+import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
+import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import * as org from "../acl/policies/org.js";
 import * as subagent from "../acl/policies/subagent.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -687,6 +688,9 @@ router.delete("/:name", guard({ who: ["user"], params: { name: subagent.edit } }
     log.warn(`[subagents/delete] subagent org-scoped miss name=${name} orgId=${getOrgId(req) ?? "none"} userId=${requesterId}`);
     throw notFound("subagent not found");
   }
+  // An agent admin's change to another person's subagent, also when it is shared with them. Its
+  // creator and other editors aren't asked.
+  if (!isSelf(principalOf(req), existing.createdByUserId) && (await isAgentAdmin(requesterId, existing.orgId))) await requireAdminPasskey(req, "subagent-delete", handleTarget({ id: existing.id, slug: name }), "agent-admin");
   await subagentDefinitionRepository.disable(name, existing.orgId);
   if (existing.enabled) await audit(req, existing, "disable");
   ok(res);
@@ -778,6 +782,8 @@ router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edi
     throw badRequest("owner is already the creator — no share needed");
   }
 
+  // As for an agent: only an agent admin's change to another person's.
+  if (!isSelf(principalOf(req), row.createdByUserId) && (await isAgentAdmin(requesterId, row.orgId))) await requireAdminPasskey(req, "subagent-share", `${handleTarget({ id: row.id, slug: name })} ${userIdOrEmail} ${role}`, "agent-admin");
   const shared = (await subagentShareRepository.listBySubagent(row.id)).some((s) => s.userId === target.id && s.role === role);
   const share = await subagentShareRepository.upsert(row.id, target.id, role, requesterId);
   if (!shared) await audit(req, row, "share", { userId: target.id, role });

@@ -104,4 +104,15 @@ describe("scheduledJobControl action='list'", () => {
     );
     expect(out).toBe("Error: jobId is required.");
   });
+
+  it("asks for another time, and says it isn't moved yet", async () => {
+    const context = { meta: { userId: "u1", agentSlug: "claw" }, config: { XYNE_CLAW_AUTH_URL: "http://auth" } } as never;
+    expect(await scheduledJobControl.execute({ action: "reschedule", jobId: "job_1" }, context)).toContain("requires 'cronExpression'");
+    const fetchMock = vi.fn(async () => jsonResponse({ success: true, data: { id: "job_1", status: "active", card: "thread" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await scheduledJobControl.execute({ action: "reschedule", jobId: "job_1", cronExpression: "0 10 * * *" }, context)).toContain("NOT moved yet");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://auth/claw/api/v1/scheduled-jobs/job_1/reschedule");
+    expect(JSON.parse(String(init.body))).toMatchObject({ cronExpression: "0 10 * * *" });
+  });
 });

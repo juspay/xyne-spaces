@@ -35,6 +35,17 @@ describe("context picked from the composer's @ menu", () => {
     expect(items.map(item => item.type)).toEqual(["message", "user", "attachment"]);
   });
 
+  it("bounds titles, ids and what an activity adds to the prompt", async () => {
+    expect(normalizeAttachedContext([{ type: "user", id: "u".repeat(201), title: "x" }]).error).toContain("200");
+    const { items } = normalizeAttachedContext([
+      { type: "activity", id: "e1", title: "t".repeat(10_000), eventName: "n".repeat(1_000_000), metadata: { note: "n".repeat(1_000_000) } },
+    ]);
+    expect(items[0]!.title).toHaveLength(500);
+    const { promptPrefix } = await buildAttachedContextPayload(items, {} as never);
+    expect(promptPrefix!.length).toBeLessThan(25_000);
+    expect(promptPrefix).toContain("n".repeat(1_000));
+  });
+
   it("never puts sealed Spaces text into the prompt, only ids, titles the client sent and read hints", async () => {
     getClawMessage.mockResolvedValueOnce(
       { messageId: "m1", conversationId: "c1", senderId: "u9", content: ENC, createdAt: "2026-10-07T10:00:00Z" },

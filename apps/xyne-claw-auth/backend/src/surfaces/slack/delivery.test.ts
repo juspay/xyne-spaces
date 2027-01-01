@@ -121,7 +121,7 @@ describe("Slack result delivery", () => {
     expect(result).toEqual({ uploaded: 1, failed: 1 });
   });
 
-  it("logs the failing file name without leaking its contents or the token", async () => {
+  it("logs the failing file by its place, without its name, contents or the token", async () => {
     mocks.filesUploadV2.mockRejectedValue(
       new Error("Slack files.completeUploadExternal failed: missing_scope"),
     );
@@ -133,10 +133,11 @@ describe("Slack result delivery", () => {
 
     expect(result).toEqual({ uploaded: 0, failed: 1 });
     expect(mocks.warn).toHaveBeenCalledWith("[slack-delivery] Slack file upload failed", {
-      fileName: "report.txt",
-      error: "Slack files.completeUploadExternal failed: missing_scope",
+      file: 0,
+      error: "Error missing_scope",
     });
     const logged = JSON.stringify(mocks.warn.mock.calls);
+    expect(logged).not.toContain("report.txt");
     expect(logged).not.toContain("contents");
     expect(logged).not.toContain("xoxb-secret");
   });

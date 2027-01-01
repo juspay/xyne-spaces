@@ -54,7 +54,7 @@ export function agentCredentialScope(agent: CredentialAgent): CredentialScope {
     id: slug,
     list: () => listAgentProviderCredentials(slug),
     set: payload => setAgentProviderCredential(agent, payload),
-    remove: provider => deleteAgentProviderCredential(slug, provider),
+    remove: provider => deleteAgentProviderCredential(agent, provider),
     startOauth: provider => startAgentOauth(agent, provider),
     exchangeOauth: (provider, input) => exchangeAgentOauth(slug, provider, input),
     startCopilot: () => startAgentCopilotLogin(agent),

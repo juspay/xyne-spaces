@@ -5,6 +5,7 @@
 import { microsoftFetch } from "./oauth.js";
 
 import { createLogger } from "../../logger.js";
+import { mimeForLog } from "../../log-fields.js";
 import { MICROSOFT_HOSTS, providerFetch } from "../../mcp/outbound.js";
 import { readFailure, readFile as readFileText } from "../../reader/index.js";
 import { orUnreadable, readDownload, type FileContent } from "../file-limits.js";
@@ -186,7 +187,7 @@ async function readFileContent(token: string, fileUrlOrId: string): Promise<File
       if (content) {
         return { text: `File: ${name} (Word document)\n\n${content}`, mime: "text/plain" };
       }
-      log.error(`[onedrive] docx parse returned empty for ${name} (${buffer.length} bytes)`);
+      log.error(`[onedrive] docx parse returned empty mime=${mimeForLog(mimeType)} bytes=${buffer.length}`);
     }
   }
 
@@ -202,7 +203,7 @@ async function readFileContent(token: string, fileUrlOrId: string): Promise<File
       if (content) {
         return { text: `File: ${name} (Excel spreadsheet)\n\n${content}`, mime: "text/csv" };
       }
-      log.error(`[onedrive] xlsx parse returned empty for ${name} (${buffer.length} bytes)`);
+      log.error(`[onedrive] xlsx parse returned empty mime=${mimeForLog(mimeType)} bytes=${buffer.length}`);
     }
   }
 

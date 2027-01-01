@@ -13,7 +13,7 @@ import {
   updateMcpDefinition,
   type McpDefinitionPatch,
 } from '@/services/claw/clawMcpService';
-import { ClawApiError } from '@/services/claw/clawRequest';
+import { ClawApiError, clawErrorText } from '@/services/claw/clawRequest';
 import type { McpServer } from '@/services/claw/clawMcpTypes';
 import { V2Dialog } from '../../shared/primitives/V2Dialog';
 
@@ -160,11 +160,10 @@ export const McpDefinitionDialog = ({
       const message =
         creating && err instanceof ClawApiError && err.status === 403
           ? 'A connector with this key already exists.'
-          : err instanceof Error
-            ? err.message
-            : creating
-              ? 'Could not add the connector.'
-              : 'Could not save the definition.';
+          : clawErrorText(
+              err,
+              creating ? 'Could not add the connector.' : 'Could not save the definition.',
+            );
       setError(message);
       toast.error(message);
     } finally {

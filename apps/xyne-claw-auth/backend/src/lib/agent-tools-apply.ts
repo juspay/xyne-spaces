@@ -332,10 +332,14 @@ async function updateSubagent(params: Record<string, unknown>, userId: string, a
 
   // Mirrors canEditSubagent in routes/subagents.ts: creator, EDITOR share, agent admin.
   const share = await subagentShareRepository.findBySubagentAndUser(existing.id, userId);
-  const mayEdit =
-    existing.createdByUserId === userId || share?.role === "EDITOR" || (await isAgentAdmin(userId, existing.orgId));
+  const othersAsAdmin = existing.createdByUserId !== userId && (await isAgentAdmin(userId, existing.orgId));
+  const mayEdit = existing.createdByUserId === userId || share?.role === "EDITOR" || othersAsAdmin;
   if (!mayEdit) {
     return { ok: false, error: `You don't have permission to change the subagent "${name}".` };
+  }
+  // Asks for the admin's passkey, which only the page can (DELETE /subagents/:name).
+  if (othersAsAdmin && params["enabled"] === false) {
+    return { ok: false, error: `Turn off the subagent "${name}" on its page in Claw.` };
   }
 
   const data: Record<string, unknown> = {};

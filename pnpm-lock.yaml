@@ -1886,6 +1886,9 @@ importers:
       cron-parser:
         specifier: 4.9.0
         version: 4.9.0
+      cronstrue:
+        specifier: 3.24.0
+        version: 3.24.0
       exceljs:
         specifier: 4.4.0
         version: 4.4.0

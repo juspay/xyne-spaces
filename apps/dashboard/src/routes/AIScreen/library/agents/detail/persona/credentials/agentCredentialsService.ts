@@ -49,6 +49,18 @@ export async function listAgentProviderCredentials(
   return data.providers;
 }
 
+/** What an agent admin approves when they replace or remove the shared key `agent` uses for `provider`. */
+async function leavingSharedKey(
+  agent: CredentialAgent,
+  provider: string,
+): Promise<{ approves: 'shared-key-unbind'; shown: object }> {
+  const row = (await listAgentProviderCredentials(agent.slug)).find(r => r.provider === provider);
+  return {
+    approves: 'shared-key-unbind',
+    shown: { id: agent.id, slug: agent.slug, sharedCredentialId: row?.sharedCredentialId },
+  };
+}
+
 /**
  * Save the agent's provider settings. A typed key never leaves the browser in plain text: it is
  * encrypted to the data plane (the intake endpoint names its key and the agent's row) and signed
@@ -59,13 +71,14 @@ export async function setAgentProviderCredential(
   payload: SetAgentCredentialPayload,
 ): Promise<unknown> {
   const { apiKey, ...rest } = payload;
-  let key: Awaited<ReturnType<typeof clawTypedKeyBox>> | undefined;
-  if (apiKey) {
+  // Signed for each send: the passkey prompt can outlast a signature.
+  const typedKey = async (): Promise<Awaited<ReturnType<typeof clawTypedKeyBox>> | undefined> => {
+    if (!apiKey) return undefined;
     const query = payload.authType ? `?authType=${encodeURIComponent(payload.authType)}` : '';
     const intake = await clawApiRequest<CredentialIntake>(
       `${base(agent.slug)}/${encodeURIComponent(payload.provider)}/intake${query}`,
     );
-    key = await clawTypedKeyBox(
+    return clawTypedKeyBox(
       intake,
       credentialPlace.agentKey(agent.id, payload.provider, payload.authType),
       {
@@ -73,10 +86,11 @@ export async function setAgentProviderCredential(
         ...(payload.baseUrl ? { baseUrl: payload.baseUrl } : {}),
       },
     );
-  }
+  };
   return clawApiRequest<unknown>(base(agent.slug), {
     method: 'POST',
-    body: JSON.stringify({ ...rest, ...(key ? { key } : {}) }),
+    ...(await leavingSharedKey(agent, payload.provider)),
+    body: async () => JSON.stringify({ ...rest, key: await typedKey() }),
   });
 }
 
@@ -89,9 +103,13 @@ export function verifyAgentProviderCredential(
   });
 }
 
-export function deleteAgentProviderCredential(slug: string, provider: string): Promise<unknown> {
-  return clawApiRequest<unknown>(`${base(slug)}/${encodeURIComponent(provider)}`, {
+export async function deleteAgentProviderCredential(
+  agent: CredentialAgent,
+  provider: string,
+): Promise<unknown> {
+  return clawApiRequest<unknown>(`${base(agent.slug)}/${encodeURIComponent(provider)}`, {
     method: 'DELETE',
+    ...(await leavingSharedKey(agent, provider)),
   });
 }
 
@@ -139,7 +157,11 @@ export async function startAgentCopilotLogin(
 ): Promise<AgentCopilotDeviceCode> {
   const reply = await clawApiRequest<AgentCopilotDeviceCode & ClawConnectStart>(
     `${base(agent.slug)}/copilot/github-login`,
-    { method: 'POST', body: JSON.stringify({}) },
+    {
+      method: 'POST',
+      ...(await leavingSharedKey(agent, 'copilot')),
+      body: JSON.stringify({}),
+    },
   );
   rememberConnect(
     `copilot:${agent.slug}`,
@@ -170,7 +192,11 @@ export async function startAgentOauth(
 ): Promise<AgentOauthFlow> {
   const reply = await clawApiRequest<AgentOauthFlow & ClawConnectStart>(
     `${base(agent.slug)}/${provider}/oauth/start`,
-    { method: 'POST', body: JSON.stringify({}) },
+    {
+      method: 'POST',
+      ...(await leavingSharedKey(agent, provider)),
+      body: JSON.stringify({}),
+    },
   );
   rememberConnect(reply.state, reply, credentialPlace.agentKey(agent.id, provider, 'oauth_token'));
   return { ...reply, url: providerLink(provider === 'codex' ? 'openai' : provider, reply.url) };

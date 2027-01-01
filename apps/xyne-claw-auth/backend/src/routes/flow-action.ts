@@ -36,6 +36,7 @@ import { clawUserTokenFromRequest, rememberRunClawUserToken } from "../lib/space
 import { claimEventJti } from "../lib/spaces-event-replay.js";
 import { agentRunRepository, chatMessageRepository } from "../repositories/index.js";
 import type { FlowDefinition } from "xyne-claw-shared";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, FORK_TO_CONVERSATION_TOOL, cardClickStartsRun } from "xyne-claw-shared";
 import { mdToMrkdwn, FlowBuilder, buildWriteResultFlow, buildPlanFlow, buildUserQuestionFlow, buildAgentCardFlow, userQuestionOptionLabel, PLAN_COMPONENT_ID, AGENT_COMPONENT_ID, AGENT_EDITS_STATE_KEY } from "xyne-claw-shared";
 import {
@@ -83,6 +84,7 @@ import { revealForRun } from "../lib/reveal-answer.js";
 import { guard } from "../acl/guard.js";
 import { member } from "../acl/policies/org.js";
 import * as job from "../acl/policies/scheduled-job.js";
+import { moveJob, timeOf } from "../lib/scheduled-job-time.js";
 import { currentPrincipal, enterAs, isSelf, personInOrg, principalOf, type PersonPrincipal } from "../acl/principal.js";
 import { cardSealed, hasCardSignature } from "../lib/card-signing.js";
 import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
@@ -1023,7 +1025,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           res.status(403).json({ type: "error", message: "You must be in the automation's workspace to approve this action." } satisfies AppActionResponse);
           return;
         }
-        log.info(`[flow-action] automation write approved by ${callerUserId} (${caller.name?.trim() ?? ""}) — automation owner ${writeUserId} tool=${tool}`);
+        log.info(`[flow-action] automation write approved by ${callerUserId} — automation owner ${writeUserId} tool=${tool}`);
       } else if (!matchesCallerUserId(writeUserId)) {
         log.error(`[flow-action] Unauthorized: caller ${callerUserId} != expected ${writeUserId}`);
         res.status(403).json({ type: "error", message: "Unauthorized" } satisfies AppActionResponse);
@@ -1099,7 +1101,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
           sent = await sendAsBot(sendBot, params);
         } catch (err) {
           const failure = classifyToolError(err, { tool }) satisfies AppActionResponse;
-          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errMsg(err)}`);
+          log.error(`[flow-action] ${tool} failed code=${failure.code} conversationId=${conversationId} userId=${writeUserId} err=${errorForLog(err)}`);
           if (!xyneAiCard) res.status(422).json(failure);
           await finishWriteFailure({
             tool, serverType, params, writeUserId, signature, agentSlug, spacesAppId, subagentId,
@@ -1389,7 +1391,7 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         const failureResponse = classifyToolError(err, { tool }) satisfies AppActionResponse;
         const userMessage = failureResponse.message;
         log.error(
-          `[flow-action] approval tool failed code=${failureResponse.code} tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${errMsg(err).slice(0, 1000)}`,
+          `[flow-action] approval tool failed code=${failureResponse.code} tool=${tool} conversationId=${conversationId} userId=${writeClawUserId} spacesAppId=${spacesAppId ?? ""} err=${errorForLog(err)}`,
         );
         if (!xyneAiCard) res.status(422).json(failureResponse);
         await finishWriteFailure({
@@ -1546,6 +1548,51 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
         ? (await prisma.user.findUnique({ where: { id: me.userId }, select: { name: true } }).catch(() => null))?.name?.trim()
         : undefined;
       finish("✓ Scheduled.", approver ? `✓ **Approved by ${approver}. The job is scheduled and runs as them.**` : "✓ **Approved. The job is scheduled.**");
+      return;
+    }
+
+    // ── 2b. Another time for a scheduled job ─────────────────────────────────
+    // Asked for by the agent (routes/scheduled-jobs.ts POST /:id/reschedule). Only the job's owner
+    // decides, and it moves only while it still has the time the card shows as the old one.
+    if (actionType === "job-reschedule") {
+      if (!hasCardSignature(data)) {
+        res.status(422).json(CARD_EXPIRED);
+        return;
+      }
+      if (!cardSealed(data)) {
+        log.error("[flow-action] job-reschedule card signature verification failed");
+        res.status(422).json({ type: "error", message: "Approval card verification failed" } satisfies AppActionResponse);
+        return;
+      }
+      const { scheduledJobId, creatorUserId, agentSlug: cardAgentSlug, spacesAppId: cardSpacesAppId, from, to } = data as Record<string, string>;
+      if (!isSelf(personInOrg(req), creatorUserId)) {
+        await onlyCardOwner(creatorUserId!, "move this scheduled job");
+        return;
+      }
+      const finish = (finalMessage: string): void => {
+        res.json({ type: "close_screen", finalMessage } satisfies AppActionResponse);
+        void replaceFlowCardWithText(messageId, cardAgentSlug, `**${finalMessage}**`, conversationId, undefined, cardSpacesAppId);
+      };
+      if (actionId === "reschedule-decline") {
+        // Approved before, though this card is still up (the queue failed, or Spaces didn't replace it).
+        const now = await prisma.scheduledJob.findUnique({ where: { id: scheduledJobId! } });
+        if (now && timeOf(now) === to) {
+          res.json({ type: "error", message: "This job already has the new time. You can change it back in the agent's schedules." } satisfies AppActionResponse);
+          return;
+        }
+        finish("Declined. The job keeps its time.");
+        return;
+      }
+      if (actionId !== "reschedule-approve") {
+        res.status(400).json({ type: "error", message: "Unknown action" } satisfies AppActionResponse);
+        return;
+      }
+      try {
+        finish((await moveJob(scheduledJobId!, from!, to!)) ?? "✓ Approved. The job has its new time.");
+      } catch (err) {
+        log.error(`[flow-action] job-reschedule of ${sanitizeForLog(scheduledJobId)} failed: ${errMsg(err)}`);
+        res.json({ type: "error", message: "Changing the time didn't finish. Approve it again." } satisfies AppActionResponse);
+      }
       return;
     }
 
@@ -2300,7 +2347,8 @@ const handleFlowAction = async (req: Request, res: Response): Promise<void> => {
 
       const { resolveSkillUpdateRequest } = await import("./skills.js");
       const decision = actionId === "skill-update-approve" ? "approve" : "reject";
-      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined);
+      const result = await resolveSkillUpdateRequest(requestId, callerUserId, decision, undefined, () =>
+        Promise.reject(new Error("a skill update is approved on the web")));
 
       if (!result.ok) {
         resp = { type: "close_screen", finalMessage: result.error };

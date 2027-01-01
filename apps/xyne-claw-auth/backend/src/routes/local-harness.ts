@@ -17,6 +17,8 @@ import {
   isLocalHarnessToolCallRequest,
   clampLocalHarnessWorkspaceDiff,
 } from "xyne-claw-shared";
+import { requireAdminPasskey } from "../lib/admin-passkey.js";
+import { asyncHandler } from "../lib/http.js";
 import { CONFIG } from "../config.js";
 import { createLogger } from "../logger.js";
 import { getOrgId, getRequesterId, isOrgAdmin } from "../middleware/agent-acl.js";
@@ -229,7 +231,7 @@ router.get("/workspace-settings", guard({ who: ["user"], check: org.member }), a
   res.json({ success: true, data: { mode } });
 });
 
-router.put("/workspace-settings", guard({ who: ["user"], check: org.admin }), async (req: Request, res: Response) => {
+router.put("/workspace-settings", guard({ who: ["user"], check: org.admin }), asyncHandler(async (req: Request, res: Response) => {
   const userId = getRequesterId(req);
   const orgId = getOrgId(req);
   if (!userId || !orgId) {
@@ -245,10 +247,11 @@ router.put("/workspace-settings", guard({ who: ["user"], check: org.admin }), as
     res.status(400).json({ success: false, error: "mode must be 'all' or 'selected'" });
     return;
   }
+  await requireAdminPasskey(req, "local-harness-mode", mode);
   await localHarnessRepository.setOrgHarnessMode(orgId, mode);
   log.info(`[local-harness] workspace mode set org=${orgId} mode=${mode} by=${userId}`);
   res.json({ success: true, data: { mode } });
-});
+}));
 
 const bridgeRouter = Router();
 bridgeRouter.use(requireFeature);

@@ -176,7 +176,7 @@ export function AgentDetailRightColumn({
       const who = req.requesterName || req.requesterEmail || "the requester";
       try {
         if (decision === "approve") {
-          await approveCloneRequest(req.id, userId);
+          await approveCloneRequest(req, userId);
           showSnackbar({ variant: "success", title: `Clone approved for ${who}` });
         } else {
           await rejectCloneRequest(req.id, userId);

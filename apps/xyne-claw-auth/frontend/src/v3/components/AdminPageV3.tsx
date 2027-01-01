@@ -601,7 +601,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmPromote = async () => {
     if (!promoteTarget) return;
     try {
-      await promoteAgent(promoteTarget.slug, userId);
+      await promoteAgent(promoteTarget, userId);
       showSnackbar({ variant: "success", title: `${promoteTarget.name} promoted` });
       load();
     } catch (err) {
@@ -617,7 +617,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmDemote = async () => {
     if (!demoteTarget) return;
     try {
-      await demoteAgent(demoteTarget.slug, userId);
+      await demoteAgent(demoteTarget, userId);
       showSnackbar({ variant: "success", title: `${demoteTarget.name} demoted` });
       load();
     } catch (err) {
@@ -633,7 +633,7 @@ export function AdminPageV3({ userId }: Props) {
   const confirmDeleteAgent = async () => {
     if (!deleteAgentTarget) return;
     try {
-      await deleteAgent(deleteAgentTarget.slug, userId);
+      await deleteAgent(deleteAgentTarget, userId);
       showSnackbar({ variant: "success", title: `${deleteAgentTarget.name} deleted` });
       load();
     } catch (err) {
@@ -670,9 +670,10 @@ export function AdminPageV3({ userId }: Props) {
   /* ── Spaces App flow ───────────────────────────────────────────── */
 
   const startSpacesFlow = useCallback(
-    async (requestId: string, agentSlug: string) => {
+    async (asked: AgentRequestItem, agentSlug: string) => {
+      const requestId = asked.id;
       try {
-        await approveRequest(requestId, userId);
+        await approveRequest(asked, userId);
       } catch (err) {
         showSnackbar({
           variant: "error",
@@ -1068,9 +1069,9 @@ export function AdminPageV3({ userId }: Props) {
                     requests={requests}
                     spacesFlow={spacesFlow}
                     onView={handleViewAgent}
-                    onApproveSkill={async (id) => {
+                    onApproveSkill={async (asked) => {
                       try {
-                        await approveRequest(id, userId);
+                        await approveRequest(asked, userId);
                         showSnackbar({ variant: "success", title: "Skill approved" });
                         load();
                       } catch (err) {
@@ -1492,8 +1493,8 @@ function RequestsTab({
   requests: AgentRequestItem[];
   spacesFlow: SpacesFlow | null;
   onView: (slug: string) => void;
-  onApproveSkill: (id: string) => void | Promise<void>;
-  onStartSpacesFlow: (id: string, slug: string) => void;
+  onApproveSkill: (asked: AgentRequestItem) => void | Promise<void>;
+  onStartSpacesFlow: (asked: AgentRequestItem, slug: string) => void;
   onReject: (id: string) => void;
   onSpacesStep: (step: "register") => void | Promise<void>;
   onPictureClick: () => void;
@@ -1563,7 +1564,7 @@ function RequestsTab({
                     size="sm"
                     variant="primary"
                     leadingIcon={<CheckCircleIcon size={14} />}
-                    onClick={() => onApproveSkill(r.id)}
+                    onClick={() => onApproveSkill(r)}
                   >
                     Approve
                   </Button>
@@ -1572,7 +1573,7 @@ function RequestsTab({
                     size="sm"
                     variant="primary"
                     leadingIcon={<CheckCircleIcon size={14} />}
-                    onClick={() => onStartSpacesFlow(r.id, r.agentSlug!)}
+                    onClick={() => onStartSpacesFlow(r, r.agentSlug!)}
                   >
                     Approve & Setup
                   </Button>

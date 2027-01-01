@@ -204,8 +204,9 @@ export class DataPlaneError extends Error {
     message: string,
     /** The data plane's own reason (its reply's `error`), e.g. "no-passkey". */
     readonly reason?: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "DataPlaneError";
   }
 }
@@ -264,7 +265,7 @@ async function call<S extends z.ZodType>(
       { timeoutMs, maxResponseBytes: MAX_REPLY_BYTES },
     );
   } catch (err) {
-    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`);
+    throw new DataPlaneError(503, `data plane unreachable: ${errMsg(err)}`, undefined, { cause: err });
   }
   const json: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {

@@ -8,7 +8,7 @@ const row = {
   tools: {}, mcpInstanceMap: null, fast: false, checks: null, checksVersion: 0, samples: null, model: null, budget: null, skills: [],
 };
 const mocks = vi.hoisted(() => ({
-  audit: vi.fn(), create: vi.fn(), update: vi.fn(), validate: vi.fn(), storeText: vi.fn(), unshare: vi.fn(), shares: vi.fn(), find: vi.fn(), replaceSkills: vi.fn(),
+  audit: vi.fn(), create: vi.fn(), update: vi.fn(), validate: vi.fn(), storeText: vi.fn(), unshare: vi.fn(), shares: vi.fn(), find: vi.fn(), replaceSkills: vi.fn(), passkey: vi.fn(), disable: vi.fn(), upsert: vi.fn(),
 }));
 
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: mocks.audit }));
@@ -16,16 +16,17 @@ vi.mock("../db.js", () => ({ prisma: { subagentDefinition: { findUnique: async (
 vi.mock("../repositories/index.js", () => ({
   subagentDefinitionRepository: {
     findByName: mocks.find, create: mocks.create, update: mocks.update,
-    disable: async () => row, enable: async () => row, replaceSkills: mocks.replaceSkills,
+    disable: mocks.disable, enable: async () => row, replaceSkills: mocks.replaceSkills,
   },
   subagentShareRepository: {
     listBySubagent: mocks.shares,
-    upsert: async () => ({ userId: "user-2", role: "EDITOR", user: {}, createdAt: new Date(0) }),
+    upsert: mocks.upsert,
     delete: mocks.unshare,
   },
   userRepository: { findById: async (id: string) => ({ id, orgId: "org-1" }) },
 }));
-vi.mock("../middleware/agent-acl.js", () => ({ getRequesterId: () => "user-1", getOrgId: () => "org-1" }));
+vi.mock("../middleware/agent-acl.js", () => ({ getRequesterId: () => "user-1", getOrgId: () => "org-1", isAgentAdmin: async () => true }));
+vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: mocks.passkey }));
 vi.mock("../acl/guard.js", () => ({ guard: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../lib/users-jit.js", () => ({ resolveCanonicalUserIdOrSelf: async (id: string) => id }));
 vi.mock("../lib/subagent-resolver.js", async (importOriginal) => ({ ...(await importOriginal<object>()), validateSubagentInput: mocks.validate }));
@@ -36,6 +37,7 @@ vi.mock("../queue/fast-drift-sweeper.js", () => ({ runDriftCheck: vi.fn() }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }), createTraceId: () => "t" }));
 
 import { SUBAGENT_TEMPLATES } from "xyne-claw-shared";
+import { HttpError } from "../lib/http.js";
 import router from "./subagents.js";
 
 type Handler = (req: Request, res: Response, next: (err?: unknown) => void) => unknown;
@@ -56,6 +58,9 @@ const name = { name: "reviewer" };
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.create.mockResolvedValue(row);
+  mocks.passkey.mockResolvedValue(undefined);
+  mocks.disable.mockResolvedValue(row);
+  mocks.upsert.mockResolvedValue({ userId: "user-2", role: "EDITOR", user: {}, createdAt: new Date(0) });
   mocks.find.mockResolvedValue(row);
   mocks.update.mockImplementation(async (_name: string, _org: string, data: Record<string, unknown>) => ({ ...row, ...(data["systemPrompt"] ? { systemPrompt: data["systemPrompt"] } : {}), ...(data["description"] ? { description: data["description"] } : {}) }));
   mocks.validate.mockResolvedValue(input);
@@ -103,6 +108,17 @@ describe("subagent audit rows", () => {
     expect(mocks.update).not.toHaveBeenCalled();
     expect(mocks.audit).toHaveBeenCalledOnce();
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ metadata: { kind: "update", changed: ["systemPrompt"] } }));
+  });
+
+  it("writes none when the passkey for another person's subagent is refused", async () => {
+    mocks.find.mockResolvedValue({ ...row, createdByUserId: "user-3" });
+    mocks.passkey.mockRejectedValue(new HttpError(403, "admin-passkey-required"));
+    await call("delete", "/:name", name);
+    await call("post", "/:name/shares", name, { userIdOrEmail: "user-2" });
+    expect(mocks.passkey).toHaveBeenCalledTimes(2);
+    expect(mocks.disable).not.toHaveBeenCalled();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 
   it("writes none when nothing was created, changed or removed", async () => {

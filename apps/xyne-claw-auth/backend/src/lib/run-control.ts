@@ -6,6 +6,7 @@
  * same operations as plain calls: the caller already knows the user, so it
  * passes the id, and nothing has to prove it.
  */
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { buildSandboxStoreKey, ClawSseParser } from "xyne-claw-shared";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
@@ -171,7 +172,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
-    log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
+    log.error(`[run-control] claw SSE returned ${clawRes.status}: ${replyForLog(errText)}`);
     await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
     await cancelDataPlaneRun(sessionId);
     return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service", ...(errText ? { raw: true } : {}) };

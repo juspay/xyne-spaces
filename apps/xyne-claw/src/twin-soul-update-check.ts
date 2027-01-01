@@ -102,6 +102,7 @@ export async function checkMemoryUpdate(
     decide: (answers) => checkFromAnswers(answers, Date.now() - started),
     fallback: async () => ({ verdict: "accept", source: "fallback", ms: Date.now() - started }),
     describe: (c) => `${c.verdict} ${input.fileName}`,
+    logged: (c) => c.verdict,
     ask: deps.ask,
   }));
   const exchange = exchanges[0];

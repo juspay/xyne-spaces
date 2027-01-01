@@ -209,6 +209,8 @@ class CallSideEffectService {
             const inviteTime = participant.invitedAt ? new Date(participant.invitedAt).getTime() : Date.now();
             await callTimeoutWorker.addJob(participantId, {
                 callId: participant.callId,
+                // The call's room name.
+                callExternalId: call.externalId,
                 participantId,
                 invitedByUserId: invitedBy,
                 invitedAt: inviteTime

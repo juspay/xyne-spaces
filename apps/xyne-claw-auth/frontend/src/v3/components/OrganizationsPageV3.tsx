@@ -23,6 +23,7 @@ import { SandboxRepoAccessCard } from "./SandboxRepoAccessCard";
 import { SurfacesCard } from "./SurfacesCard";
 
 import {
+  checkOrgMember,
   listOrganizations,
   getOrganization,
   addOrgMember,
@@ -45,6 +46,10 @@ function roleBadgeVariant(role: OrgRole): "info" | "warning" | "neutral" {
   if (role === "ADMIN") return "warning";
   return "neutral";
 }
+
+/** The person closed the passkey prompt: nothing to report. */
+const isPasskeyCancelled = (e: unknown): boolean =>
+  (e as { reason?: string }).reason === "passkey-cancelled" || (e as { code?: string }).code === "passkey-cancelled";
 
 export function OrganizationsPageV3({ userId }: { userId: string }) {
   const { show } = useSnackbar();
@@ -90,11 +95,9 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     void load();
   }, [load]);
 
-  /** An error toast, unless the person cancelled the passkey prompt; then the list is re-read. */
+  /** Says why, also when the passkey prompt was closed; then the list is re-read. */
   async function failed(e: unknown, fallback: string) {
-    if ((e as { reason?: string }).reason !== "passkey-cancelled") {
-      show({ variant: "error", title: e instanceof Error ? e.message : fallback });
-    }
+    show({ variant: isPasskeyCancelled(e) ? "info" : "error", title: e instanceof Error ? e.message : fallback });
     await load();
   }
 
@@ -103,23 +106,13 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     if (!raw || !org) return;
     setAdding(true);
     try {
-      // An admin: a member first, then on the data plane's admin list (passkey), then the role.
-      const added = await addOrgMember(userId, org.id, raw, "MEMBER");
+      // An admin goes on the data plane's admin list first (passkey), once claw-auth said it would add them.
+      if (newRole === "ADMIN") {
+        await setOrgAdmin(userId, org.id, { userId: await checkOrgMember(userId, org.id, raw, newRole), email: raw }, true);
+      }
+      await addOrgMember(userId, org.id, raw, newRole);
       setNewMember("");
       setNewRole("MEMBER");
-      if (newRole === "ADMIN") {
-        try {
-          await setOrgAdmin(userId, org.id, added, true);
-          await updateOrgMemberRole(userId, org.id, added, "ADMIN");
-        } catch (e) {
-          // Cancelled passkey: they stay a member; say so quietly.
-          if ((e as { reason?: string }).reason === "passkey-cancelled") {
-            show({ variant: "info", title: "Added as a member" });
-          }
-          await failed(e, `Added ${raw} as a member; making them an admin failed`);
-          return;
-        }
-      }
       show({ variant: "success", title: `Added ${raw}` });
       await load();
     } catch (e) {
@@ -136,9 +129,17 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
       // claw-auth said it would allow the change.
       if (isAdminRole(role) !== isAdminRole(m.role)) {
         await updateOrgMemberRole(userId, org.id, m.userId, role, true);
-        await setOrgAdmin(userId, org.id, m.userId, isAdminRole(role));
+        await setOrgAdmin(userId, org.id, m, isAdminRole(role));
       }
-      await updateOrgMemberRole(userId, org.id, m.userId, role);
+      // An owner is made an admin first; being an owner is approved on its own.
+      if (role === "OWNER" && m.role === "MEMBER") {
+        await updateOrgMemberRole(userId, org.id, m.userId, "ADMIN");
+        await updateOrgMemberRole(userId, org.id, m.userId, role).catch((e: unknown) => {
+          throw new Error(`${m.email} is now an admin, but not an owner yet. ${isPasskeyCancelled(e) || !(e instanceof Error) ? "Choose Owner again to finish." : e.message}`);
+        });
+      } else {
+        await updateOrgMemberRole(userId, org.id, m.userId, role);
+      }
       show({ variant: "success", title: `${m.email} is now ${role}` });
       await load();
     } catch (e) {
@@ -177,7 +178,7 @@ export function OrganizationsPageV3({ userId }: { userId: string }) {
     try {
       if (isAdminRole(target.role)) {
         await removeOrgMember(userId, org.id, target.userId, true);
-        await setOrgAdmin(userId, org.id, target.userId, false);
+        await setOrgAdmin(userId, org.id, target, false);
       }
       await removeOrgMember(userId, org.id, target.userId);
       show({ variant: "success", title: `Removed ${target.email}` });

@@ -56,6 +56,7 @@ import { isCalendarOAuthStateBoundToUser } from '@/services/calendarOAuthFlow';
 import type { CalendarOAuthState } from '@/services/calendarOAuthStateService';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
 import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
+import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { driveOAuthStateService, type DriveOAuthState } from '@/services/driveOAuthStateService';
 import { persistDriveOAuthCredentials } from '@/services/driveTokenService';
 import { redisService } from '@/services/redisService';
@@ -2381,4 +2382,23 @@ export function findWorkspacesWithInstagramUserData(igUserId: string): Promise<s
     'instagram-data-deletion',
     async () => await findActiveInstagramSourcesByIgUser(igUserId),
   );
+}
+
+/**
+ * Microsoft calendar push: queues the subscribed source's incremental sync from the source's workspace (the sync
+ * job is for the source, and is queued only from the workspace it is in). The webhook has no context of its own.
+ */
+export function queueMicrosoftCalendarSyncFromWebhook(workspaceId: string, sourceId: string): Promise<void> {
+  return asService([], 'microsoft calendar push: queue the source sync from its workspace', 'microsoft-calendar-webhook', workspaceId, async () =>
+    await microsoftCalendarSyncQueue.enqueueIncrementalSync(sourceId));
+}
+
+/** Google calendar push: as above, for a Google channel's source; `options` as enqueueIncrementalSync takes them. */
+export function queueGoogleCalendarSyncFromWebhook(
+  workspaceId: string,
+  sourceId: string,
+  options?: Parameters<typeof googleCalendarSyncQueue.enqueueIncrementalSync>[1],
+): Promise<void> {
+  return asService([], 'google calendar push: queue the source sync from its workspace', 'google-calendar-webhook', workspaceId, async () =>
+    await googleCalendarSyncQueue.enqueueIncrementalSync(sourceId, options));
 }

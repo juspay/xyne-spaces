@@ -67,7 +67,7 @@ export {
 export type { SkillDiff, SkillFileUpdateAuthz } from "./skill-diff/index.js";
 export { createSkillTool, updateSkillTool } from "./tools/skill-management/index.js";
 export { FORK_TO_CONVERSATION_TOOL, forkToConversationTool } from "./tools/conversation-fork/index.js";
-export { FlowBuilder, approvalFields, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
+export { FlowBuilder, approvalFields, mdToMrkdwn, buildWriteApprovalFlow, buildWriteResultFlow, buildUserQuestionFlow, buildCapacityRetryFlow, buildGoalSuggestionFlow, buildAgentCallProposalFlow, buildCloneApprovalFlow, buildSkillUpdateApprovalFlow, buildMcpSuggestFlow, type McpSuggestConnector, buildProviderSuggestFlow, type ProviderSuggestItem, buildCodeFlow, buildDiffFlow, buildTicketProposalFlow, buildChartFlow, buildScheduledJobApprovalFlow, type ScheduledJobApprovalFlowParams, buildJobRescheduleFlow, type JobRescheduleFlowParams, withSpacesAppId, buildBrainBuildFlow, brainBuildCardText, brainCardContent, BRAIN_RETRY_ACTION_ID, BRAIN_STOP_ACTION_ID, type BrainCardContent, type BrainCardState, type BrainCardItem } from "./flow/builder.js";
 export type { FlowDefinition, FlowComponent, FlowAction, SelectOption, ChartArtifact } from "./flow/builder.js";
 export { buildPlanFlow, PLAN_COMPONENT_ID } from "./flow/plan-flow.js";
 export { cardClickStartsRun } from "./flow/card-runs.js";
@@ -172,6 +172,7 @@ export {
   withLogContext,
   setLogContext,
 } from "./logger.js";
+export { errorForLog, mimeForLog, replyForLog } from "./log-fields.js";
 export type { LogContext, Logger } from "./logger.js";
 export { AGENT_INTROSPECT_TOOL_DEFS } from "./tools/agent-introspect/index.js";
 export { xorDecideTool, MAX_DECIDE_QUESTIONS, validateDecideQuestions, type DecideQuestion, type DecideType } from "./tools/xor/index.js";

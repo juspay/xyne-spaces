@@ -5,6 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { resolveWorkspaceOrg, spacesWorkspaceFacts, type SpacesWorkspaceFacts } from "../lib/spaces-mapping.js";
 import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
@@ -1661,7 +1662,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         spacesUserId: payload.userId,
         context: sessionContext,
       });
-      log.warn(`Dispatch refused for agent=${agent.slug} conv=${payload.conversationId}: ${refusal}`);
+      log.warn(`Dispatch refused for agent=${agent.slug} conv=${payload.conversationId}: ${errorForLog(refusal)}`);
     }
     }; // end dispatchRunForTarget
 
@@ -2736,7 +2737,7 @@ async function handleAutomationWebhookAs(
     runResult.ok ? { success: true, sessionId: runResult.sessionId } : { success: false, error: runResult.error },
   );
   clog.info(
-    `[webhook] AUTODBG ${sessionId}: run start responded status=${status} bodyLen=${text.length} body=${text.slice(0, 200)}`,
+    `[webhook] AUTODBG ${sessionId}: run start responded status=${status} bodyLen=${text.length} reply=${runResult.ok ? "ok" : errorForLog(runResult.error)}`,
   );
   if (status < 200 || status >= 300) {
     await releaseAutomationSlot();
@@ -4158,7 +4159,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
         // No messageId in the postMessage response → Turn 2's todo-write can't
         // update this card in place and will post a NEW one (duplicate). Surface
         // it so a Spaces API contract change is caught instead of failing silently.
-        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { planResp });
+        log.warn(`Plan card posted but no messageId returned — Turn 2 may post a duplicate card (conv=${ctx.conversationId})`, { fields: Object.keys(planResp) });
       }
       log.info(`Posted plan card (${phase}) in thread ${ctx.conversationId}`);
 
@@ -5522,7 +5523,7 @@ async function doRenderPrCard(
         prMessageIds: { ...(fresh.prMessageIds ?? {}), [screenId]: messageId },
       }).catch(() => {});
     } else {
-      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — resp=${JSON.stringify(resp)?.slice(0, 200)}`);
+      clog.warn(`[pr-card] postMessage returned no messageId for screenId=${screenId} — fields=${Object.keys(resp).join(",")}`);
     }
   } else {
     clog.info(`[pr-card] updating card in place screenId=${screenId} messageId=${existing} → status=${pr.status}`);
@@ -6268,14 +6269,14 @@ export async function handleRunProgress(body: Record<string, unknown>): Promise<
         spacesAppUserId: ctx.spacesAppUserId,
         bot: ctx.bot,
       }, toolLabel);
-      log.info(`Progress (ephemeral): ${toolLabel} → conv=${ctx.conversationId}`);
+      log.info(`Progress (ephemeral) → conv=${ctx.conversationId}`);
     } else if (ctx.progressMessageId) {
       await spacesBot("chat/updateMessage", { body: {
         messageId: ctx.progressMessageId,
         markdownText: `${toolLabel}`,
         userId: ctx.spacesAppUserId,
       } }, ctx.bot);
-      log.info(`Progress (placeholder): ${toolLabel} → messageId=${ctx.progressMessageId}`);
+      log.info(`Progress (placeholder) → messageId=${ctx.progressMessageId}`);
     }
     // else: placeholder mode with no placeholderId (initial post failed) — silently skip
   } catch (err) {

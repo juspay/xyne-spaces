@@ -14,6 +14,7 @@ import type { ToolDefinition, ToolExecutionContext } from "../types.js";
 import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
+import { errorForLog } from "../../log-fields.js";
 import { publicFetch, serviceFetch } from "../../mcp/outbound.js";
 import { readCapped } from "../../mcp/safe-fetch.js";
 const log = createLogger("tools");
@@ -210,8 +211,7 @@ async function fetchLinkedImages(slides: unknown[]): Promise<LinkedImages> {
         left -= bytes.length;
         found.set(link, `data:image/${type};base64,${bytes.toString("base64")}`);
       } catch (err) {
-        const { name, code, message } = err as { name?: string; code?: string; message?: string };
-        log.warn(`[ppt] linked image left out: ${code ?? (name === "Error" ? message : name)}`);
+        log.warn(`[ppt] linked image left out: ${errorForLog(err)}`);
       }
     }
   };
@@ -404,7 +404,7 @@ async function callLlmForSlides(
     try {
       parsed = JSON.parse(extractJson(rawContent));
     } catch (err) {
-      log.error(`[ppt] JSON parse failed. Raw (first 600): ${rawContent.slice(0, 600)}`);
+      log.error(`[ppt] JSON parse failed. chars=${rawContent.length}`);
       throw new Error(
         `LLM returned invalid JSON: ${err instanceof Error ? err.message : err}`,
       );
@@ -445,7 +445,7 @@ async function callLlmForSlides(
   try {
     parsed = JSON.parse(extractJson(rawContent));
   } catch (err) {
-    log.error(`[ppt] JSON parse failed. Raw (first 600): ${rawContent.slice(0, 600)}`);
+    log.error(`[ppt] JSON parse failed. chars=${rawContent.length}`);
     throw new Error(
       `LLM returned invalid JSON: ${err instanceof Error ? err.message : err}`,
     );
@@ -601,7 +601,7 @@ async function renderPptBuffer(pptConfig: {
         skipped++;
         log.warn(
           `[ppt] slide ${si + 1} obj ${oi + 1} (type="${String(obj["type"])}") failed — skipping: ${
-            objErr instanceof Error ? objErr.message : objErr
+            errorForLog(objErr)
           }`,
         );
       }
@@ -680,8 +680,7 @@ export const createPptTool: ToolDefinition = {
     const llm = resolveLlmConfig(context);
     if (typeof llm === "string") return llm;
 
-    const preview = query.length > 80 ? `${query.slice(0, 80)}...` : query;
-    log.info(`[create-ppt] ${numSlides} slides, model=${llm.model}, query="${preview}"`);
+    log.info(`[create-ppt] ${numSlides} slides, model=${llm.model}, queryChars=${query.length}`);
 
     try {
       const userPrompt =
@@ -699,7 +698,7 @@ export const createPptTool: ToolDefinition = {
       return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[create-ppt] error: ${msg}`);
+      log.error(`[create-ppt] error: ${errorForLog(error)}`);
       return `Error creating presentation: ${msg}`;
     }
   },
@@ -764,9 +763,8 @@ export const editPptTool: ToolDefinition = {
     const llm = resolveLlmConfig(context);
     if (typeof llm === "string") return llm;
 
-    const preview = changeRequest.length > 80 ? `${changeRequest.slice(0, 80)}...` : changeRequest;
     log.info(
-      `[edit-ppt] prev=${prevObj.slides.length} slides, target=${numSlides ?? "same"}, model=${llm.model}, change="${preview}"`,
+      `[edit-ppt] prev=${prevObj.slides.length} slides, target=${numSlides ?? "same"}, model=${llm.model}, changeChars=${changeRequest.length}`,
     );
 
     try {
@@ -796,7 +794,7 @@ export const editPptTool: ToolDefinition = {
       return formatAttachmentResponse(buffer, title, pptConfig, imagesLeftOut);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Unknown error";
-      log.error(`[edit-ppt] error: ${msg}`);
+      log.error(`[edit-ppt] error: ${errorForLog(error)}`);
       return `Error editing presentation: ${msg}`;
     }
   },

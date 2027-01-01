@@ -1,3 +1,4 @@
+import { isCurrentUser } from "../../../../lib/identity";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   UsersThreeIcon,
@@ -160,17 +161,18 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
   // to hand the agent to someone new, add them first, then make them owner.
   const [transferTarget, setTransferTarget] = useState<ShareRow | null>(null);
   const [transferring, setTransferring] = useState(false);
+  const isOwner = isCurrentUser(agent.ownerUserId);
 
   const handleTransfer = useCallback(
     async (target: ShareRow) => {
       if (transferring) return;
       setTransferring(true);
       try {
-        await transferAgentOwnership(agent.slug, userId, target.userId);
+        await transferAgentOwnership(agent, userId, target.userId);
         showSnackbar({
           variant: "success",
           title: `${target.user.name} is now the owner`,
-          description: "You keep editor access to this agent.",
+          description: `${isOwner ? "You keep" : "The previous owner keeps"} editor access to this agent.`,
         });
         const updated = await listAgentShares(agent.slug, userId);
         setShares(updated);
@@ -188,7 +190,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
         setTransferring(false);
       }
     },
-    [agent.slug, userId, transferring, showSnackbar, onAgentUpdated],
+    [agent.slug, userId, isOwner, transferring, showSnackbar, onAgentUpdated],
   );
 
   const handleAdd = useCallback(async () => {
@@ -197,7 +199,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
     if (!target || adding) return;
     setAdding(true);
     try {
-      await addAgentShare(agent.slug, userId, target, newRole);
+      await addAgentShare(agent, userId, target, newRole);
       showSnackbar({ variant: "success", title: "Contributor added" });
       setQuery("");
       setSelected(null);
@@ -414,7 +416,7 @@ export function ContributorsTab({ agent, userId, permissions, onAgentUpdated }: 
         title={`Make ${transferTarget?.user.name ?? ""} the owner?`}
         description={
           "This takes effect immediately — they do not have to accept. They inherit the agent's stored provider credentials and MCP connections, " +
-          "and can manage who it is shared with. You stay on as an editor. The agent keeps its installs, webhooks and schedules."
+          `and can manage who it is shared with. ${isOwner ? "You stay" : "The owner until now stays"} on as an editor. The agent keeps its installs, webhooks and schedules.`
         }
         confirmLabel="Transfer ownership"
         onConfirm={() => {

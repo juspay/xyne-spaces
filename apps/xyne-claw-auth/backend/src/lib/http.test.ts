@@ -90,6 +90,13 @@ describe("errorMiddleware", () => {
     expect(res._status).toBe(400);
     expect(res._json).toEqual({ success: false, error: "invalid name", field: "name" });
   });
+  it("answers an upload over its route's limits with 413 or 400", () => {
+    for (const [code, status, error] of [["LIMIT_FILE_SIZE", 413, "A file is too large"], ["LIMIT_FILE_COUNT", 400, "Too many files"]] as const) {
+      const res = mockRes();
+      errorMiddleware(Object.assign(new Error("x"), { name: "MulterError", code }), {} as Request, res, vi.fn() as NextFunction);
+      expect([res._status, res._json]).toEqual([status, { success: false, error }]);
+    }
+  });
   it("maps an unknown error to a generic logged 500", () => {
     const res = mockRes();
     errorMiddleware(new Error("boom"), { method: "GET", originalUrl: "/x" } as Request, res, vi.fn() as NextFunction);
@@ -112,6 +119,14 @@ describe("publicError", () => {
     expect(publicError(new HttpError(502, "The gateway rejected this key (401)."))).toBe("The gateway rejected this key (401).");
     const refused = Object.assign(new Error("data plane /v1/x 409: text-changed"), { name: "DataPlaneError", status: 409, reason: "text-changed" });
     expect(publicError(refused)).toBe("text-changed");
+  });
+  it("leaves an answer that asks for the admin's passkey as it is", () => {
+    const ask = { action: "org-member-remove", target: "user-2", role: "org-admin", names: { "user-2": "Two" } };
+    const err = new HttpError(403, "admin-passkey-required", undefined, ask);
+    expect(publicError(err, "Something failed")).toBe("admin-passkey-required");
+    const res = mockRes();
+    errorMiddleware(err, {} as Request, res, vi.fn() as NextFunction);
+    expect([res._status, res._json]).toEqual([403, { success: false, error: "admin-passkey-required", ...ask }]);
   });
   it("answers any other failure with the fallback", () => {
     expect(publicError(new Error("connect ECONNREFUSED 10.0.0.1:5432"))).toBe("Internal server error");

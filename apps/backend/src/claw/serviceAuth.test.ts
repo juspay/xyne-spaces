@@ -30,7 +30,7 @@ jest.mock('@/services/redisService', () => ({
   redisService: { set: jest.fn(async (k: string) => (seen.has(k) ? false : (seen.add(k), true))) },
 }));
 
-import { authenticateService, authenticateServiceBody, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
+import { authenticateService, authenticateServiceBody, scopeTokenHash, serviceAuthHeaders, verifyServiceAssertion } from './serviceAuth';
 import { mtlsKeysReady, verifyEs256, spacesPublicKey } from './jwt';
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -126,6 +126,18 @@ describe('authenticateService', () => {
       qh: createHash('sha256').update(query).digest('hex'),
     });
     expect(read('http://claw-auth:3003/claw/api/v1/internal/agents/installed')?.qh).toBeUndefined();
+  });
+
+  it('carries the hash of the scope token sent with the call, and none without one', () => {
+    const read = (scopeToken?: string) => {
+      const v = verifyEs256(serviceAuthHeaders('xyne-claw-auth', 'POST', 'http://claw-auth:3003/x', '{}', scopeToken)['x-service-assertion'], spacesPublicKey, { issuer: 'xyne-spaces', audience: 'xyne-claw-auth', typ: 'xyne-service+jwt', maxLifetimeSeconds: 120 });
+      return typeof v === 'string' ? undefined : v.payload;
+    };
+    // SHA-256("abc"), base64url without padding.
+    expect(scopeTokenHash('abc')).toBe('ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0');
+    expect(read('a.b.c')?.sth).toBe(createHash('sha256').update('a.b.c').digest('base64url'));
+    expect(read()?.sth).toBeUndefined();
+    expect(read('')?.sth).toBeUndefined();
   });
 
   it('takes a call that needs a signed body only with the body its assertion signed', async () => {

@@ -16,7 +16,8 @@ type Config struct {
 	MediaURL, MediaToken string
 	GatewayURL           string
 	EncryptionURL        string
-	// SigningKey (PKCS#8 PEM, P-256) signs every request to the backend.
+	// SigningKey (PKCS#8 PEM, P-256) signs every request to the backend and to the encryption
+	// service, under the key id derived from its public key.
 	SigningKey string
 	Bucket     *storage.BucketHandle
 	// STTStreaming transcribes speech as it goes (the gateway's /stt/stream); off, each speech
@@ -31,15 +32,19 @@ type Transcriber struct {
 }
 
 func New(c Config) (*Transcriber, error) {
-	sign, err := newSigner(c.SigningKey)
+	toBackend, err := newSigner(c.SigningKey, audBackend)
+	if err != nil {
+		return nil, err
+	}
+	toEncryption, err := newSigner(c.SigningKey, audEncryption)
 	if err != nil {
 		return nil, err
 	}
 	return &Transcriber{bucket: c.Bucket, streaming: c.STTStreaming, services: newServices(
-		service{url: c.BackendURL + "/internal/transcription-agent", signer: sign},
+		service{url: c.BackendURL + "/internal/transcription-agent", signer: toBackend},
 		service{url: c.MediaURL, header: "Authorization", secret: "Bearer " + c.MediaToken},
 		service{url: c.GatewayURL},
-		service{url: c.EncryptionURL + "/internal/encryption/transcription"},
+		service{url: c.EncryptionURL + "/internal/encryption/transcription", signer: toEncryption},
 	)}, nil
 }
 

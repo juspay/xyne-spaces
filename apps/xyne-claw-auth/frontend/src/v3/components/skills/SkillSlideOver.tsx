@@ -136,7 +136,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, {
+      await updateSkill(skill, {
         name: editName,
         description: editDescription,
       });
@@ -149,9 +149,10 @@ export function SkillSlideOver({
       showSnackbar({
         variant: "error",
         title:
-          status === 403 || status === 404
+          status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
+        description: status !== 404 && err instanceof Error ? err.message : undefined,
       });
     } finally {
       setSaving(false);
@@ -162,7 +163,7 @@ export function SkillSlideOver({
     if (!skill || saving) return;
     setSaving(true);
     try {
-      await updateSkill(skill.slug, { content: editContent });
+      await updateSkill(skill, { content: editContent });
       setEditingContent(false);
       showSnackbar({ variant: "success", title: "Content saved" });
       onUpdated();
@@ -172,9 +173,10 @@ export function SkillSlideOver({
       showSnackbar({
         variant: "error",
         title:
-          status === 403 || status === 404
+          status === 404
             ? "Only the owner can modify this skill"
             : "Failed to update skill",
+        description: status !== 404 && err instanceof Error ? err.message : undefined,
       });
     } finally {
       setSaving(false);
@@ -207,13 +209,13 @@ export function SkillSlideOver({
       setFilesLoading(true);
       try {
         const pending = await readSkillFilesFromFileList(browserFiles);
-        await replaceSkillFiles(skill.slug, pending.map(({ relativePath, content, contentType }) => ({
+        await replaceSkillFiles(skill, pending.map(({ relativePath, content, contentType }) => ({
           relativePath, content, ...(contentType ? { contentType } : {}),
         })));
         setFiles(await listSkillFiles(skill.slug));
         showSnackbar({ variant: "success", title: "Files uploaded" });
-      } catch {
-        showSnackbar({ variant: "error", title: "Failed to upload files" });
+      } catch (err) {
+        showSnackbar({ variant: "error", title: "Failed to upload files", description: err instanceof Error ? err.message : undefined });
       } finally {
         setFilesLoading(false);
         if (inputEl) inputEl.value = "";

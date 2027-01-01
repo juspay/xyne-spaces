@@ -8,6 +8,8 @@ import { config as appConfig } from '@/config/env';
 import { gatewayTwinsToDek, sealForVespaGateway } from '@/services/encryption/transformForRecipient';
 import { isCanvasChunk } from '@xyne/crypto/canvasBlob';
 import { currentWorkspaceId } from '@/database/tenant/context';
+import { scopeHeadersFor, scopeTokenFor } from '@/services/scopeHeaders';
+import { SCOPE_TOKEN_HEADER } from '@/services/encryption/scopeToken';
 
 /** Canvas chunks come sealed under the canvas key, which only claw-auth holds: drop them so a canvas hit shows no text. */
 function dropCanvasChunks(v: unknown): void {
@@ -256,7 +258,11 @@ class VespaClient {
     }
     // One workspace for both steps: the gateway seals the twins under it, and they are converted under it.
     const workspaceId = options.workspaceId ?? workspaceInFields(fields);
-    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId);
+    // The gateway forwards the workspace scope to the service that seals the twins. A write never sends the request's
+    // user token: the job's token, or one signed for the workspace.
+    const write = operation !== 'get';
+    const scope = scopeHeadersFor({ workspaceId, noUserToken: write });
+    const built = await this.gateway<GatewayDocument>(GATEWAY_DOCUMENT_PATH, body, workspaceId, scope);
     // The gateway seals the `_enc` twins to the encryption service; they are stored under the workspace's key.
     if (built.fields) {
       built.fields = await gatewayTwinsToDek(built.fields, workspaceId);
@@ -387,6 +393,12 @@ class VespaClient {
     }
     if (workspaceId) {
       headers['X-Workspace-Id'] = workspaceId;
+    }
+    // The orchestrator runs the search with this token: the calls it makes for it (sealing the query for the
+    // gateway) carry it: the request's user token, or the running job's.
+    const scope = scopeTokenFor({ workspaceId });
+    if (scope) {
+      headers[SCOPE_TOKEN_HEADER] = scope;
     }
     try {
       const response = await this.fetchWithRetry(url, { method: 'POST', headers, body: JSON.stringify(payload) });

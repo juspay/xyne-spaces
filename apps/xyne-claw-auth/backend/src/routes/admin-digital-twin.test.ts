@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   disable: vi.fn(),
   backfill: vi.fn(),
   audit: vi.fn(),
+  passkey: vi.fn(),
 }));
 
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: mocks.audit }));
@@ -38,18 +39,24 @@ vi.mock("../services/adminDigitalTwinControl.js", () => ({
   adminEnableDigitalTwin: mocks.enable,
   adminDisableDigitalTwin: mocks.disable,
   adminStartDigitalTwinBackfill: mocks.backfill,
+  parseAdminBackfillWindow: () => ({}),
   summarizeAdminBackfill: () => ({ status: "not_started" }),
 }));
+
+// Every change here asks for it: admin-passkey.routes.test.ts.
+vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: mocks.passkey }));
 
 vi.mock("../logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
+import { HttpError } from "../lib/http.js";
 import { adminDigitalTwinRouter } from "./admin-digital-twin.js";
 
 describe("admin Digital Twin router security", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.passkey.mockResolvedValue(undefined);
     mocks.userFindMany.mockResolvedValue([]);
     // Users "user-1" and "user-2" are in org-1; anyone else is in another org.
     mocks.userFindFirst.mockImplementation(async ({ where }: { where: { id: string; orgId: string } }) =>
@@ -254,5 +261,37 @@ describe("admin Digital Twin router security", () => {
     mocks.enable.mockRejectedValueOnce(new Error("no"));
     await change("enable", "user-1");
     expect(mocks.audit).not.toHaveBeenCalled();
+  });
+
+  async function changeList(body: { change: string; userIds: string[]; backfill?: unknown }): Promise<unknown> {
+    mocks.userFindMany.mockResolvedValue(body.userIds.map((id) => ({ id, name: id, digitalTwinEnabled: body.change !== "enable" })));
+    const handler = layers.find((candidate) => candidate.route?.path === "/users/list")?.route?.stack.at(-1)?.handle;
+    const { response, json } = responseProbe();
+    await handler!({ params: {}, headers: { "x-user-id": "admin-1", "x-org-id": "org-1" }, body } as unknown as Request, response, vi.fn());
+    return json.mock.calls[0]?.[0];
+  }
+
+  it("records nothing when the passkey is refused, and answers with what to approve", async () => {
+    const ask = { action: "digital-twin-disable-list", target: "2 people", role: "org-admin", names: { "user-1": "One" } };
+    mocks.passkey.mockRejectedValue(new HttpError(403, "admin-passkey-required", undefined, ask));
+    await change("enable", "user-1");
+    await change("disable", "user-1");
+    await change("backfill", "user-1", { backfill: window });
+    expect(await changeList({ change: "disable", userIds: ["user-1", "user-2"] })).toEqual({ success: false, error: "admin-passkey-required", ...ask });
+    expect(mocks.passkey).toHaveBeenCalledTimes(4);
+    for (const fn of [mocks.enable, mocks.disable, mocks.backfill, mocks.audit]) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["enable", undefined, {}],
+    ["disable", undefined, {}],
+    ["backfill", window, window],
+  ])("records %s of a list once per person, only for those it worked for", async (action, backfill, dates) => {
+    const service = { enable: mocks.enable, disable: mocks.disable, backfill: mocks.backfill }[action]!;
+    service.mockRejectedValueOnce(new Error("no"));
+    await changeList({ change: action, userIds: ["user-1", "user-2", "user-3"], backfill });
+    expect(mocks.audit.mock.calls.map(([row]) => [row.actorUserId, row.targetId, row.metadata])).toEqual(
+      ["user-2", "user-3"].map((id) => ["admin-1", id, { kind: "digitalTwin", action, ...dates }]),
+    );
   });
 });
