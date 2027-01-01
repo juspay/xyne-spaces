@@ -27,6 +27,7 @@ import {
 } from "../repositories/index.js";
 import { getRequesterId, getOrgId, isAgentAdmin } from "../middleware/agent-acl.js";
 import { guard } from "../acl/guard.js";
+import { serverInOrg } from "../acl/policies/connector.js";
 import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { auditSubagent, type SubagentChange, type SubagentChangeDetail } from "../lib/subagent-audit.js";
@@ -858,7 +859,7 @@ router.get("/:name/mcp/connections/intake", guard({ who: ["user"], params: { nam
   const definition = await resolveEditableSubagent(req);
   const { mcpServerType, slug = "default" } = req.query;
   if (typeof mcpServerType !== "string" || typeof slug !== "string" || !isValidInstanceSlug(slug)) throw badRequest("mcpServerType and a valid slug are required");
-  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  const server = await serverInOrg(mcpServerType, definition.orgId);
   if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
   ok(res, await connectorIntake({ kind: "subagent", subagentDefinitionId: definition.id, mcpServerId: server.id, slug }, server.type));
 }));
@@ -885,7 +886,7 @@ router.post("/:name/mcp/connections", guard({ who: ["user"], params: { name: sub
   if (nonOverridable !== undefined && typeof nonOverridable !== "boolean") {
     throw badRequest("nonOverridable must be a boolean");
   }
-  const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+  const server = await serverInOrg(mcpServerType, subagent.orgId);
   if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
 
   const sealed = await sealTypedConnector({
@@ -957,7 +958,7 @@ router.delete(
     const requesterId = getRequesterId(req)!;
     const { mcpServerType, instanceSlug } = req.params as { mcpServerType: string; instanceSlug: string };
     if (!isValidInstanceSlug(instanceSlug)) throw badRequest("Invalid instance slug");
-    const server = await prisma.mcpServer.findUnique({ where: { type: mcpServerType } });
+    const server = await serverInOrg(mcpServerType, subagent.orgId);
     if (!server) throw notFound(`Unknown mcpServerType: ${mcpServerType}`);
 
     // deleteMany is idempotent: it removes the row if present and reports the

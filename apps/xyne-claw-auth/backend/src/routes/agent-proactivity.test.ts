@@ -2,8 +2,8 @@ import type { Request, Response } from "express";
 import { beforeEach, expect, it, vi } from "vitest";
 
 /** POST /proactivity/draft: the draft run's row is written before the run is dispatched. */
-const m = vi.hoisted(() => ({ runFor: vi.fn(), startRow: vi.fn(), failRow: vi.fn(async () => 1), message: vi.fn(async () => ({})), setSession: vi.fn(async () => undefined) }));
-vi.mock("../config.js", () => ({ CONFIG: {} }));
+const m = vi.hoisted(() => ({ runFor: vi.fn(), startRow: vi.fn(), failRow: vi.fn(async () => 1), message: vi.fn(async () => ({})), setSession: vi.fn(async (..._args: unknown[]) => undefined) }));
+vi.mock("../config.js", () => ({ CONFIG: { internalUrl: "http://claw-auth" } }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../db.js", () => ({
   prisma: { agent: { findFirst: async () => ({ id: "a1", slug: "helper", name: "Helper", orgId: "org-1", config: {}, spacesAppId: "app", spacesAppUserId: "bot" }) } },
@@ -69,6 +69,19 @@ it("starts no draft whose row can't be written", async () => {
   expect(m.startRow).toHaveBeenCalledOnce();
   expect(dispatched).not.toHaveBeenCalled();
   expect(m.setSession).not.toHaveBeenCalled();
+});
+
+it("writes the draft's session, as proactivity's, before the run is dispatched, and none if it can't", async () => {
+  const { body } = await draft();
+  expect(m.setSession).toHaveBeenCalledExactlyOnceWith(body["sessionId"], expect.objectContaining({ triggerSource: "proactivity", channelId: "ch-1", task: MARKER }), { skipConversationIndex: true });
+  expect(m.setSession.mock.invocationCallOrder[0]!).toBeLessThan(dispatched.mock.invocationCallOrder[0]!);
+  // Its own callback is named, so start-run.ts stores no session of its own over this one.
+  expect(m.runFor.mock.calls[0]![0].callbackUrl).toBe("http://claw-auth/claw/api/v1/webhook/result");
+  dispatched.mockClear();
+  m.setSession.mockRejectedValueOnce(new Error("redis down"));
+  expect((await draft()).status).toBe(502);
+  expect(dispatched).not.toHaveBeenCalled();
+  expect(m.failRow).toHaveBeenCalledOnce();
 });
 
 it("closes the row of a draft that wasn't dispatched", async () => {

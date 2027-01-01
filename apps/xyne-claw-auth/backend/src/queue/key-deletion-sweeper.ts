@@ -1,6 +1,6 @@
 /** The keys of deleted conversations that couldn't go at once (lib/vault-shred.ts): tried again when due. */
 import { runAs } from "../acl/principal.js";
-import { servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { servicePrincipal, userPrincipalIn } from "../acl/identity.js";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
@@ -21,7 +21,8 @@ export async function deleteDueKeys(): Promise<void> {
     const due = await runAs(servicePrincipal("scheduler"), () =>
       prisma.conversationKeyDeletion.findMany({ where: { nextTryAt: { lte: new Date() } }, orderBy: { nextTryAt: "asc" }, take: BATCH }));
     for (const note of due) {
-      await runAs(await userPrincipal(note.userId, note.orgId), () => deleteNotedKey(note));
+      // Also for one who has left the org since: what they deleted stays deleted.
+      await runAs(await userPrincipalIn(note.userId, note.orgId), () => deleteNotedKey(note));
     }
   } catch (err) {
     log.warn(`[key-deletion-sweeper] sweep failed: ${errMsg(err)}`);

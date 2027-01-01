@@ -11,6 +11,7 @@
 
 import { randomUUID } from "crypto";
 import { Router, type Request, type Response } from "express";
+import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { proactivityConversationId } from "../lib/conversation-kind.js";
 import { asyncHandler } from "../lib/http.js";
@@ -171,7 +172,9 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     workspaceId,
     conversationId: runConversationId,
     traceId: runConversationId,
-    // No callbackUrl: the standard /webhook/result handles it and forwards it (below).
+    // The standard /webhook/result handles it and forwards it. Named here, so start-run.ts keeps
+    // the session written below instead of storing its own.
+    callbackUrl: `${CONFIG.internalUrl}/claw/api/v1/webhook/result`,
     // No progressUrl: an unprompted draft shows nothing in the thread until it posts.
     idempotencyKey: key,
     detached: true,
@@ -186,7 +189,8 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
   }, {
     userId: AGENT_RUN_USER,
     spacesAgent,
-    // Its row, before it is dispatched. No row, no run.
+    // Its row and its session, before it is dispatched: its tool listing and calls read from them
+    // what kind of run it is. Without either, no run.
     onTask: async (marker) => {
       await agentRunRepository.start({
         sessionId,
@@ -199,6 +203,38 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
         channelId,
         workspaceId,
       });
+      await setSession(
+        sessionId,
+        {
+          mentionedUserId: identity.spacesAppUserId,
+          senderId: AGENT_RUN_USER,
+          ...(spacesAgent ? { spacesAgent } : {}),
+          senderName: senderName ?? agent.slug,
+          // The room: the call-boundary guard keeps Spaces reads to it and public channels.
+          channelId,
+          channelName: channelName ?? "",
+          conversationId,
+          task: marker,
+          agentId: agent.id,
+          agentOrgId: agent.orgId,
+          agentSlug: agent.slug,
+          agentName: agent.name,
+          responseMode: "conversation",
+          triggerSource: PROACTIVITY_TRIGGER,
+          // A draft, never a thread reply: forwarded to the backend, which posts it, if anything.
+          resultForwardUrl: callbackUrl,
+          suppressThreadReply: true,
+          // App mode: Spaces is served with the bot's token, never a person's.
+          isAutomation: true,
+          bot: identity.bot,
+          spacesAppId: identity.spacesAppId,
+          spacesAppUserId: identity.spacesAppUserId,
+          workspaceId,
+          traceId: runConversationId,
+        },
+        // The real thread may have tagged runs of this agent; never shadow their index.
+        { skipConversationIndex: true },
+      );
     },
   })).catch((err: unknown) => {
     log.warn(`[proactivity] dispatch failed agent=${agent.slug}: ${err instanceof Error ? err.message : err}`);
@@ -209,40 +245,6 @@ agentProactivityRouter.post("/proactivity/draft", requireSpacesService, guard({ 
     res.status(502).json({ success: false, error: dispatched?.error ?? `dispatch failed (${dispatched?.status ?? "network"})` });
     return;
   }
-
-  // Before answering: claw lists tools within milliseconds, and the listing reads this.
-  await setSession(
-    sessionId,
-    {
-      mentionedUserId: identity.spacesAppUserId,
-      senderId: AGENT_RUN_USER,
-      ...(spacesAgent ? { spacesAgent } : {}),
-      senderName: senderName ?? agent.slug,
-      // The room: the call-boundary guard keeps Spaces reads to it and public channels.
-      channelId,
-      channelName: channelName ?? "",
-      conversationId,
-      task: dispatched.task,
-      agentId: agent.id,
-      agentOrgId: agent.orgId,
-      agentSlug: agent.slug,
-      agentName: agent.name,
-      responseMode: "conversation",
-      triggerSource: PROACTIVITY_TRIGGER,
-      // A draft, never a thread reply: forwarded to the backend, which posts it, if anything.
-      resultForwardUrl: callbackUrl,
-      suppressThreadReply: true,
-      // App mode: Spaces is served with the bot's token, never a person's.
-      isAutomation: true,
-      bot: identity.bot,
-      spacesAppId: identity.spacesAppId,
-      spacesAppUserId: identity.spacesAppUserId,
-      workspaceId,
-      traceId: runConversationId,
-    },
-    // The real thread may have tagged runs of this agent; never shadow their index.
-    { skipConversationIndex: true },
-  ).catch((err: unknown) => log.warn(`[proactivity] setSession failed ${sessionId}: ${err instanceof Error ? err.message : err}`));
 
   res.json({ success: true, sessionId });
 

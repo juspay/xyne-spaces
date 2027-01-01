@@ -11,8 +11,8 @@ import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
 import { sealCard } from "../lib/card-signing.js";
 import { AGENT_RUN_USER, agentRunConversationId, isAgentRunUser } from "../lib/agent-owned-run.js";
-import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
-import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
+import { agentAppId } from "../lib/spaces-agent-client.js";
+import { agentInWorkspace, handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
 import { errKind, errMsg } from "../lib/errors.js";
 import {
@@ -85,7 +85,7 @@ import { deliverXyneAiFlow, resolveXyneAiCardTarget } from "../lib/flow-card-del
 import { renderAgentProfileCard, renderAgentProfileListCard, renderAgentSummaryCard } from "../lib/agent-card-render.js";
 import { renderConnectorSuggestCard, renderProviderSuggestCard } from "../lib/connector-card-render.js";
 import { buildWriteApprovalCardFlow, formatActionDescription, mintWriteCardAction, readPendingWriteAction } from "../lib/write-card-render.js";
-import { unregisteredUserTemplate } from "../constants.js";
+import { NOT_IN_ORG_TEXT, unregisteredUserTemplate } from "../constants.js";
 import {
   registerRunRecovery,
   touchRunRecovery,
@@ -108,12 +108,13 @@ import { ensureUserExists, linkedClawUserId, resolveClawUserIdForSpacesIdentity,
 import { finalizeOrphanedRun } from "../services/orphan-run-finalizer.js";
 import { requireResultToken, resultRun } from "../middleware/require-auth.js";
 import { guard } from "../acl/guard.js";
-import { currentPrincipal, enterAs, principalOf, runAs } from "../acl/principal.js";
+import { currentPrincipal, enterAs, isPersonInOrg, principalOf, runAs, isSelf } from "../acl/principal.js";
 import { sharedRuns, threadRuns } from "../acl/policies/agent-run.js";
-import { agentOfAppIn, userPrincipal } from "../acl/identity.js";
+import { agentOfAppIn, userPrincipal, storedRun } from "../acl/identity.js";
 import { queuedPrincipal } from "../lib/queued-principal.js";
 import { appEventSender, beforeSender, automationPrincipal, resolveResultContext, RUN_EVENT_TYPES, senderWritesConversation } from "./webhook-acl.js";
 import * as session from "../acl/policies/session.js";
+import { closeRunOfFormerMember } from "../services/ended-membership.js";
 import { sendStoredExternalResultCallback, isInternalCallbackOrigin, isAllowedExternalCallbackUrl, type ExternalResultCallbackConfig } from "../surfaces/external-api/delivery.js";
 import { decryptSurfaceSecret, encryptSurfaceSecret } from "../lib/surface-resolver.js";
 import {
@@ -861,7 +862,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         {
           channelId: payload.channelId,
           conversationId: payload.conversationId,
-          markdownText: unregisteredUserTemplate(CONFIG.spacesAppUrl),
+          markdownText: res.locals["senderLeftOrg"] === true ? NOT_IN_ORG_TEXT : unregisteredUserTemplate(CONFIG.spacesAppUrl),
           metadata: { contentFormat: "markdown" },
         }
       ).catch((err) => {
@@ -1774,6 +1775,27 @@ async function clearSpacesAgentProgress(
   });
 }
 
+/**
+ * After `end` closes a run of a former member (the acting person) that reports no end of its own:
+ * its progress goes, and its conversation takes the next queued message.
+ */
+export async function freeConversationOf(run: { sessionId: string; agentSlug: string; conversationId: string | null }, end: () => Promise<unknown>): Promise<void> {
+  // Read first: ending the run drops its recovery, which may hold the context.
+  const ctx = await resolveSessionContext(run.sessionId, run.conversationId, run.agentSlug).catch(() => null);
+  await end();
+  if (!run.conversationId) return;
+  if (USE_EPHEMERAL_PROGRESS) await clearSpacesAgentProgress(run.sessionId, ctx);
+  const scope = draftOwnerScope(ctx ?? {});
+  const owner = await getSlotOwner(run.conversationId, run.agentSlug, scope);
+  // Another person's run may have the conversation now. The marker's session tells, by its row (a
+  // retry keeps the first session's id there); its person is only who took the conversation first.
+  if (owner?.sessionId && owner.sessionId !== run.sessionId) {
+    const holder = await storedRun(owner.sessionId);
+    if (holder?.status === "running" && !isSelf(currentPrincipal(), holder.userId)) return;
+  } else if (!owner?.sessionId && owner?.userId && !isSelf(currentPrincipal(), owner.userId)) return;
+  await drainNextQueued(run.conversationId, run.agentSlug, undefined, scope);
+}
+
 interface StopReconcileSummary {
   stopped: number;
   cleaned: number;
@@ -2148,7 +2170,15 @@ export async function drainNextQueued(conversationId: string, agentSlug: string,
     // mode preserved, user message created fresh on
     // drain). Conversation-mode entries carry a thin task and re-derive
     // context — the legacy path.
-    await runAs(await queuedPrincipal(next), () =>
+    const sender = await queuedPrincipal(next);
+    if (!isPersonInOrg(sender)) {
+      // Only this message is dropped: the next one goes on.
+      clog.info(`[msg-queue] conv ${conversationId} agent ${agentSlug}: eventId=${next.eventId} dropped, its sender is no longer in the org`);
+      await failQueuedAutomations([next], "the sender is no longer in the org");
+      if (!(await queueDepth(conversationId, agentSlug, twinUserScopeId))) await refreshQueueNotice(noticeScope, { kind: "cleared", discarded: 1 });
+      return drainNextQueued(conversationId, agentSlug, token, twinUserScopeId, droppedAt);
+    }
+    await runAs(sender, () =>
       next.dispatchPayload && next.sessionContext ? redispatchStoredQueuedMessage(next) : redispatchQueuedMessage(next));
     // Hand the slot to the freshly re-dispatched run: bump the TTL so it owns
     // the conversation for a full window rather than inheriting the remaining
@@ -3226,6 +3256,8 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
   let dedupReleaseConversationId = "";
   let dedupReleaseAgentSlug = "";
   try {
+    // Before anything reads the run as its person, who may have left its org meanwhile.
+    if (sessionId) await closeRunOfFormerMember(sessionId);
     if (sessionId && payload.status === "failed" && payload.error === "sse stream broken") {
       const existingRun = await agentRunRepository.findBySessionId(sessionId).catch(() => null);
       if (existingRun && existingRun.status !== "running") {
@@ -5763,20 +5795,12 @@ router.post("/automation", requireSpacesService, guard({ who: ["service:xyne-spa
     res.status(400).json({ success: false, error: "agentSlug and workspaceId are required" });
     return;
   }
-  const candidates = await prisma.agent.findMany({ where: { slug: agentSlug }, take: 50 });
-  const inWorkspace = [];
-  for (const candidate of candidates) {
-    if (await findAgentInstall(candidate.id, workspaceId)) inWorkspace.push(candidate);
-  }
-  const agent = inWorkspace[0];
-  if (!agent) {
-    res.status(403).json({ success: false, error: `agent "${agentSlug}" is not added to this workspace` });
+  const found = await agentInWorkspace(agentSlug, workspaceId);
+  if (!found.ok) {
+    res.status(found.status).json({ success: false, error: found.error });
     return;
   }
-  if (inWorkspace.length > 1) {
-    res.status(409).json({ success: false, error: `more than one agent "${agentSlug}" is added to this workspace` });
-    return;
-  }
+  const { agent } = found;
   const { userId: _ignored, userName: _n, userEmail: _e, ...rest } = body;
   req.body = { ...rest, agentSlug: agent.slug, workspaceId, runAs: "agent" };
   await handleAutomationWebhook(req, res, agent.slug, agent.orgId);
@@ -6351,7 +6375,8 @@ async function verifyAppEvent(req: Request, res: Response, next: () => void): Pr
   // The rest of the event acts as its sender, the person the token names. One who can't be linked to
   // a Claw account only gets the setup notice (handleWebhook), which reads no one's rows.
   const sender = await appEventSender(ev, agentRow);
-  if (!sender) return beforeSender(() => handleWebhook(req, res, clawUserToken));
+  res.locals["senderLeftOrg"] = !!sender && !isPersonInOrg(sender);
+  if (!sender || !isPersonInOrg(sender)) return beforeSender(() => handleWebhook(req, res, clawUserToken));
   enterAs(req, sender, next);
 }
 

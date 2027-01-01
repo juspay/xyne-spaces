@@ -24,6 +24,7 @@ vi.mock("../lib/spaces-agent-client.js", () => ({
 }));
 vi.mock("../db.js", () => ({
   prisma: {
+    user: { findUnique: vi.fn(async () => ({ orgId: "org-1" })) },
     sandboxRepoConfig: { findUnique: vi.fn(async ({ where }: { where: { orgId_key: { orgId: string; key: string } } }) => (where.orgId_key.key === "app" ? mocks.appProfile : null)) },
     agent: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; orgId: string } }) =>
@@ -104,6 +105,15 @@ describe("devices router callers", () => {
   it("refuses a person with no org", async () => {
     expect((await call("revoke", { spacesRevoke: "signed" }, { userId: "user-1", via: "session" })).status).toBe(404);
     expect(mocks.deviceCall).not.toHaveBeenCalled();
+  });
+
+  it("lets Spaces revoke for a person who has left their org, and does nothing else for them", async () => {
+    const left = { userId: "user-1", via: "delegation" } as VerifiedUser;
+    expect((await call("revoke", { spacesRevoke: "jws" }, left)).status).toBe(200);
+    expect(mocks.deviceCall).toHaveBeenCalledExactlyOnceWith("revoke", { orgId: "org-1", userId: "user-1" }, { spacesRevoke: "jws" });
+    expect((await call("list", {}, left)).status).toBe(404);
+    expect((await call("list", {}, { userId: "user-1", via: "session" } as VerifiedUser)).status).toBe(404);
+    expect(mocks.deviceCall).toHaveBeenCalledOnce();
   });
 
   it("names only the caller's own user and org, never the body's, for whose device or delegation", async () => {

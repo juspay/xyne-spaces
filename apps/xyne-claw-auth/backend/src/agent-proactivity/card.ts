@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { runAs } from "../acl/principal.js";
+import { isPersonInOrg, runAs } from "../acl/principal.js";
 import { agentPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
 import { CONFIG } from "../config.js";
 import { runtimeAuthHeaders } from "../lib/internal-call.js";
@@ -128,7 +128,7 @@ async function saveCard(agentId: string, card: GeneratedCard): Promise<void> {
 
 /**
  * Every agent with a Spaces bot whose card is missing or stale. One at a time: it's an LLM call
- * each. Each runs as the agent's owner in its org, or as the agent when it has none.
+ * each. Each runs as the agent's owner in its org, or as the agent when it has none there.
  */
 export async function refreshStaleRoutingCards(): Promise<{ checked: number; failed: number }> {
   const agents = await runAs(servicePrincipal("scheduler"), () => prisma.agent.findMany({
@@ -138,7 +138,8 @@ export async function refreshStaleRoutingCards(): Promise<{ checked: number; fai
   let failed = 0;
   for (const agent of agents) {
     const refresh = async () => {
-      const editor = agent.ownerUserId ? await userPrincipal(agent.ownerUserId, agent.orgId) : agentPrincipal(agent.orgId, agent.slug);
+      const owner = agent.ownerUserId ? await userPrincipal(agent.ownerUserId, agent.orgId) : undefined;
+      const editor = owner && isPersonInOrg(owner) ? owner : agentPrincipal(agent.orgId, agent.slug);
       return runAs(editor, () => refreshRoutingCard(agent.id));
     };
     await refresh().catch((err: unknown) => {

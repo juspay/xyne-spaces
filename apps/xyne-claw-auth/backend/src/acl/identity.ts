@@ -16,12 +16,16 @@ async function idsOf(userId: string, extra: readonly (string | undefined)[] = []
 }
 
 /**
- * The org a person acts in: theirs, while it is ACTIVE. An archived or deleted org gives none, so
- * every policy refuses what it owns. A Claw user is one person in one org (another org's member is
- * another Claw user), so a run's person never moves to a different org under it.
+ * The org a person acts in: theirs, while it is ACTIVE and they are a current member (an OrgMember
+ * row with no `leftAt`). Otherwise none, so every policy refuses what it owns. A Claw user is one
+ * person in one org (another org's member is another Claw user), so a run's person never moves to a
+ * different org under it.
  */
 export async function activeOrgOfUser(userId: string): Promise<string | undefined> {
-  const user = await prisma.user.findUnique({ where: { id: userId, org: { status: "ACTIVE" } }, select: { orgId: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId, org: { status: "ACTIVE", members: { some: { userId, leftAt: null } } } },
+    select: { orgId: true },
+  });
   return user?.orgId ?? undefined;
 }
 
@@ -31,10 +35,18 @@ async function activeOrg(orgId: string): Promise<string | undefined> {
   return org?.id;
 }
 
-/** A signed-in person. `orgId` is the org their session acts in, already checked ACTIVE (activeOrgOfUser); without it, theirs is looked up. */
+/** A person, in the org they act in now (activeOrgOfUser). With `orgId`, only while it is that org: a job's stored org gives none once they left it. */
 export async function userPrincipal(userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[] = []): Promise<Principal> {
-  const [ids, org] = await Promise.all([idsOf(userId, extraIds), orgId ?? activeOrgOfUser(userId)]);
-  return { kind: "user", userId, ids, orgId: org };
+  const [ids, org] = await Promise.all([idsOf(userId, extraIds), activeOrgOfUser(userId)]);
+  return { kind: "user", userId, ids, orgId: runOrg({ org: orgId }, org) };
+}
+
+/**
+ * The same without looking their org up: for a gate that read `orgId` with activeOrgOfUser for this
+ * request, and for ending what a person left in `orgId` (a run, a deleted chat's key), member or not.
+ */
+export async function userPrincipalIn(userId: string, orgId: string, extraIds: readonly (string | undefined)[] = []): Promise<Extract<Principal, { kind: "user" }>> {
+  return { kind: "user", userId, ids: await idsOf(userId, extraIds), orgId };
 }
 
 /** A run's org: `orgId`, its person's or agent's now, while that is the org its token names (one minted before tokens did names none). */
@@ -99,6 +111,12 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
   return { kind: "run", userId: AGENT_RUN_USER, ids: [AGENT_RUN_USER], orgId, sessionId, agentSlug, ...(workspaceId ? { workspaceId } : {}) };
 }
 
+/** Whose run it is, by its row, for whoever it acts as now. */
+export function storedRun(sessionId: string) {
+  return runAs(servicePrincipal("run-lookup"), () =>
+    prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true, status: true } }));
+}
+
 /**
  * A run by its session's AgentRun row, for code holding the run's ids but not its token (ids
  * claw-auth minted, or signed into a token of its own): a person's run as runPrincipal builds it,
@@ -107,8 +125,7 @@ export function agentPrincipal(orgId: string, agentSlug: string, sessionId = `ag
  * whose org isn't ACTIVE.
  */
 export async function storedRunPrincipal(sessionId: string, held: { userId?: string | undefined; agentSlug?: string | undefined } = {}): Promise<Principal | undefined> {
-  const row = await runAs(servicePrincipal("run-lookup"), () =>
-    prisma.agentRun.findUnique({ where: { sessionId }, select: { userId: true, orgId: true, agentSlug: true, workspaceId: true } }));
+  const row = await storedRun(sessionId);
   if (!row || (held.userId && held.userId !== row.userId) || (held.agentSlug && held.agentSlug !== row.agentSlug)) return undefined;
   if (row.userId !== AGENT_RUN_USER) return personRun({ userId: row.userId, sessionId, agentSlug: row.agentSlug, workspaceId: row.workspaceId, org: row.orgId });
   const orgId = await activeOrg(row.orgId);

@@ -26,6 +26,6 @@ describe("a limited run at the MCP gates", () => {
 
   it("lists and searches the knowledge base only as far as the limit allows", () => {
     expect(mcpSrc).toContain("(isUserScoped || kbCount > 0) && limitAllowsKnowledge");
-    expect(mcpSrc).toContain("knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId))");
+    expect(mcpSrc).toContain("knowledgeBaseDispatch(userId, agentSlug, tool, req.params.sessionId, await runToolLimitFor(req.params.sessionId), sessionAgentOrgId)");
   });
 });

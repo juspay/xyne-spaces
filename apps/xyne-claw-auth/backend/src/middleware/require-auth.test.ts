@@ -5,6 +5,7 @@ process.env["ENCRYPTION_KEY"] = "00".repeat(32);
 
 const state = vi.hoisted(() => ({
   clawUserId: undefined as string | undefined,
+  orgId: undefined as string | undefined,
   config: {
     xyneClawS2sKey: "s2s-secret",
     spacesInternalUrl: "http://spaces.local",
@@ -29,7 +30,7 @@ vi.mock("../lib/service-assertion.js", async (original) => ({
 
 vi.mock("../db.js", () => ({
   prisma: {
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(async () => (state.orgId ? { orgId: state.orgId } : null)) },
     orgMember: { findUnique: vi.fn() },
   },
 }));
@@ -197,11 +198,16 @@ describe("requireAuth: unverifiable identity is 503, not 401", () => {
       expect(next).not.toHaveBeenCalled();
     });
 
-    it.each(["requireAuth", "requireUserAuth"] as const)("%s lets a linked person through", async (gate) => {
+    it.each(["requireAuth", "requireUserAuth"] as const)("%s lets a linked person through while they are in an org, and says so when they aren't", async (gate) => {
       state.clawUserId = "claw-1";
-      const { status, next } = await signedInRequest(gate);
-      expect(status).toBeUndefined();
-      expect(next).toHaveBeenCalledOnce();
+      state.orgId = "org-1";
+      const inOrg = await signedInRequest(gate);
+      expect(inOrg.status).toBeUndefined();
+      expect(inOrg.next).toHaveBeenCalledOnce();
+      state.orgId = undefined;
+      const { status, code, next } = await signedInRequest(gate);
+      expect([status, code]).toEqual([409, "NOT_IN_ORG"]);
+      expect(next).not.toHaveBeenCalled();
     });
 
     it("answers 503, not 409, when linking could not be tried", async () => {

@@ -678,6 +678,18 @@ export async function evictSessionLocal(userId: string, serverType: string, agen
   if (mcpServiceConfigured()) await mcpExecutor().evict([key]);
 }
 
+const EVICT_CHUNK = 500;
+
+/**
+ * Close the sessions these owners have of a stored connector, in chunks. The MCP service tells its
+ * other pods. Tool lists stay: they are cached per ciphertext, so a reconnect lists again.
+ */
+export async function evictSessions(ownerIds: string[], serverType: string): Promise<void> {
+  if (!mcpServiceConfigured()) return;
+  const keys = ownerIds.map((id) => sessionKey(id, serverType));
+  for (let i = 0; i < keys.length; i += EVICT_CHUNK) await mcpExecutor().evict(keys.slice(i, i + EVICT_CHUNK));
+}
+
 function sessionServerType(key: string): string {
   return key.split("#")[0]?.split(":")[1] ?? "";
 }

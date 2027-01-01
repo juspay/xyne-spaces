@@ -1,3 +1,4 @@
+import { NOT_IN_ORG_TEXT } from "../constants.js";
 import { requestPath } from "../lib/request-path.js";
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
@@ -13,8 +14,8 @@ import { DELEGATION_HEADER, verifySpacesDelegation } from "../lib/spaces-delegat
 import { claimDelegationJti } from "../lib/spaces-event-replay.js";
 import { keepPersonBotNote } from "../lib/spaces-agent-client.js";
 import { prisma } from "../db.js";
-import { enterAs, isPerson, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
-import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal } from "../acl/identity.js";
+import { enterAs, isPerson, isPersonInOrg, principalOf, type PersonPrincipal, type Principal } from "../acl/principal.js";
+import { activeOrgOfUser, runOrg, runPrincipal, servicePrincipal, userPrincipal, userPrincipalIn } from "../acl/identity.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { runEnded } from "../lib/run-ended.js";
 
@@ -56,7 +57,7 @@ function remember(req: Request, p: Principal): Principal {
 
 async function userPrincipalFor(req: Request, userId: string, orgId: string | undefined, extraIds: readonly (string | undefined)[]): Promise<Principal> {
   const known = remembered(req, userId);
-  if (!known) return remember(req, await userPrincipal(userId, orgId, extraIds));
+  if (!known) return remember(req, await (orgId ? userPrincipalIn(userId, orgId, extraIds) : userPrincipal(userId, undefined, extraIds)));
   const ids = [...new Set([...known.ids, ...extraIds.filter((v): v is string => !!v)])];
   return { kind: "user", userId, ids, orgId: orgId ?? known.orgId };
 }
@@ -69,7 +70,7 @@ async function userPrincipalFor(req: Request, userId: string, orgId: string | un
  */
 async function runPrincipalFor(req: Request, run: SessionTokenPayload, orgId?: string): Promise<Principal> {
   if (run.uid === AGENT_RUN_USER) return runPrincipal(run);
-  const person = remembered(req, run.uid) ?? (orgId ? ((await userPrincipal(run.uid, orgId)) as PersonPrincipal) : undefined);
+  const person = remembered(req, run.uid) ?? (orgId ? await userPrincipalIn(run.uid, orgId) : undefined);
   if (!person) return remember(req, await runPrincipal(run));
   const org = runOrg(run, orgId ?? person.orgId);
   return remember(req, { kind: "run", userId: run.uid, ids: person.ids, orgId: org, sessionId: run.sid, agentSlug: run.aslug, ...(run.ws ? { workspaceId: run.ws } : {}) });
@@ -330,17 +331,17 @@ function headerValue(req: Request, name: string): string | undefined {
  * are server-asserted (entry stripping removed any client-supplied copies).
  * Resolution failures degrade to the raw Spaces id rather than breaking the
  * request (historic fail-open behavior); `logPrefix` tags that warn path.
- * Returns false when the person has no Claw user (not when that could not be read).
+ * Returns whether the person has a Claw user; undefined when that could not be read.
  */
 async function stampVerifiedIdentity(
   req: Request,
   identity: VerifiedSpacesIdentity | undefined,
   logPrefix: string,
   via: VerifiedVia,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   const userId = identity?.userId;
-  if (!userId) return true;
-  let known = true;
+  if (!userId) return undefined;
+  let known: boolean | undefined;
   // /auth/me has already authenticated the session and selected its active
   // workspace. Use that verified value—not the inbound header—to resolve the
   // workspace-scoped source identity to the canonical Claw user.
@@ -363,7 +364,7 @@ async function stampVerifiedIdentity(
 /**
  * Continue as the person of a verified Spaces session. A person new to Claw is linked first
  * (users-jit.ts). One who can't be is refused, unless the route takes them without a Claw user:
- * 409 when they have none, 503 when that could not be checked.
+ * 409 when they have none or are in no active org, 503 when that could not be checked.
  */
 async function enterSession(
   req: Request,
@@ -379,12 +380,25 @@ async function enterSession(
     log.warn(`${logPrefix} ensureUserExists(${identity.userId}) failed:`, err instanceof Error ? err.message : err);
   });
   const linked = await stampVerifiedIdentity(req, identity, logPrefix, "session");
-  if (!linked && linkRequired) {
+  if (linked === false && linkRequired) {
     if (checked) denyNotLinked(req, res, identity.userId);
     else denyUnverified(res, { kind: "unavailable", reason: "claw_link_unchecked" }, "");
     return;
   }
-  await continueAsVerifiedUser(req, res, next);
+  await continueAsVerifiedUser(req, res, () => {
+    if (!linkRequired || !linked || isPersonInOrg(principalOf(req))) next();
+    else denyNoOrg(req, res);
+  });
+}
+
+/** The answer for a signed-in person whose org is closed or who has left it. 409, as denyNotLinked. */
+function denyNoOrg(req: Request, res: Response): void {
+  log.warn(`[require-auth] user in no active org: ${req.method} ${requestPath(req)} refused`);
+  res.status(409).json({
+    success: false,
+    error: NOT_IN_ORG_TEXT,
+    code: "NOT_IN_ORG",
+  });
 }
 
 /**

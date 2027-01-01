@@ -146,7 +146,8 @@ vi.mock("./tools.js", () => ({ buildAvailableToolsCatalog: vi.fn(() => ({})) }))
 vi.mock("../services/storageService.js", () => ({ gcsService: {} }));
 
 
-const { drainNextQueued, handleRunResult, isSendersMessage } = await import("./webhook.js");
+const { drainNextQueued, freeConversationOf, handleRunResult, isSendersMessage } = await import("./webhook.js");
+const { prisma } = await import("../db.js");
 const { drainAgentRunQueues } = await import("../lib/agent-run-queue.js");
 const { currentPrincipal, runAs } = await import("../acl/principal.js");
 const { agentRunConversationId } = await import("../lib/agent-owned-run.js");
@@ -345,6 +346,14 @@ describe("a mention that waited", () => {
     expect(m.dispatched[0]!.who["startedByPerson"]).toBe(startedByPerson);
   });
 
+  it("is dropped when its sender is no longer in the org, and the next one starts", async () => {
+    m.queue = [mention(), mention({ eventId: "msg-2", userId: "user-c" })];
+    vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(null);
+    await drain();
+    expect(m.dispatched.map((d) => d.body["userId"])).toEqual(["user-c"]);
+    expect(m.released).toBe(0);
+  });
+
   it("offers no approval button for a card's click, which can't be approved from the thread", async () => {
     m.queue = [mention({ runCard: { action: "a", values: {} } })];
     m.startAnswer = { ok: false, status: 403, error: "approval-required" };
@@ -425,5 +434,39 @@ describe("isSendersMessage", () => {
     ["APP_MENTIONED", { metadata: { resultForwardUrl: "http://spaces.example.internal/draft" } }, false],
   ])("%s with %j: %s", (eventType, payload, own) => {
     expect(isSendersMessage({ eventType, payload })).toBe(own);
+  });
+});
+
+describe("a former member's run the runtime no longer knows", () => {
+  const free = () => runAs({ kind: "user", userId: "user-a", ids: ["user-a"], orgId: "org-1" }, () =>
+    freeConversationOf({ sessionId: "s-a", agentSlug: "helper", conversationId: THREAD }, async () => true));
+  const holds = (owner: object) => {
+    const key = `sealed:claw:busymeta:${THREAD}:helper`;
+    m.redis.set(key, signNote(key, owner));
+  };
+
+  const running = (userId: string, status = "running") => m.findRun.mockResolvedValue({ ...row, userId, status });
+
+  it.each([
+    ["it holds itself", { userId: "user-a", sessionId: "s-a" }, () => running("user-a")],
+    ["a retry of it holds under its first session", { userId: "user-a", sessionId: "s-first-try" }, () => running("user-a", "failed")],
+    ["another person's ended run is still named on", { userId: "user-b", sessionId: "s-b" }, () => running("user-b", "completed")],
+  ])("leaves the conversation %s to the next queued message", async (_name, owner, rows) => {
+    rows();
+    holds(owner);
+    m.queue.push(mention());
+    await free();
+    expect(m.dispatched).toHaveLength(1);
+  });
+
+  it("does not touch a conversation another person's run holds now, whoever took it first", async () => {
+    running("user-b");
+    for (const userId of ["user-a", "user-b"]) {
+      holds({ userId, sessionId: "s-b" });
+      m.queue = [mention()];
+      await free();
+      expect(m.dispatched).toEqual([]);
+      expect(m.queue).toHaveLength(1);
+    }
   });
 });

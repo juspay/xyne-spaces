@@ -1,9 +1,9 @@
 import { replyForLog } from "xyne-claw-shared/log-fields";
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
+import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
 import { UploadBudget } from "../lib/run-files.js";
 import { sendStoredFile } from "../lib/send-stored-file.js";
-import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -131,6 +131,7 @@ import { addGrant, isPerson, isSelf, memoized, personInOrg, principalOf } from "
 import * as agentAcl from "../acl/policies/agent.js";
 import * as conversation from "../acl/policies/conversation.js";
 import * as attachment from "../acl/policies/attachment.js";
+import { closeRunOfFormerMember } from "../services/ended-membership.js";
 import * as session from "../acl/policies/session.js";
 const log = createLogger("agent-chat");
 
@@ -2482,6 +2483,7 @@ internalRouter.post("/:slug/chat/:convId/callback", requireResultToken((req) => 
  * (lib/reveal-answer.ts).
  */
 export async function handleAgentChatCallback(sid: string, at: AgentChatCallbackAt, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
+  await closeRunOfFormerMember(sid);
   // The run bound to this stream (lib/callback-binding.ts): its user, org, agent and placeholder
   // (the pre-created row, kept with it so a callback on another pod has it). Checked before the
   // ack: Redis failing is a 503, which claw retries.
@@ -4433,14 +4435,14 @@ router.post("/:slug/chat/approve-action", guard({ who: ["user"], params: { slug:
     const approveAgentId = await clawAgentIdForSlug(queuedBy ?? req.params.slug, approveOrgId);
     const approveWorkspaceId = extractSpacesWorkspaceId(req);
 
-    // The bot's send posts as this route's agent, which the action's signature doesn't name: it must
+    // A Spaces write runs as this route's agent, which the action's signature doesn't name: it must
     // be the agent that queued it, in the caller's own conversation.
-    if (isBotSend(action.serverType, action.tool)) {
-      const chatAgent = approvedConversationId && conversationOwned
+    if (SPACES_SERVERS.has(action.serverType)) {
+      const chatAgent = harnessRun?.agentSlug ?? (approvedConversationId && conversationOwned
         ? await chatMessageRepository.pendingActionAgentSlug(approvedConversationId, action.signature)
-        : null;
+        : null);
       if (chatAgent !== req.params.slug) {
-        res.status(403).json({ success: false, error: "This message can only be approved in the chat with the agent that wrote it" });
+        res.status(403).json({ success: false, error: "This can only be approved in the chat with the agent that asked for it" });
         return;
       }
     }

@@ -211,6 +211,12 @@ describe("prepareChatTurn", () => {
     expect((await turn("unclear", "hello", intakeFetch(200))).sealedTask?.keyId).toBe("k1");
   });
 
+  it("tells the person what a 409 says", async () => {
+    const answer = (body: string) => vi.fn(async () => new Response(body, { status: 409 }));
+    await expect(turn("no-org", "hello", answer(JSON.stringify({ success: false, error: "Ask an admin." })))).rejects.toMatchObject({ status: 409, message: "Ask an admin." });
+    await expect(turn("no-org", "hello", answer("<html>"))).rejects.toMatchObject({ status: 409, message: expect.stringContaining("could not be encrypted") });
+  });
+
   it("rejects when the text cannot be sealed to the key named", async () => {
     await expect(turn("bad-key", "hello", intakeFetch(200, { publicKey: "AAAA" }))).rejects.toThrow();
   });

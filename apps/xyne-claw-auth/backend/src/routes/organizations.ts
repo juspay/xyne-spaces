@@ -27,6 +27,7 @@ import { findUserByAnyId, resolveCanonicalUserIdOrSelf } from "../lib/users-jit.
 import { guard } from "../acl/guard.js";
 import * as org from "../acl/policies/org.js";
 import * as userAcl from "../acl/policies/user.js";
+import { endRunsOfFormerMember } from "../services/ended-membership.js";
 import { createLogger } from "../logger.js";
 const log = createLogger("organizations");
 
@@ -502,6 +503,7 @@ router.delete("/:id/members/:userId", guard({ who: ["user"], params: { id: org.o
 
   await audit(orgId, requesterId, targetUserId, false, "removed", { role: target.role });
   log.info(`[organizations] ${targetUserId} removed from org ${orgId} by ${requesterId}`);
+  void endRunsOfFormerMember(targetUserId, orgId);
   ok(res);
 }));
 

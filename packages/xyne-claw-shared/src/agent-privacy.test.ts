@@ -79,9 +79,15 @@ describe("normalizeAgentPrivacy", () => {
     expect(normalizeAgentPrivacy({ mode: "whitelist", whitelist: [] })).toEqual({ mode: "whitelist", whitelist: [] });
   });
 
-  it("returns undefined for junk (caller leaves config untouched)", () => {
+  it("clears an absent or empty block", () => {
     expect(normalizeAgentPrivacy(null)).toBeUndefined();
-    expect(normalizeAgentPrivacy({ mode: "nope" })).toBeUndefined();
+    expect(normalizeAgentPrivacy({})).toBeUndefined();
+  });
+
+  it("lets nobody in on a block it can't read, so saving another setting keeps it so", () => {
+    for (const block of ["whitelist", ["alice"], { mode: "nope" }, { whitelist: ["alice"] }]) {
+      expect(normalizeAgentPrivacy(block)).toEqual({ mode: "whitelist", whitelist: [] });
+    }
   });
 
   it("round-trips through parse+isInvocable", () => {

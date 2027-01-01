@@ -46,6 +46,8 @@ vi.mock("../db.js", async () => {
   return { prisma: db.client };
 });
 
+vi.mock("../redis.js", async (importOriginal) => ({ ...(await importOriginal<object>()), redisService: { getConnection: () => new Proxy({}, { get: (_t, name) => (name === "duplicate" ? () => ({ on: () => undefined, subscribe: async () => null }) : async () => null) }) } }));
+
 const { runAs } = await import("../acl/principal.js");
 type Principal = import("../acl/principal.js").Principal;
 const { agentChatRouter } = await import("./agent-chat.js");
@@ -121,6 +123,21 @@ describe("ids a person may not claim by naming them", () => {
     expect(await call(B, "GET", `/helper/chat/${id}/messages`)).toEqual(NOT_FOUND);
     expect(await call(B, "PATCH", `/helper/chat/${id}`, { title: "t" })).toEqual(NOT_FOUND);
     expect(owners()).toEqual(["chat-a:user-a"]);
+  });
+});
+
+describe("approving a Spaces write", () => {
+  const action = { serverType: "xyne-spaces", tool: "spaces-create-ticket", params: {}, userId: "user-a", signature: "sig-1" };
+  const approve = (body: object) => call(A, "POST", "/helper/chat/approve-action", { pendingAction: action, ...body });
+
+  it("is done on the agent that asked for it, in the person's own chat", async () => {
+    const row = state.tables["ChatMessage"]![0]!;
+    row["pendingActions"] = [{ signature: "sig-1" }];
+    // Past that check: the claim that lets it run once (none is given here).
+    expect((await approve({ conversationId: "chat-a" })).status).toBe(409);
+    expect((await approve({})).status).toBe(403);
+    row["agentSlug"] = "other";
+    expect((await approve({ conversationId: "chat-a" })).status).toBe(403);
   });
 });
 

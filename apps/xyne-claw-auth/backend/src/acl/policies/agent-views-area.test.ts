@@ -115,7 +115,8 @@ beforeEach(() => {
   state.agentAdmins = new Set([`${ORG1}|user-m`]);
   state.members = new Map([["chan-a", ["spaces-a"]]]);
   state.tables = {
-    User: [{ id: "user-a", orgId: ORG1, org: ACTIVE }, { id: "user-b", orgId: ORG1, org: ACTIVE }, { id: "user-c", orgId: ORG2, org: ACTIVE }],
+    User: [{ id: "user-a", orgId: ORG1 }, { id: "user-b", orgId: ORG1 }, { id: "user-c", orgId: ORG2 }],
+    OrgMember: [{ id: "m-a", userId: "user-a", orgId: ORG1, leftAt: null }],
     Organization: [{ id: ORG1, status: "ACTIVE" }, { id: ORG2, status: "ACTIVE" }],
     Agent: [
       { id: "ag-1", slug: "helper", orgId: ORG1, scope: "personal", ownerUserId: "user-a" },

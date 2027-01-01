@@ -22,6 +22,7 @@ import { currentPrincipal, isPerson, isPersonInOrg, isSelf, type Principal } fro
 import * as conversation from "../acl/policies/conversation.js";
 import * as agent from "../acl/policies/agent.js";
 import * as attachment from "../acl/policies/attachment.js";
+import { closeRunOfFormerMember } from "../services/ended-membership.js";
 import * as session from "../acl/policies/session.js";
 import { getAgentEditAccess, isAgentAdmin } from "../middleware/agent-acl.js";
 import { prisma } from "../db.js";
@@ -2309,6 +2310,7 @@ internalRouter.post("/:streamId/callback", requireResultToken((req) => req.body?
  * (lib/reveal-answer.ts).
  */
 export async function handleRunStreamCallback(sessionId: string, streamId: string, stored: Record<string, unknown>, delivered: Record<string, unknown>): Promise<CallbackOutcome> {
+  await closeRunOfFormerMember(sessionId);
   // Only the stream of the run its token names (requireResultToken): the local
   // map on its own pod (SSE pod, SSE transport's in-process callback replay),
   // else the run bound to it (lib/callback-binding.ts). Checked before the ack:

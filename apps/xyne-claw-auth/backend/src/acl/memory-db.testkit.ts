@@ -9,7 +9,8 @@
  * Covers the where operators the conversation stores use (equals, in, notIn, not, AND, OR, NOT,
  * compound unique keys, array_contains on JSON arrays); anything else throws so a test can't pass
  * by ignoring a filter. A relation filter (`agent: { orgId }`) is checked against the parent's row,
- * or the row's own field of that name if it carries one; includes and selects are not modelled (rows
+ * or the row's own field of that name if it carries one, and a list one (`members: { some }`) against
+ * the child table's rows; includes and selects are not modelled (rows
  * come back whole).
  */
 import { Prisma } from "@prisma/client";
@@ -70,6 +71,14 @@ interface Tables {
   tables: Record<string, Row[]>;
 }
 
+/** The rows of `row`'s list relation `name` (an Organization's `members`). */
+function childrenOf(row: Row, name: string, { model, tables }: Tables): { model: string; rows: Row[] } {
+  const child = Prisma.dmmf.datamodel.models.find((m) => m.name === model)?.fields.find((f) => f.name === name && f.isList)?.type;
+  const key = child && relationsOf(child).find((r) => r.parent === model)?.key;
+  if (!key) throw new Error(`memory-db: ${model} has no list relation ${name}`);
+  return { model: child, rows: (tables[child] ?? []).filter((r) => r[key] === row["id"]) };
+}
+
 export function matches(row: Row, where: Where, from?: Tables): boolean {
   if (!where) return true;
   for (const [key, filter] of Object.entries(expandUnique(where) ?? {})) {
@@ -84,6 +93,9 @@ export function matches(row: Row, where: Where, from?: Tables): boolean {
       const relation = from && relationsOf(from.model).find((r) => r.name === key);
       const parent = (row[key] as Row | undefined) ?? (relation && from!.tables[relation.parent]?.find((r) => r["id"] === row[relation.key]));
       if (!parent || !matches(parent, filter as Where, relation && { model: relation.parent, tables: from!.tables })) return false;
+    } else if (from && filter && typeof filter === "object" && "some" in filter) {
+      const child = childrenOf(row, key, from);
+      if (!child.rows.some((r) => matches(r, filter.some as Where, { model: child.model, tables: from.tables }))) return false;
     } else if (!fieldMatches(row[key], filter)) return false;
   }
   return true;

@@ -28,13 +28,14 @@ vi.mock("../config.js", async () => ({ CONFIG: { internalUrl: "http://auth.inval
 vi.mock("../db.js", () => ({
   prisma: {
     agent: {
-      findMany: vi.fn(async () => [{ id: "agent-1", slug: "colleague", name: "Colleague", orgId: "org-1", enabled: true, config: null, spacesAppId: "app-1" }]),
       findUnique: vi.fn(async () => ({ orgId: "org-1", slug: "colleague" })),
+    },
+    agentSpacesInstall: {
+      findMany: vi.fn(async () => [{ botUserId: "bot-1", agent: { id: "agent-1", slug: "colleague", name: "Colleague", orgId: "org-1", enabled: true, config: null, spacesAppId: "app-1" } }]),
     },
   },
 }));
 vi.mock("../lib/users-jit.js", () => ({ userIdAliasesFor: vi.fn(async (id: string) => [id]) }));
-vi.mock("./spaces-agent-client.js", () => ({ findAgentInstall: vi.fn(async () => ({ botUserId: "bot-1" })) }));
 vi.mock("../redis.js", () => ({
   redisService: {
     getConnection: () => ({

@@ -33,7 +33,8 @@ beforeEach(() => {
   m.fetch.mockReset();
   db = memoryDb({
     Organization: [{ id: "org-1", status: "ACTIVE" }],
-    User: [{ id: "claw-user-1", orgId: "org-1", org: { status: "ACTIVE" } }],
+    User: [{ id: "claw-user-1", orgId: "org-1" }],
+    OrgMember: [{ id: "m1", userId: "claw-user-1", orgId: "org-1", leftAt: null }],
     Agent: [{ id: "agent-1", slug: "helper", orgId: "org-1", spacesAppId: "app-1" }],
     AgentSpacesInstall: [{ id: "i1", agentId: "agent-1", ...install }],
   });

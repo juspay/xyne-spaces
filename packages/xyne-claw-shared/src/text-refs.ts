@@ -142,13 +142,15 @@ export function sealedJsonIds(v: unknown, out: Set<string> = new Set()): Set<str
   return out;
 }
 
-/** A sealed JSON → its opened text parsed as JSON; one not opened (or not JSON) stays. */
+/** A sealed JSON → its opened text parsed as JSON, with the `resolution` stored beside it (a pending action's answer); one not opened (or not JSON) stays. */
 export function fillSealedJson(v: unknown, texts: ReadonlyMap<string, string>): unknown {
   if (isSealedJson(v)) {
     const text = texts.get(refIdOf(v.sealedJson) ?? "");
     if (text === undefined) return v;
     try {
-      return JSON.parse(text) as unknown;
+      const opened = JSON.parse(text) as unknown;
+      const { resolution } = v as { resolution?: unknown };
+      return resolution !== undefined && opened && typeof opened === "object" && !Array.isArray(opened) ? { ...opened, resolution } : opened;
     } catch {
       return v;
     }

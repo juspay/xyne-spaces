@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   connections: [] as Row[],
   servers: [] as Row[],
   tools: [] as Row[],
+  pins: [] as Row[],
 }));
 
 const fn = vi.hoisted(() => ({
@@ -31,6 +32,9 @@ const fn = vi.hoisted(() => ({
   connectionUpsert: vi.fn(async () => ({ id: "conn-new", mcpServer: {} })),
   agentCredFindUnique: vi.fn(async () => null),
   recordServerTools: vi.fn(async () => undefined),
+  evictSessions: vi.fn(async () => undefined),
+  broadcastMcpRestart: vi.fn(async () => 1),
+  deleteMany: vi.fn(async () => ({ count: 1 })),
 }));
 
 const find = (rows: () => Row[]) => async ({ where }: { where: Row }) =>
@@ -59,8 +63,21 @@ vi.mock("../db.js", () => ({
       delete: fn.skillDelete,
     },
     agentRequest: { create: fn.agentRequestCreate, findFirst: vi.fn(async () => null) },
-    user: { findUnique: find(() => state.users), update: fn.userUpdate, findMany: vi.fn(async () => []) },
+    user: {
+      findUnique: find(() => state.users),
+      update: fn.userUpdate,
+      findMany: vi.fn(async ({ where }: { where: Row }) => state.users.filter((u) => u["orgId"] === where["orgId"])),
+    },
+    $transaction: vi.fn(async (queries: Promise<unknown>[]) => Promise.all(queries)),
+    agentMcpConnection: {
+      findMany: vi.fn(async ({ where }: { where: { mcpServerId: string; agent: { orgId: string } } }) =>
+        state.pins.filter((c) => c["mcpServerId"] === where.mcpServerId && c["orgId"] === where.agent.orgId)),
+      deleteMany: fn.deleteMany,
+    },
+    subagentMcpConnection: { deleteMany: fn.deleteMany },
+    globalMcpCredentials: { deleteMany: fn.deleteMany },
     userMcpConnection: {
+      deleteMany: fn.deleteMany,
       findFirst: vi.fn(async ({ where, include }: { where: { id: string; userId: string | { in: string[] } }; include?: unknown }) => {
         const ids = typeof where.userId === "string" ? [where.userId] : where.userId.in;
         const row = state.connections.find((c) => c["id"] === where.id && ids.includes(c["userId"] as string));
@@ -126,7 +143,9 @@ vi.mock("../lib/mcp-connection-relay.js", () => ({
   storedConnectionHealth: vi.fn(),
 }));
 vi.mock("../tool-sync.js", () => ({ recordServerTools: fn.recordServerTools }));
-vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => undefined) }));
+vi.mock("../mcp/runner.js", () => ({ evictSession: vi.fn(async () => undefined), evictSessions: fn.evictSessions }));
+vi.mock("../lib/mcp-restart-signal.js", () => ({ broadcastMcpRestart: fn.broadcastMcpRestart }));
+vi.mock("../lib/admin-passkey.js", () => ({ requireAdminPasskey: vi.fn(async () => undefined) }));
 vi.mock("../lib/spaces-db.js", () => ({ getWorkspaceIdForUser: vi.fn(async () => "ws-1"), requestWorkspaceHint: () => undefined }));
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: vi.fn(async () => undefined) }));
 
@@ -303,6 +322,27 @@ describe("admin provider-credential adopt", () => {
     expect(got.status).toBe(404);
     expect((await call(adminRouter, B, "POST", "/provider-credentials/cred-1/adopt", { body: { agentId: "agent-1" } })).status).toBe(404);
     expect(fn.agentCredFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("an org admin revoking a connector's credentials", () => {
+  beforeEach(() => {
+    state.pins = [
+      { agentId: "agent-1", slug: "eu", mcpServerId: "srv-github", orgId: "org-1" },
+      { agentId: "agent-2", slug: "eu", mcpServerId: "srv-github", orgId: "org-2" },
+    ];
+  });
+
+  it("closes a built-in's sessions of their own org's people and agents", async () => {
+    expect((await call(adminRouter, ADMIN, "POST", "/mcp-servers/github/revoke-credentials")).status).toBe(200);
+    expect(fn.evictSessions.mock.calls).toEqual([[["user-a", "user-b", "agent:agent-1:eu"], "github"]]);
+    expect(fn.broadcastMcpRestart).not.toHaveBeenCalled();
+  });
+
+  it("restarts their org's own custom connector", async () => {
+    expect((await call(adminRouter, ADMIN, "POST", "/mcp-servers/acme-crm/revoke-credentials")).status).toBe(200);
+    expect(fn.broadcastMcpRestart).toHaveBeenCalledWith("acme-crm");
+    expect(fn.evictSessions).not.toHaveBeenCalled();
   });
 });
 
