@@ -27,6 +27,7 @@ const ALLOWED = new Set([
   "claw/tool-output.ts: name", // made from the tool's name, the time and a random id
   "claw/routes/task-commands-internal.ts: name", // a task command from the code's own list
   "claw/routes/run.ts: command", // the same
+  "shared/checked-logger.ts: text", // a text known when the code is compiled, or a template's strings
   "shared/mcp/xyne-spaces-client.ts: safePath", // a Spaces API path without its query
   "claw/plan-gate.ts: decision.reason", // one of the code's own PlanGateReason values
   "claw/storage.ts: fileName", // a debug run's file, named by the code

@@ -587,9 +587,9 @@ export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const preparation = await prepare(input);
   if (!preparation.ok) {
-    // The caller's own values.
-    const [session, agent, conversation] = ["sessionId", "agentSlug", "conversationId"].map((name) => (input.body[name] ? logId(String(input.body[name])) : "none"));
-    log.warn(`[run] refused session=${session} agent=${agent} conv=${conversation} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
+    const { sessionId, agentSlug, conversationId } = input.body;
+    const given = (id: unknown) => (id ? logId(String(id)) : "none");
+    log.warn(`[run] refused session=${given(sessionId)} agent=${given(agentSlug)} conv=${given(conversationId)} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
   }
   return preparation;
 }
