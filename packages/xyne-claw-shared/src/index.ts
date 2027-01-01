@@ -167,15 +167,13 @@ export type {
 export {
   logger,
   loggerContext,
-  createLogger as createUncheckedLogger,
+  createLogger,
   createTraceId,
   withLogContext,
   setLogContext,
 } from "./logger.js";
 export { errorForLog, mimeForLog, replyForLog } from "./log-fields.js";
 export type { LogContext, Logger } from "./logger.js";
-export { createCheckedLogger as createLogger } from "./checked-logger.js";
-export type { CheckedLog, CheckedLogger } from "./checked-logger.js";
 export { AGENT_INTROSPECT_TOOL_DEFS } from "./tools/agent-introspect/index.js";
 export { xorDecideTool, MAX_DECIDE_QUESTIONS, validateDecideQuestions, type DecideQuestion, type DecideType } from "./tools/xor/index.js";
 export { AGENT_TOOL_DEFS } from "./tools/agent-tools/index.js";

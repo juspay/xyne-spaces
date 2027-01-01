@@ -9,9 +9,10 @@ import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { logValuesPlugin } from "./log-values.mjs";
 
-/** esbuild plugins for every service's code. vitest and `tsx watch` don't go through this build, so what a plugin changes is only in the images. */
-const plugins = [];
+/** esbuild plugins for every service's code. vitest and `tsx watch` don't go through this build: there, a log line prints its values in full. */
+const plugins = [logValuesPlugin()];
 
 const shared = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reader = path.join(shared, "src/reader/main.ts");

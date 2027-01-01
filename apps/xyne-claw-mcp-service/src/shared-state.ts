@@ -9,7 +9,8 @@ import { randomUUID } from "node:crypto";
 import { Redis, type RedisOptions } from "ioredis";
 import { redisConnectionOptions } from "@xyne/redis-iam";
 import { createLogger } from "xyne-claw-shared";
-import { logError, logId, logMatch } from "xyne-claw-shared/log-values";
+import { errorForLog } from "xyne-claw-shared/log-fields";
+import { matchForLog } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-shared-state");
 
@@ -64,12 +65,12 @@ export function parseClose(raw: string): { from: string; message: CloseMessage }
 }
 
 /** An error for the log: of Redis's own replies the code they start with (WRONGPASS, NOAUTH), or that it has too many clients. */
-export const redisError = (err: unknown): unknown => (err instanceof Error && err.name === "ReplyError" ? logMatch(err.message, /^(?:ERR max number of clients|[A-Z]{3,16}(?= ))/) : err);
+export const redisError = (err: unknown): string => (err instanceof Error && err.name === "ReplyError" ? matchForLog(err.message, /^(?:ERR max number of clients|[A-Z]{3,16}(?= ))/) : errorForLog(err));
 
 /** What the login with an access token logs: it hands over whole sentences, an error's text in the second. */
 const iamLog = {
   info: () => log.info("[redis] auth: IAM access token (Valkey)"),
-  error: (text: string) => log.error`[redis] failed to fetch IAM access token: ${logError(text)} ${logMatch(text, /no access token\b(?: after| or)?|invalid_grant|A (?:Forbidden|Not Found) error|Could not refresh access token/)}`,
+  error: (text: string) => log.error(`[redis] failed to fetch IAM access token: ${errorForLog(text)} ${matchForLog(text, /no access token\b(?: after| or)?|invalid_grant|A (?:Forbidden|Not Found) error|Could not refresh access token/)}`),
 };
 
 /** The connection settings, as the other claw services name them; null without REDIS_HOST. */
@@ -103,7 +104,7 @@ type Connection = Pick<Redis, "set" | "get" | "publish" | "subscribe" | "on" | "
 export function redisSharedState(commands: Connection, subscriber: Connection): SharedState {
   const self = randomUUID();
   for (const [name, conn] of [["commands", commands], ["subscriber", subscriber]] as const) {
-    conn.on("error", (err: Error) => log.error`[redis] ${logId(name)}: ${redisError(err)}`);
+    conn.on("error", (err: Error) => log.error(`[redis] ${name}: ${redisError(err)}`));
   }
   return {
     async claimOnce(id, ttlMs) {
@@ -114,7 +115,7 @@ export function redisSharedState(commands: Connection, subscriber: Connection): 
         // The client sends a command again after a dropped connection: our own value is our claim.
         return (await commands.get(key)) === mine ? "fresh" : "replay";
       } catch (err) {
-        log.error`[redis] can't check an assertion: ${redisError(err)}`;
+        log.error(`[redis] can't check an assertion: ${redisError(err)}`);
         return "unavailable";
       }
     },
@@ -126,11 +127,11 @@ export function redisSharedState(commands: Connection, subscriber: Connection): 
         const got = parseClose(raw);
         if (!got) return void log.warn("[redis] ignored a malformed close message");
         if (got.from === self) return; // done here already
-        close(got.message).catch((err: unknown) => log.warn`[redis] close failed: ${redisError(err)}`);
+        close(got.message).catch((err: unknown) => log.warn(`[redis] close failed: ${redisError(err)}`));
       });
       // Subscribed again by the client after a reconnect. A close sent meanwhile is missed: that
       // session is only reused with the same credentials, and ends when idle.
-      subscriber.subscribe(CLOSE_CHANNEL).catch((err: unknown) => log.error`[redis] can't listen for closes: ${redisError(err)}`);
+      subscriber.subscribe(CLOSE_CHANNEL).catch((err: unknown) => log.error(`[redis] can't listen for closes: ${redisError(err)}`));
     },
     stop() {
       commands.disconnect();

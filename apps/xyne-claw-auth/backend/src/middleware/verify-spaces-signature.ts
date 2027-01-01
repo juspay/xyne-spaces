@@ -74,10 +74,6 @@ function parseGcmBundle(blob: string): [string, string, string] | null {
   return [ciphertext, iv, authTag];
 }
 
-function tag(key: string, reason: string): string {
-  return `[verify-spaces-sig] ${key} reason=${reason}`;
-}
-
 /**
  * TEMPORARY diagnostic for the `reason=mismatch` investigation. When the raw
  * body fails verification but the secret is known-correct, the body was mutated
@@ -119,7 +115,7 @@ export async function verifySpacesSignature(
     // One stable, grep-friendly log for every failed verification. Never
     // include the signature, secret, or request body.
     log.warn(
-      tag(lookupTag, reason)
+      `[verify-spaces-sig] ${lookupTag} reason=${reason}`
       + ` agentId=${agent?.id ?? "(not-found)"}`
       + (detail ? ` ${detail}` : "")
       + " — rejected",
@@ -138,7 +134,7 @@ export async function verifySpacesSignature(
       take: 2,
     });
     if (matches.length > 1) {
-      log.error(tag(lookupTag, "ambiguous_legacy_slug") + ` — matched multiple orgs; rejecting legacy route`);
+      log.error(`[verify-spaces-sig] ${lookupTag} reason=ambiguous_legacy_slug — matched multiple orgs; rejecting legacy route`);
       res.status(404).json({ success: false, error: "agent not found" });
       return;
     }

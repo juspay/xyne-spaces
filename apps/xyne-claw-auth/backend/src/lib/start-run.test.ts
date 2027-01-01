@@ -41,9 +41,9 @@ describe("startRun validation failures", () => {
     });
   });
 
-  it("logs a refused start with its ids, and the length of what isn't one", async () => {
-    await startRun(input({ userId: "u1", sessionId: "chat:s1/2", agentSlug: "two words" }));
-    expect(warn).toHaveBeenLastCalledWith("[run] refused session=chat:s1/2 agent=9 chars conv=none status=400: task-required");
+  it("logs a refused start with its ids and its code", async () => {
+    await startRun(input({ userId: "u1", sessionId: "chat:s1/2", agentSlug: "helper" }));
+    expect(warn).toHaveBeenLastCalledWith("[run] refused session=chat:s1/2 agent=helper conv=none status=400: task-required");
   });
 
   it("returns ok:false with today's 400 for a blank task", async () => {

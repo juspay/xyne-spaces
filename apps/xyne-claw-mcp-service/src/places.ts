@@ -1,6 +1,5 @@
 /** The places for stdio servers in one process: each holds one from before its start until its process is gone. */
 import { createLogger } from "xyne-claw-shared";
-import { logId } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-pool");
 
@@ -72,7 +71,7 @@ export class Places {
     if (!place.process) return this.free(place);
     setTimeout(() => {
       if (!this.taken.has(place)) return;
-      log.warn`[mcp-pool] the server of ${logId(name)} did not exit in time: its place is used again`;
+      log.warn(`[mcp-pool] the server of ${name} did not exit in time: its place is used again`);
       this.free(place);
     }, limitMs).unref();
   }

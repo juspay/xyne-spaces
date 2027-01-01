@@ -15,7 +15,6 @@ import { resolveStdioCommand } from "./installed.js";
 import { numberSetting } from "./number-setting.js";
 import { Places, type Place } from "./places.js";
 import { createLogger } from "xyne-claw-shared";
-import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
 import { givePlaces } from "xyne-claw-shared/mcp/file-places";
@@ -44,7 +43,7 @@ const passThroughSchemaValidator: Pick<AjvJsonSchemaValidator, "getValidator"> =
 const TSX_ESM_PATH = path.join(process.cwd(), "node_modules", "tsx", "dist", "esm", "index.mjs");
 const TSX_ESM_URL = `file://${TSX_ESM_PATH}`;
 // The production build runs builtin servers as plain JS and ships no tsx.
-if (!BUNDLED) log.info`[mcp-pool] tsx loader path=${logId(TSX_ESM_PATH)} exists=${existsSync(TSX_ESM_PATH)} cwd=${logId(process.cwd())}`;
+if (!BUNDLED) log.info(`[mcp-pool] tsx loader path=${TSX_ESM_PATH} exists=${existsSync(TSX_ESM_PATH)} cwd=${process.cwd()}`);
 
 /** Per-request ceiling for tools/call and tools/list (10 minutes). */
 
@@ -147,7 +146,7 @@ function logStderr(stream: Stream | null, key: string, owner: string): void {
     if (!log.isLevelEnabled("debug")) return void (rest = "");
     const lines = (rest + chunk).split("\n");
     rest = (lines.pop() ?? "").slice(0, MAX_LINE);
-    for (const line of lines) if (line.trim()) log.debug`[mcp-pool] ${logId(key)} of ${logId(owner)} stderr: ${line} ${logMatch(line, STDERR_CODE)}`;
+    for (const line of lines) if (line.trim()) log.debug(`[mcp-pool] ${key} of ${owner} stderr: ${line.length} chars ${STDERR_CODE.exec(line)?.[0] ?? "no code"}`);
   });
 }
 
@@ -197,7 +196,7 @@ async function closeSession(session: PoolSession, reason: string): Promise<void>
   forget(session);
   if (session.place?.closing) return;
   if (session.place) session.place.closing = true;
-  log.info`[mcp-pool] closing ${logId(session.key)} of ${logId(session.owner)} (${logId(reason)})`;
+  log.info(`[mcp-pool] closing ${session.key} of ${session.owner} (${reason})`);
   await session.transport.close().catch(() => {});
   removeDir(session.filesDir);
   if (session.place) places.freeAfterExit(session.place, session.key, EXIT_WAIT_MS);
@@ -218,7 +217,7 @@ function sweepIdleSessions(): void {
     evicted++;
     void closeSession(session, "idle");
   }
-  if (evicted > 0) log.info`[mcp-pool] idle sweep: evicted ${evicted} session(s) (${sessions.size} cached)`;
+  if (evicted > 0) log.info(`[mcp-pool] idle sweep: evicted ${evicted} session(s) (${sessions.size} cached)`);
 }
 
 const idleSweepTimer = setInterval(sweepIdleSessions, SESSION_SWEEP_INTERVAL_MS);
@@ -286,7 +285,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
   if (launch.transport === "http") {
     if (!launch.url) throw new Error(`Missing HTTP URL for ${target.serverType}`);
     transport = new StreamableHTTPClientTransport(new URL(launch.url), { fetch: limitedFetch(tooLarge), requestInit: { headers: launch.headers } });
-    log.info`[mcp-pool] connecting HTTP session for ${logId(target.key)} of ${logId(owner)}`;
+    log.info(`[mcp-pool] connecting HTTP session for ${target.key} of ${owner}`);
   } else {
     if (!launch.cmd) throw new Error(`Missing stdio command for ${target.serverType}`);
     const prepared = materialiseFiles(launch);
@@ -315,7 +314,7 @@ async function startSession(target: SessionTarget, owner: string, launch: Launch
     logStderr(transport.stderr, target.key, owner);
     // The client keeps this handler beside its own: the process is gone, also when the start fails.
     if (place) transport.onclose = () => places.free(place);
-    log.info`[mcp-pool] spawning stdio session for ${logId(target.key)} of ${logId(owner)}`;
+    log.info(`[mcp-pool] spawning stdio session for ${target.key} of ${owner}`);
   }
 
   const client = new Client(
@@ -499,9 +498,9 @@ async function invokeToolCall(
     for await (const message of client.experimental.tasks.callToolStream(args, undefined, options)) {
       if (message.type === "taskCreated") {
         taskId = message.task.taskId;
-        log.info`[mcp/task] server=${logId(serverType)} tool=${logId(args.name)} created task=${taskId} status=${logId(message.task.status)}`;
+        log.info(`[mcp/task] server=${serverType} tool=${args.name} created task=${taskId} status=${message.task.status}`);
       } else if (message.type === "taskStatus") {
-        log.info`[mcp/task] server=${logId(serverType)} tool=${logId(args.name)} task=${message.task.taskId} status=${logId(message.task.status)}`;
+        log.info(`[mcp/task] server=${serverType} tool=${args.name} task=${message.task.taskId} status=${message.task.status}`);
       } else if (message.type === "result") {
         return message.result;
       } else if (message.type === "error") {

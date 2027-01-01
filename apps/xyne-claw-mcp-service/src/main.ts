@@ -24,7 +24,6 @@
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
 import { createLogger } from "xyne-claw-shared";
-import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
 import { configuredFetch } from "xyne-claw-shared/mcp/safe-fetch";
@@ -39,6 +38,7 @@ import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox, readerSandboxFailure, sandboxedReader } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
 import { sharedStateFromEnv } from "./shared-state.js";
+import { matchForLog } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-service");
 
@@ -51,7 +51,7 @@ if (!verifier.configured) {
   log.error("[mcp-service] no caller public keys (CLAW_DATA_PLANE_PUBLIC_KEYS); refusing to start");
   process.exit(1);
 }
-log.info`[mcp-service] accepting calls from: ${logId(verifier.callerNames)}`;
+log.info(`[mcp-service] accepting calls from: ${verifier.callerNames.join(", ")}`);
 
 const clawAuthBase = clawAuthUrl();
 /** As long as claw-auth's attachment ingest may take (routes/attachments.ts). */
@@ -83,11 +83,11 @@ const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 checkChildSandbox(childBaseEnv());
 // So does each file and web page read here, without the network: where that can't start, they are refused.
 const noReader = readerSandboxFailure();
-if (noReader) log.error`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${logMatch(noReader, /No permissions to create new namespace|Creating new namespace failed|setting up uid map|mount proc|RTM_NEW(?:ADDR|LINK)|NETLINK_ROUTE|ENOENT|EACCES|ETIMEDOUT|exit (?:\d+|null)/)}`;
+if (noReader) log.error(`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${matchForLog(noReader, /No permissions to create new namespace|Creating new namespace failed|setting up uid map|mount proc|RTM_NEW(?:ADDR|LINK)|NETLINK_ROUTE|ENOENT|EACCES|ETIMEDOUT|exit (?:\d+|null)/)}`);
 setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
-  log.info`[mcp-service] listening on :${port}`;
+  log.info(`[mcp-service] listening on :${port}`);
 });
 // For receiving a request, not for answering it (a tool call can run for up to 10 minutes): as long
 // as the data plane's assertion holds, 60 seconds and 30 of clock skew (auth.ts).
@@ -103,7 +103,7 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  log.info`[mcp-service] ${logId(signal)}: finishing calls, then closing sessions`;
+  log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
   await finishCalls(server, SHUTDOWN_GRACE_MS);
   await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();

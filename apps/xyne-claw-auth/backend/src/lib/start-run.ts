@@ -1,5 +1,4 @@
-import { errorForLog } from "xyne-claw-shared/log-fields";
-import { logId } from "xyne-claw-shared/log-values";
+import { errorForLog, mimeForLog } from "xyne-claw-shared/log-fields";
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { randomUUID } from "crypto";
@@ -221,8 +220,8 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
     const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"}: ${why}`);
     if (!attachmentId || !/^[A-Za-z0-9_-]{8,160}$/.test(attachmentId)) { reject("bad attachmentId"); continue; }
     if (!fileName || fileName.length > 255 || /[/\\]/.test(fileName)) { reject("bad fileName"); continue; }
-    if (!mimeType.startsWith("video/")) { reject(`non-video mimeType "${mimeType}"`); continue; }
-    if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > RECORDING_MAX_BYTES) { reject(`bad fileSize ${row["fileSize"]}`); continue; }
+    if (!mimeType.startsWith("video/")) { reject(`no video: ${mimeForLog(mimeType)}`); continue; }
+    if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > RECORDING_MAX_BYTES) { reject("bad fileSize"); continue; }
     refs.push({ attachmentId, fileName, mimeType, fileSize });
   }
   return refs;
@@ -588,8 +587,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
   const preparation = await prepare(input);
   if (!preparation.ok) {
     const { sessionId, agentSlug, conversationId } = input.body;
-    const given = (id: unknown) => (id ? logId(String(id)) : "none");
-    log.warn(`[run] refused session=${given(sessionId)} agent=${given(agentSlug)} conv=${given(conversationId)} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
+    log.warn(`[run] refused session=${sessionId || "none"} agent=${agentSlug || "none"} conv=${conversationId || "none"} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
   }
   return preparation;
 }

@@ -15,7 +15,6 @@ import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { createLogger } from "xyne-claw-shared";
-import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { SERVICE_ASSERTION_HEADER, type AssertionError, type AssertionVerifier, type CheckedAssertion } from "./auth.js";
 import { checkLaunch, checkLaunchAddresses, LAUNCH_REFUSAL, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import {
@@ -54,6 +53,7 @@ import {
   type SpacesCallRecord,
   type SpacesDispatchReply,
 } from "xyne-claw-shared/mcp/protocol";
+import { matchForLog } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-service");
 
@@ -209,14 +209,14 @@ function upstreamCitation(serverType: string, tool: string, args: Record<string,
 }
 
 /** An error for the log: its type and codes, not one from its text, which may hold what the connection's tools read. */
-function errorKind(err: unknown): string[] {
-  if (!(err instanceof Error)) return ["error"];
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "error";
   const codes = [err, err.cause].map((e) => (e as { code?: unknown } | undefined)?.code).filter((code) => typeof code === "string" || typeof code === "number");
-  return [err.name, ...codes.map(String)];
+  return [err.name, ...codes].join(" ");
 }
 
 /** Our own routes by name; another path is a caller's text. */
-const pathForLog = (path: string) => (Object.values<string>(MCP_SERVICE_PATHS).includes(path) ? logId(path) : path);
+const pathForLog = (path: string) => (Object.values<string>(MCP_SERVICE_PATHS).includes(path) ? path : "another path");
 
 /** `hide` takes the connection's credential values out of the error: a server or a client can repeat them. */
 function handleError(res: Response, err: unknown, label: string, hide: Hide): void {
@@ -225,12 +225,12 @@ function handleError(res: Response, err: unknown, label: string, hide: Hide): vo
     return;
   }
   if (err instanceof PoolBusyError) {
-    log.warn`[mcp-service] ${logId(label)} refused: every server is busy`;
+    log.warn(`[mcp-service] ${label} refused: every server is busy`);
     send(res, 429, { ok: false, code: "unavailable", error: err.message });
     return;
   }
   const error = hide(errMsg(err));
-  log.warn`[mcp-service] ${logId(label)} failed (${logId(errorKind(err))})`;
+  log.warn(`[mcp-service] ${label} failed (${errorKind(err)})`);
   send(res, 502, { ok: false, code: "tool-error", error });
 }
 
@@ -243,7 +243,7 @@ async function launchRefused(res: Response, req: Request, target: SessionTarget,
   const refused = check(target.launch, policy) ?? (await checkLaunchAddresses(target.launch, policy));
   if (!refused) return false;
   const reason = hide(refused);
-  log.warn`[mcp-service] refused launch for ${logId(target.serverType)} from ${logId((req as RawRequest).caller)}: ${logMatch(refused, /^[\w-]+/)} ${logMatch(refused, LAUNCH_REFUSAL)}`;
+  log.warn(`[mcp-service] refused launch for ${target.serverType} from ${(req as RawRequest).caller}: ${matchForLog(refused, /^[\w-]+/)} ${matchForLog(refused, LAUNCH_REFUSAL)}`);
   send(res, 403, { ok: false, code: "launch-not-allowed", error: `launch not allowed: ${reason}` });
   return true;
 }
@@ -268,7 +268,7 @@ export function createMcpServiceApp(
 
   const refuse = (req: Request, res: Response, error: AssertionError): void => {
     if (error === "unavailable") return send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
-    log.warn`[mcp-service] rejected ${logId(req.method)} ${pathForLog(req.path)} (${logId(error)})`;
+    log.warn(`[mcp-service] rejected ${req.method} ${pathForLog(req.path)} (${error})`);
     send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
   };
 
@@ -278,7 +278,7 @@ export function createMcpServiceApp(
     // The connection closes with the refusal: its body stays unread.
     if (typeof assertion === "string") return refuse(req, res.set("connection", "close"), assertion);
     if (!CALLER_ROUTES[assertion.caller]?.has(req.path)) {
-      log.warn`[mcp-service] ${logId(assertion.caller)} may not call ${logId(req.method)} ${pathForLog(req.path)}`;
+      log.warn(`[mcp-service] ${assertion.caller} may not call ${req.method} ${pathForLog(req.path)}`);
       return send(res.set("connection", "close"), 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
     }
     (req as RawRequest).assertion = assertion;
@@ -382,14 +382,14 @@ export function createMcpServiceApp(
             : {
                 ok: true,
                 result: shapeCallResult(round.result, { tool, serverType, forwardFiles: flags.forwardFiles === true }, (names) =>
-                  log.warn`[mcp-service] dropped ${names.length} binary file(s) from ${logId(serverType)}/${logId(tool)}: forwardFiles is off`,
+                  log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${serverType}/${tool}: forwardFiles is off`),
                 ),
               };
         res.status(200).json(reply);
       } catch (err) {
         const httpStatus = err instanceof ToolResultError ? err.httpStatus : undefined;
         // The message may carry Spaces data: it goes to the data plane only, never to the log.
-        if (!(err instanceof ToolResultError)) log.warn`[mcp-service] Spaces call ${logId(serverType)}/${logId(tool)} failed`;
+        if (!(err instanceof ToolResultError)) log.warn(`[mcp-service] Spaces call ${serverType}/${tool} failed`);
         send(res, 502, { ok: false, code: "tool-error", error: hide(errMsg(err)), ...(httpStatus !== undefined ? { httpStatus } : {}) });
       }
       return;
@@ -408,7 +408,7 @@ export function createMcpServiceApp(
       shapeCallResult(
         await poolCallTool(target, caller, tool, args, meta, gone.signal),
         { tool, serverType: target.serverType, forwardFiles: flags.forwardFiles === true },
-        (names) => log.warn`[mcp-service] dropped ${names.length} binary file(s) from ${logId(target.serverType)}/${logId(tool)}: forwardFiles is off`,
+        (names) => log.warn(`[mcp-service] dropped ${names.length} binary file(s) from ${target.serverType}/${tool}: forwardFiles is off`),
       );
     try {
       const shaped = flags.throttle === "bitbucket" ? await callBitbucketThrottled(target.key, launch, tool, policy, call) : await call();
@@ -431,7 +431,7 @@ export function createMcpServiceApp(
     try {
       await shared.announceClose(message);
     } catch (err) {
-      log.error`[mcp-service] other pods not told to close sessions: ${redisError(err)}`;
+      log.error(`[mcp-service] other pods not told to close sessions: ${redisError(err)}`);
       return send(res, 503, { ok: false, code: "unavailable", error: "sessions closed on one pod only" });
     }
     send(res, 200, { ok: true, result: { closed } });
