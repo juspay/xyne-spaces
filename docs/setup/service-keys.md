@@ -65,6 +65,24 @@ Make them (`spaces-mtls` and `mtls`) with the commands above:
 These replace the shared `INTERNAL_SERVICE_SECRET`, which neither side reads any more: set the keys on
 both sides, then deploy the backend and xyne-mtls-auth together.
 
+The mTLS enrollment page encrypts the password of an email sign-in, so that only the Spaces backend can
+read it. This protects against logs and proxies, not against a compromised xyne-mtls-auth backend, because
+that backend supplies the public key. That pair (`mtls-password`) is used for nothing else:
+
+```bash
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out mtls-password.key
+openssl pkey -in mtls-password.key -pubout -out mtls-password.pub
+awk '{printf "%s\\n", $0}' mtls-password.pub   # the public key as one line
+```
+
+| Where | Value |
+|---|---|
+| Spaces backend | `MTLS_PASSWORD_PRIVATE_KEY` = `mtls-password.key` (KMS-encrypted in prod) |
+| xyne-mtls-auth backend | `SPACES_PASSWORD_PUBLIC_KEY` = `mtls-password.pub` (the PEM itself, not a map). The enrollment page gets it from there at each email sign-in. |
+
+To rotate it: append the new private key to `MTLS_PASSWORD_PRIVATE_KEY` and deploy Spaces, set the
+new `SPACES_PASSWORD_PUBLIC_KEY` on the xyne-mtls-auth backend and restart it, then remove the old private key.
+
 ### Call agent
 
 The call agent signs its requests to the Spaces backend with its own key. Its kid is derived from the public

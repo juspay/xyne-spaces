@@ -2,12 +2,13 @@ import { route } from '../../../core/api-route.js';
 import { z } from 'zod';
 
 // ─── Org-member login (/internal/auth): the `mtls-service` login. ───────────────────
-// Refusals: 400 `{ error: 'Bad Request', message }`, 503 `{ error: 'Service Unavailable' }`.
+// Refusals: 400 `{ error: 'Bad Request' | 'SEALED_PASSWORD_UNREADABLE', message }`, 503 `{ error: 'Service Unavailable' }`.
 
 /** `/auth`. Key order is the mount order. */
 export const auth = route('/auth', {
   /**
-   * Checks an active org member's `email` / `password` (the handler checks the body itself):
+   * Checks an active org member's `email` / `sealedPassword`, or `password` from an older mTLS
+   * service (the handler checks the body itself):
    * `{ success: true, user }`, or `{ success: false }` for any failed login.
    */
   emailLogin: {
