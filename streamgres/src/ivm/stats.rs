@@ -79,6 +79,10 @@ pub struct IvmStats {
     pub disjuncts_registered: u64,
     pub conditions_indexed: u64,
     pub snapshots_shared: u64,
+    /// The part of `snapshots_shared` served by donor sharing — a
+    /// same-shape, larger-limit subscription rather than a twin: how
+    /// often the donor path helped, separately from exact-match sharing.
+    pub donors_shared: u64,
     pub conditions_replaced: u64,
     pub writes_processed: u64,
     pub columns_probed: u64,
@@ -110,6 +114,7 @@ impl IvmStats {
             disjuncts_registered: self.disjuncts_registered - earlier.disjuncts_registered,
             conditions_indexed: self.conditions_indexed - earlier.conditions_indexed,
             snapshots_shared: self.snapshots_shared - earlier.snapshots_shared,
+            donors_shared: self.donors_shared - earlier.donors_shared,
             conditions_replaced: self.conditions_replaced - earlier.conditions_replaced,
             writes_processed: self.writes_processed - earlier.writes_processed,
             columns_probed: self.columns_probed - earlier.columns_probed,
@@ -170,6 +175,7 @@ impl fmt::Display for IvmStats {
             self.conditions_indexed
         )?;
         writeln!(f, "snapshots shared ........... {}", self.snapshots_shared)?;
+        writeln!(f, "snapshots from donors ...... {}", self.donors_shared)?;
         writeln!(
             f,
             "conditions replaced ........ {}",

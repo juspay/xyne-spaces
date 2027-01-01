@@ -1,8 +1,12 @@
 //! Subscription lifecycle: registering, replacing, and removing
 //! subscriptions on the [`SingleTableIVM`], including twin sharing (an
 //! identical query served from the shared frame, found through a
-//! query-keyed index) and the in-place condition edits the join layer
-//! uses for its set-valued `IN` leaves.
+//! query-keyed index) and donor sharing (a same-shape, larger-limit
+//! subscription whose held rows serve a smaller-limit registration
+//! without a storage read) and the in-place condition edits the join
+//! layer uses for its set-valued `IN` leaves.
+
+use std::sync::Arc;
 
 use super::index::TableIndex;
 use super::window::{PageSpec, Window};
@@ -93,29 +97,59 @@ impl SingleTableIVM {
                 .register(sub, dnf, &mut self.stats);
         }
         let shares = page.is_none_or(|spec| spec.whole);
-        let twin = shares
-            .then(|| self.identical_subscription(&select_query, sub))
-            .flatten();
+        let mut donor_shared = false;
+        let twin = if shares {
+            self.identical_subscription(&select_query, sub).or_else(|| {
+                // Donor sharing is for plain queries only: a page's held
+                // rows are its gate-admitted candidates, not the result
+                // set a child would inherit.
+                if page.is_none() {
+                    let donor = self.find_donor(&select_query);
+                    donor_shared = donor.is_some();
+                    donor
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
         if shares {
             self.by_query
                 .entry(select_query.clone())
                 .or_default()
                 .insert(sub);
+            self.shape_insert(sub, &select_query);
         }
         if let Some(spec) = page
             && let Some(window) = Window::for_page(&select_query, spec, self.row_limit)
         {
             self.windows.insert(sub, window);
         }
+        // Only a donor share cuts to the best rows (the child's doubled
+        // buffer plus the one row eviction sets the frontier from); a twin
+        // shares every held row.
+        let take = if donor_shared && page.is_none() && window::windowed(&select_query) {
+            Some(
+                (select_query.limit as usize)
+                    .saturating_mul(2)
+                    .saturating_add(1),
+            )
+        } else {
+            None
+        };
         self.select_queries.insert(sub, select_query);
 
         let mut ops = Vec::new();
         match twin {
             Some(twin) => {
                 self.stats.snapshots_shared += 1;
+                if donor_shared {
+                    self.stats.donors_shared += 1;
+                }
                 let table = self.select_queries[&sub].table.clone();
                 ops.extend(
-                    self.share_rows(sub, twin, &table)
+                    self.share_rows(sub, twin, &table, take)
                         .into_iter()
                         .map(|update| update.op),
                 );
@@ -158,7 +192,7 @@ impl SingleTableIVM {
             return;
         }
         let before = query.clone();
-        query.filter.replace_condition(old, &new);
+        Arc::make_mut(&mut query.filter).replace_condition(old, &new);
         let after = query.clone();
         self.move_query_key(sub, &before, after);
         if let Some(table_index) = self.tables.get_mut(&before.table) {
@@ -279,6 +313,7 @@ impl SingleTableIVM {
                 self.by_query.remove(&query);
             }
         }
+        self.shape_remove(sub, &query);
         if let Some(table_index) = self.tables.get_mut(&query.table) {
             table_index.unregister(sub);
         }
@@ -357,8 +392,8 @@ impl SingleTableIVM {
         }
     }
 
-    /// Re-key `sub` in the query-keyed index after its stored query
-    /// changed shape (a swap or a literal in-place edit).
+    /// Re-key `sub` in the query-keyed and shape indexes after its stored
+    /// query changed shape (a swap or a literal in-place edit).
     fn move_query_key(
         &mut self,
         sub: SubId,
@@ -371,7 +406,9 @@ impl SingleTableIVM {
                 self.by_query.remove(before);
             }
         }
-        self.by_query.entry(after).or_default().insert(sub);
+        self.shape_remove(sub, before);
+        self.by_query.entry(after.clone()).or_default().insert(sub);
+        self.shape_insert(sub, &after);
     }
 
     /// Another registered subscription with a structurally identical
@@ -390,15 +427,147 @@ impl SingleTableIVM {
             .copied()
     }
 
-    /// Tag `sub` onto every row `from` holds, in one walk of `from`'s held
-    /// index, and return the `Add`s with the frame's images: what a twin
-    /// registration is served instead of a storage result.
-    fn share_rows(&mut self, sub: SubId, from: SubId, table: &TableName) -> Vec<SingleTableUpdate> {
-        let ids: Vec<RowId> = self
-            .held
-            .get(&from)
-            .map(|ids| ids.iter().copied().collect())
-            .unwrap_or_default();
+    /// A registered subscription with the same shape (table, filter and
+    /// order) but a **larger** limit, whose held rows are sufficient to
+    /// serve `child` without a storage read.  Walks the shape index from
+    /// the smallest larger limit up — the closest covering donor first,
+    /// a deterministic preference since a share's copy is bounded by the
+    /// child (`2 × limit + 1` rows) whichever donor serves it —
+    /// returning the first donor that is:
+    ///
+    /// 1. not a page (a page holds gate-admitted candidates, not the
+    ///    result set a child would inherit),
+    /// 2. settled — no read in flight (a pending donor has cleared its
+    ///    frontier, and the child would inherit `None` as "storage
+    ///    exhausted"),
+    /// 3. covering — either unbounded (holds every matching row) or its
+    ///    window covers at least `2 × child.limit` rows strictly inside
+    ///    the frontier.
+    ///
+    /// Unbounded donors (`u32::MAX`) are sorted last in the index and so
+    /// are a last resort: they hold every matching row and cost the most
+    /// to copy when any finite donor already covers the child.  An
+    /// unbounded donor is used only when its held count is small enough
+    /// that copying is cheaper than a storage read — at most the `2 ×
+    /// child.limit + 1` rows the child would tag.  A large unbounded
+    /// donor is skipped: the child issues its own storage read instead.
+    fn find_donor(&self, child: &SingleTableReadQuery) -> Option<SubId> {
+        if !window::windowed(child) {
+            return None;
+        }
+        let shape = child.shape();
+        let limits = self.by_shape.get(&shape)?;
+        let child_capacity = (child.limit as usize).saturating_mul(2);
+        // The maximum number of rows a donor share will tag (buffer + one
+        // for the frontier); an unbounded donor larger than this is more
+        // expensive to copy from than a storage read.
+        let child_take = child_capacity.saturating_add(1);
+
+        // The child is not in the index yet (inserted after this
+        // lookup), and the range starts past its own limit besides.
+        for (_, subs) in limits.range(child.limit + 1..) {
+            for &donor in subs {
+                if self.windows.get(&donor).is_some_and(Window::is_page) {
+                    continue;
+                }
+                if self.is_pending(donor) {
+                    continue;
+                }
+                match self.windows.get(&donor) {
+                    None => {
+                        // No window means either LIMIT 0 (useless) or
+                        // unbounded (holds every matching row).
+                        let unbounded = self
+                            .select_queries
+                            .get(&donor)
+                            .is_some_and(|q| q.limit == u32::MAX);
+                        let held_count =
+                            self.held.get(&donor).map_or(0, |ids| ids.len());
+                        if unbounded && held_count <= child_take {
+                            return Some(donor);
+                        }
+                    }
+                    Some(window) => {
+                        // A donor whose frontier is None has exhausted
+                        // storage and holds every matching row: any
+                        // same-shape child is trivially covered.  Otherwise
+                        // require enough rows inside the frontier.
+                        if window.frontier().is_none() || window.covers(child_capacity) {
+                            return Some(donor);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Record `sub` in the shape index under its query's shape and limit.
+    fn shape_insert(&mut self, sub: SubId, query: &SingleTableReadQuery) {
+        self.by_shape
+            .entry(query.shape())
+            .or_default()
+            .entry(query.limit)
+            .or_default()
+            .insert(sub);
+    }
+
+    /// Remove `sub` from the shape index entry its query occupies,
+    /// dropping empty limit / shape entries.
+    fn shape_remove(&mut self, sub: SubId, query: &SingleTableReadQuery) {
+        let shape = query.shape();
+        if let Some(limits) = self.by_shape.get_mut(&shape) {
+            if let Some(subs) = limits.get_mut(&query.limit) {
+                subs.remove(&sub);
+                if subs.is_empty() {
+                    limits.remove(&query.limit);
+                }
+            }
+            if limits.is_empty() {
+                self.by_shape.remove(&shape);
+            }
+        }
+    }
+
+    /// Tag `sub` onto the rows `from` holds — every one of them when
+    /// `take` is `None`, otherwise the `take` best in order — and return
+    /// the `Add`s with the frame's images: what a twin registration is
+    /// served instead of a storage result. Taking only the best rows is
+    /// what a donor share copies: a child's buffer is its own doubled
+    /// buffer, and the one row past it is the one eviction turns into the
+    /// child's frontier.
+    fn share_rows(
+        &mut self,
+        sub: SubId,
+        from: SubId,
+        table: &TableName,
+        take: Option<usize>,
+    ) -> Vec<SingleTableUpdate> {
+        let ids: Vec<RowId> = match take {
+            Some(n) => match self.windows.get(&from) {
+                // The donor's window is the ordered view: take the best
+                // `n` and stop.
+                Some(window) => window
+                    .best_keys(n)
+                    .iter()
+                    .filter_map(|key| {
+                        self.frames.get(table).and_then(|frame| frame.id_of(key))
+                    })
+                    .collect(),
+                // No window (an unbounded donor): no order to cut by, so
+                // tag everything it holds.
+                None => self
+                    .held
+                    .get(&from)
+                    .map(|ids| ids.iter().copied().collect())
+                    .unwrap_or_default(),
+            },
+            None => self
+                .held
+                .get(&from)
+                .map(|ids| ids.iter().copied().collect())
+                .unwrap_or_default(),
+        };
         let Some(frame) = self.frames.get_mut(table) else {
             return Vec::new();
         };

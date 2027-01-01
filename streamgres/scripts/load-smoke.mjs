@@ -43,7 +43,7 @@ const app = createServer((request, response) => {
     const [tag, requests] = JSON.parse(body);
     if (tag !== 'transform') { response.writeHead(400).end(); return; }
     const answered = requests.map(({ id, name, args }) => (name === 'bucket' ? { id, name, ast: bucket(Number(args?.[0] ?? 0)) } : { error: 'app', id, name, message: `no query named ${name}` }));
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered }));
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ kind: 'QueryResponse', queries: answered, userID: 'load' }));
   });
 });
 await new Promise((resolve, reject) => { app.once('error', reject); app.listen(APP_PORT, '127.0.0.1', resolve); });
@@ -106,7 +106,7 @@ const cpuSeconds = () => {
   const parts = text.split(':').map(Number);
   return parts.reduce((total, part) => total * 60 + part, 0);
 };
-const stats = async (reset) => (await fetch(`${HTTP}/stats${reset ? '?reset=1' : ''}`, { headers: { authorization: `Bearer ${process.env.STREAMGRES_ADMIN_TOKEN}` } })).json();
+const stats = async (reset) => (await fetch(`${HTTP}/stats${reset ? '?reset=1' : ''}`)).json();
 const clients = Array.from({ length: CONNECTIONS }, (_, i) => connect(i));
 const hydrateStarted = performance.now();
 while (!clients.every((c) => c.hydrated)) {

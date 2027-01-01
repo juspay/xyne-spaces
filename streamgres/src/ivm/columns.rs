@@ -24,12 +24,15 @@
 //!   key and nothing else, since every comparison is false for it.
 //! - **Ranges** (`>`, `>=`, `<`, `<=`): ordered maps from threshold to
 //!   conditions, one per comparison class (numeric, string, bool, date,
-//!   datetime) so incomparable types never fall inside a range; the
+//!   datetime, timestamp, day, time, bytes) so incomparable types
+//!   never fall inside a range; the
 //!   matches for a value are one ordered-map range scan, with the strict
 //!   operators dropped at a tying threshold.
 //!
-//! `NaN` matches only what equality semantics say it does (`= NaN`, and
-//! every inequality). Each condition sits in one family under keys a
+//! `NaN` sits in the numeric range class above every finite and infinite
+//! number (matching PostgreSQL's `float8` and `numeric` order, and
+//! [`Value::compare`]), and equals every other `NaN`. Each condition sits
+//! in one family under keys a
 //! single value hits at most once, so a probe yields every condition at
 //! most once and the disjunct counting stays exact. Conditions are held as
 //! [`CondRef`]s, shared pointers hashed by identity, so filing an `IN`
@@ -433,16 +436,25 @@ fn negation_is_satisfiable(value: &Value) -> bool {
 }
 
 /// The comparison class a value takes part in range comparisons under;
-/// `None` for values no range condition can match (`NULL`, `NaN`, lists,
-/// maps).
+/// `None` for values no range condition can match (`NULL`, lists, maps).
 fn class_of(value: &Value) -> Option<u8> {
     match value {
         Value::Int(_) => Some(1),
-        Value::Float(f) if !f.is_nan() => Some(1),
+        Value::Float(_) => Some(1),
+        Value::Numeric(_) => Some(1),
         Value::String(_) => Some(2),
         Value::Bool(_) => Some(3),
         Value::Date(_) => Some(4),
         Value::Datetime(_) => Some(5),
+        Value::Timestamp(_) => Some(6),
+        Value::Day(_) => Some(7),
+        Value::Time(_) => Some(8),
+        Value::Bytes(_) => Some(9),
+        // `Json` is deliberately absent: its `compare` is lexicographic on
+        // canonical text, which does not match Postgres's `jsonb` ordering
+        // (`10 > 2` is true there and false here). Range conditions on JSON
+        // are refused at the query seam; this keeps a programmatically
+        // built query from filing one anyway.
         _ => None,
     }
 }
@@ -506,6 +518,114 @@ mod tests {
         index.unfile(&small_in);
         index.unfile(&large_in);
         index.unfile(&small_not_in);
+        assert!(index.is_empty());
+    }
+
+    /// A range on a timestamp or a day reaches the written value it bounds.
+    #[test]
+    fn time_ranges_reach_their_written_values() {
+        let at = |millis| {
+            Value::Timestamp(crate::model::Timestamp::from_unix_millis(millis).unwrap())
+        };
+        let day = |days| Value::Day(crate::model::Day(days));
+        let cond = |operator, value| {
+            CondRef(Rc::new(Condition {
+                column: "at".into(),
+                comparison_operator: operator,
+                value,
+            }))
+        };
+        let mut index = ColumnIndex::default();
+        let past = cond(ComparisonOperator::GT, at(1_000));
+        let before = cond(ComparisonOperator::LT, day(5));
+        index.file(&past);
+        index.file(&before);
+        let mut out = Vec::new();
+        index.candidates(&at(2_000), &mut out);
+        assert!(out.contains(&past), "a later timestamp passes a lower bound");
+        out.clear();
+        index.candidates(&at(500), &mut out);
+        assert!(!out.contains(&past), "an earlier one does not");
+        out.clear();
+        index.candidates(&day(3), &mut out);
+        assert!(out.contains(&before), "an earlier day passes an upper bound");
+        out.clear();
+        index.candidates(&day(5), &mut out);
+        assert!(!out.contains(&before), "a tying day does not under LT");
+    }
+
+    /// `Float(NaN)` sits in the numeric range class above every finite and
+    /// infinite value and ties `Float(-NaN)` and `Numeric::NaN`, whether as
+    /// the written value or as the condition's threshold, and unfiles cleanly.
+    #[test]
+    fn float_nan_participates_in_numeric_ranges() {
+        use ComparisonOperator::*;
+        use crate::model::Numeric;
+        let cond = |operator, value| {
+            CondRef(Rc::new(Condition {
+                column: "score".into(),
+                comparison_operator: operator,
+                value,
+            }))
+        };
+        let mut index = ColumnIndex::default();
+        let gt_five = cond(GT, Value::Int(5));
+        let gte_five = cond(GTE, Value::Int(5));
+        let lt_five = cond(LT, Value::Int(5));
+        let lte_five = cond(LTE, Value::Int(5));
+        let gt_inf = cond(GT, Value::Float(f64::INFINITY));
+        let gt_nan = cond(GT, Value::Float(f64::NAN));
+        let gte_nan = cond(GTE, Value::Float(f64::NAN));
+        let lt_nan = cond(LT, Value::Float(f64::NAN));
+        let lte_nan = cond(LTE, Value::Float(f64::NAN));
+        let gt_num_nan = cond(GT, Value::Numeric(Numeric::NaN));
+        let gte_num_nan = cond(GTE, Value::Numeric(Numeric::NaN));
+        let all = [
+            &gt_five,
+            &gte_five,
+            &lt_five,
+            &lte_five,
+            &gt_inf,
+            &gt_nan,
+            &gte_nan,
+            &lt_nan,
+            &lte_nan,
+            &gt_num_nan,
+            &gte_num_nan,
+        ];
+        for handle in all {
+            index.file(handle);
+        }
+        let mut out = Vec::new();
+        for probe in [
+            Value::Float(f64::NAN),
+            Value::Float(-f64::NAN),
+            Value::Numeric(Numeric::NaN),
+        ] {
+            out.clear();
+            index.candidates(&probe, &mut out);
+            for expected in [&gt_five, &gte_five, &gt_inf, &gte_nan, &lte_nan, &gte_num_nan] {
+                assert!(out.contains(expected), "{probe:?} should match {expected:?}");
+            }
+            for rejected in [&lt_five, &lte_five, &gt_nan, &lt_nan, &gt_num_nan] {
+                assert!(!out.contains(rejected), "{probe:?} should not match {rejected:?}");
+            }
+        }
+        for probe in [
+            Value::Int(5),
+            Value::Float(f64::INFINITY),
+            Value::Numeric(Numeric::Infinity),
+        ] {
+            out.clear();
+            index.candidates(&probe, &mut out);
+            assert!(out.contains(&lt_nan), "{probe:?} should match < NaN");
+            assert!(out.contains(&lte_nan), "{probe:?} should match <= NaN");
+            assert!(!out.contains(&gt_nan), "{probe:?} should not match > NaN");
+            assert!(!out.contains(&gte_nan), "{probe:?} should not match >= NaN");
+        }
+        for handle in all {
+            index.unfile(handle);
+        }
         assert!(index.is_empty());
     }
 }

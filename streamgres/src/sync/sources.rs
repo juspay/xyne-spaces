@@ -192,13 +192,10 @@ impl Storage for Sources {
         }
     }
 
-    /// A column added to a cached table reaches the mirror.
-    fn alter(&self, change: &SchemaChange) {
-        if let SchemaChange::ColumnAdded { table, .. } = change
-            && self.is_cached(table)
-        {
-            self.memory.alter(change);
-        }
+    /// The mirror holds the cached tables alone, so the columns added to
+    /// those are all that reaches it.
+    fn alter(&self, changes: &[SchemaChange]) {
+        self.memory.alter(changes);
     }
 
     /// Postgres reads by the catalog.
