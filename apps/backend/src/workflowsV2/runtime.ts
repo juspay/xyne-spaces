@@ -9,7 +9,7 @@ import {
   type ApprovalConfig,
   type ExecutorLogger,
 } from '@xyne/workflow-sdk';
-import { signServiceAssertion } from '@/claw/serviceAuth';
+import { signServiceAssertion } from '@/auth/core/s2s/signedCalls';
 import { HostAgentStep } from '@xyne/workflow-sdk/agents/host';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -131,7 +131,7 @@ class ClawConnector extends BaseConnector {
 //   ];
 // }
 
-// Dispatch to claw-auth is signed with Spaces' own key (claw/serviceAuth.ts).
+// Dispatch to claw-auth is signed with Spaces' own key (auth/core/s2s/signedCalls.ts).
 if (config.xyneClaw.authUrl && signServiceAssertion('xyne-claw-auth', 'POST', '/claw/api/v1/webhook')) {
   connectors.register(new ClawConnector());
   logger.info('[workflows] RUN_AGENT registered (xyne-claw, signed dispatch)');

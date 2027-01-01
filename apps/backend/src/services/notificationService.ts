@@ -4,7 +4,7 @@ import { repositories } from '@/database/repositories';
 import { websocketService } from './websocketService';
 import { notificationService as realTimeNotificationService } from '@/notification-service';
 import { fcmPushService, type MobilePushRegistration, type PushSessionTarget } from './fcmService';
-import { authSessionService } from './authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSession';
 import { getNotificationJobsExpected } from '@/services/otel';
 import { DatabaseClient } from '@/database/client';
 import { resolveSdlcNavTarget } from '@/sdlc/sdlcNavTarget';

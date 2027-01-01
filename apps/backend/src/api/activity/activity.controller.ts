@@ -1,7 +1,7 @@
 import { api } from '@xyne/spec';
 import type { ActivityLogEntry } from '@xyne/shared';
 import { ContractError, controller } from '@/framework/api';
-import { authSessionService } from '@/services/authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSession';
 import { resolveModule } from '@/services/hyperAnalytics/moduleRoutes';
 import { sudoQueryService } from '@/services/hyperAnalytics/sudoQueryService';
 import { logger } from '@/utils/logger';

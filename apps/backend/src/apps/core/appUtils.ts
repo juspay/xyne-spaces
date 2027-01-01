@@ -8,7 +8,7 @@ import { findOrCreateAppBotOrgMember } from '@/bypassAcl/workspace/utils';
 import { syncInstalledCommandsTx } from '@/bypassAcl/transactions/appUtils';
 import { isSpacesAppClawAgent } from '@/services/clawAgentService';
 import { ContractError } from '@/framework/api';
-import { createAppToken } from '@/services/encryption/appSecret';
+import { createAppToken } from '@/auth/core/tokens/appSecret';
 
 /**
  * Install an external app

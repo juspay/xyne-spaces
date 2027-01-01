@@ -31,7 +31,7 @@ import { Agent } from 'undici';
 import { browserRunHeaders, getClawBaseUrl } from '@/services/clawAgentService';
 import { SdkApiError, type ErrorCode } from '../errors';
 import { isClawRouteAllowed } from './allowlist';
-import { clawSession } from './session';
+import { clawSession } from '@/auth/core/logins/sdkClaw';
 
 /**
  * No body timeout: an event stream or a slow generation can be quiet for minutes.

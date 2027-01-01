@@ -1,5 +1,5 @@
 /**
- * Slack authenticator - verifies HMAC-SHA256 signatures on webhook requests
+ * Slack authenticator - checks the request's Slack signature (auth/core/external/slack.ts), then which events become tickets
  *
  * Authentication process:
  * 1. Extracts signing secret from encrypted credentials stored in database
@@ -13,7 +13,7 @@
  * The signing secret is obtained from Slack App's "Basic Information" page
  */
 
-import crypto from 'crypto';
+import { verifySlackSignature } from '@/auth/core/external/slack';
 import { logger } from '@/utils/logger';
 import { db } from '@/database/client';
 import { SlackDeskTriggerMode } from '@xyne/shared';
@@ -25,7 +25,6 @@ import { DESK_SOURCE_PREFIXES } from '../../core/deskSources';
 import { SlackWebhookPayload, SlackEventType } from './types';
 
 export class SlackAuthenticator extends BaseAuthenticator {
-  private readonly MAX_TIMESTAMP_AGE = 60 * 5; // 5 minutes
   private readonly supportedEventTypes = new Set<SlackEventType>([
     SlackEventType.MESSAGE,
     SlackEventType.APP_MENTION,
@@ -56,13 +55,7 @@ export class SlackAuthenticator extends BaseAuthenticator {
         return botResult;
       }
 
-      const slackSignature = this.getHeader(headers, 'x-slack-signature');
-      const requestTimestamp = this.getHeader(headers, 'x-slack-request-timestamp');
-
-      if (
-        !this.isTimestampValid(requestTimestamp) ||
-        !this.verifySignature(rawBody, slackSignature, requestTimestamp, credentials.signingSecret)
-      ) {
+      if (!verifySlackSignature(rawBody, headers, credentials.signingSecret)) {
         return { authenticated: false };
       }
 
@@ -159,36 +152,7 @@ export class SlackAuthenticator extends BaseAuthenticator {
     return { supported: true };
   }
 
-  private verifySignature(
-    rawBody: string,
-    slackSignature: string | undefined,
-    requestTimestamp: string | undefined,
-    signingSecret?: string
-  ): boolean {
-    if (!signingSecret || !slackSignature || !requestTimestamp) {
-      return false;
-    }
 
-    const sigBaseString = `v0:${requestTimestamp}:${rawBody}`;
-    const expectedSignature = this.calculateSignature(sigBaseString, signingSecret);
-    return this.compareSignatures(slackSignature, expectedSignature);
-  }
-
-  private isTimestampValid(rawTimestamp: string | string[] | undefined): boolean {
-    const timestamp = Array.isArray(rawTimestamp) ? rawTimestamp[0] : rawTimestamp;
-    if (!timestamp) {
-      return false;
-    }
-
-    const currentTime = Math.floor(Date.now() / 1000);
-    const requestTime = parseInt(timestamp, 10);
-
-    if (Number.isNaN(requestTime)) {
-      return false;
-    }
-
-    return Math.abs(currentTime - requestTime) <= this.MAX_TIMESTAMP_AGE;
-  }
 
   private validateBotSource(
     payload: SlackWebhookPayload,
@@ -217,24 +181,8 @@ export class SlackAuthenticator extends BaseAuthenticator {
     }
   }
 
-  private getHeader(headers: Record<string, string | string[]>, key: string): string | undefined {
-    const value = headers[key];
-    return Array.isArray(value) ? value[0] : value;
-  }
 
-  private calculateSignature(data: string, secret: string): string {
-    const hmac = crypto.createHmac('sha256', secret);
-    hmac.update(data);
-    return `v0=${hmac.digest('hex')}`;
-  }
 
-  private compareSignatures(signature1: string, signature2: string): boolean {
-    try {
-      return crypto.timingSafeEqual(Buffer.from(signature1), Buffer.from(signature2));
-    } catch {
-      return false;
-    }
-  }
 
   private skip(reason: string): AuthResult {
     return {

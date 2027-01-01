@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 import { AuthProvider } from '@xyne/shared';
 import { api } from '@xyne/spec';
-import { signPendingAuthToken } from '@/utils/pendingAuthToken';
-import { authSessionService, AuthSessionRevokeReason } from '../services/authSessionService';
+import { signPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSession';
 import { deviceKeyRequiredAnswer } from '../services/loginCompletionService';
 import { UserService } from '../services/userService';
 import {
@@ -12,7 +12,9 @@ import {
   isClientPasswordHash,
   verifyEmailPassword,
   DUMMY_PASSWORD_HASH,
-} from '../utils/passwordUtils';
+  resetCodeHash,
+  resetCodeMatches,
+} from '@/auth/core/sessions/passwords';
 import { DatabaseClient } from '@/database/client';
 import { completeEmailLoginInWorkspaceData, findLoginPendingInvitationData, findLoginMemberWorkspacesData } from '@/bypassAcl/appCoreServices';
 import { findOrgMemberForLogin, getLoginPasswordHash, setLoginPasswordHash } from '@/bypassAcl/authServices';
@@ -29,7 +31,7 @@ import { setPasswordHash, getPasswordHash } from '@/services/orgMemberCredential
 import '../types/express';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
 import { logger } from '@/utils/logger';
-import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessCookies';
 import { ContractError, controller } from '@/framework/api';
 
 const authTag = (flowId: string): string => `[AUTH][flow=${flowId}]`;
@@ -43,17 +45,6 @@ interface ResetCodePayload {
 const PASSWORD_RESET_REQUEST_MESSAGE = 'If an account exists, a reset code has been sent.';
 const MAX_RESET_CODE_ATTEMPTS = 3;
 const MAX_RESET_CODES_PER_DAY = 5;
-
-/** Redis keeps only this keyed hash of a reset code, never the code: a 6-digit code's plain hash is guessed at once. */
-const resetCodeHash = (email: string, code: string): string =>
-  crypto.createHmac('sha256', config.jwt.secret).update(`pwdreset:${email}:${code}`).digest('hex');
-
-const resetCodeMatches = (email: string, expectedHash: unknown, presented: unknown): boolean => {
-  if (typeof expectedHash !== 'string' || typeof presented !== 'string') return false;
-  const a = Buffer.from(expectedHash);
-  const b = Buffer.from(resetCodeHash(email, presented));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
 
 export class EmailAuthController {
   private userService: UserService;

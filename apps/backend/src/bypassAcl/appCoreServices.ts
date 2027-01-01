@@ -4,7 +4,7 @@ import { AuthProvider, UserStatus } from '@xyne/shared';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { db, DatabaseClient } from '@/database/client';
-import { authSessionService } from '@/services/authSessionService';
+import { authSessionService } from '@/auth/core/sessions/authSession';
 import { completeLogin } from '@/services/loginCompletionService';
 import { UserService } from '@/services/userService';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';

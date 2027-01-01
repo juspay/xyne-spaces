@@ -21,7 +21,7 @@ import { openForSocket } from '@/services/websocketService';
 import { isAlphanumericId } from '@/utils/contentUtils';
 import { buildBotFlow, flowCheck } from './botMessageContent';
 import { ContentFormat } from '../types';
-import { mintFlowToken } from './flowToken';
+import { mintFlowToken } from '@/auth/core/tokens/flow';
 
 export interface EphemeralDeliveryArgs {
   /** Already resolved by the caller — this function does no channel lookup. */

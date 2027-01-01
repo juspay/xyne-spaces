@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { authenticateApp } from "@/apps/middelware/authenticator";
+import { authenticateApp } from "@/auth/core/logins/app";
 import { repositories } from "@/database/repositories";
 import { config } from "@/config/env";
 import { resolveSlackIds } from "@/integrations/adapters/slack-webhook-tickets/utils/slackUserResolver";

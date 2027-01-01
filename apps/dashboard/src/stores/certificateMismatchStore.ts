@@ -1,5 +1,5 @@
 /**
- * The backend's 403 `CERTIFICATE_USER_MISMATCH` (middleware/auth.ts): this device's mTLS certificate belongs to
+ * The backend's 403 `CERTIFICATE_USER_MISMATCH` (auth/core/logins/session.ts): this device's mTLS certificate belongs to
  * another account than the signed-in one. Or `CERTIFICATE_MISSING`: the backend got no certificate. Every transport
  * reports its responses here; the first one shows CertificateMismatchScreen. Imports nothing, so apiClient.ts and
  * utils/logger.ts can both use it.

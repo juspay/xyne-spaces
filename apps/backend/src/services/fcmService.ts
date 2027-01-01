@@ -9,7 +9,7 @@ import { decrypt, encrypt } from './encryptionService';
 import { sendLocalIosPush } from './localIosPush';
 import { getNotificationFcmPayloadTruncated } from '@/services/otel';
 import { Prisma } from '@prisma/client';
-import { AuthSessionStatus } from './authSessionService';
+import { AuthSessionStatus } from '@/auth/core/sessions/authSession';
 import { getOrgMemberIdForUserQuery, getPushRecipientWorkspaceIdQuery } from '@/bypassAcl/notificationServices';
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
 import { gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';

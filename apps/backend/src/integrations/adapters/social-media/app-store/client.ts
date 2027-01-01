@@ -1,7 +1,7 @@
 import type { UnreadableString } from '@xyne/spec';
 import { sendExternal } from '@/services/encryption/egress';
 import crypto from 'crypto';
-import jwt from 'jsonwebtoken';
+import { signAppStoreConnectToken } from '@/auth/core/external/apple';
 import type { DbExternalSource } from '@/database/db';
 import { decrypt } from '@/services/encryptionService';
 import { logger } from '@/utils/logger';
@@ -127,16 +127,11 @@ export class AppStoreClient {
 
     let token: string;
     try {
-      token = jwt.sign(
-        {
-          sub: 'user',
-          iat: nowSeconds,
-          exp: nowSeconds + APP_STORE_TOKEN_TTL_SECONDS,
-          aud: APP_STORE_JWT_AUDIENCE,
-        },
-        credentials.privateKey,
-        { algorithm: 'ES256', keyid: credentials.keyId },
-      );
+      token = signAppStoreConnectToken(credentials, {
+        iat: nowSeconds,
+        exp: nowSeconds + APP_STORE_TOKEN_TTL_SECONDS,
+        aud: APP_STORE_JWT_AUDIENCE,
+      });
     } catch (error) {
       // jsonwebtoken rethrows a bare Error, so there is no type to narrow on.
       logger.warn(`${TAG} Could not sign a token with the stored private key`, { error });

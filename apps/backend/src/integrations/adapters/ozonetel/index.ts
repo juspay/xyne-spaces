@@ -1,6 +1,6 @@
 import { AdapterFactory } from '../../core/adapterFactory';
 import { ExternalSourcePlatform } from '../../core/types';
-import { OzonetelAuthenticator } from './authenticator';
+import { OzonetelAuthenticator } from '@/auth/core/external/ozonetel';
 import { OzonetelFlow } from './flow';
 import { OzonetelPostprocessor } from './postprocessor';
 import { OzonetelRefetch } from './refetch';
@@ -15,7 +15,7 @@ export const ozonetelAdapter = AdapterFactory.create(
   new OzonetelRefetch(),
 );
 
-export { OzonetelAuthenticator } from './authenticator';
+export { OzonetelAuthenticator } from '@/auth/core/external/ozonetel';
 export { OzonetelFlow } from './flow';
 export { OzonetelPostprocessor } from './postprocessor';
 export { OzonetelRefetch } from './refetch';

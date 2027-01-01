@@ -223,7 +223,7 @@ export type LivekitOperation =
   /** Answers `{ signedBodySha256 }`: the SHA-256 (base64) of the body LiveKit signed this webhook token for; null when LiveKit did not sign it. */
   | { type: 'verify-webhook'; token: string };
 
-/** What to do with an app's signing secret (see services/encryption/appSecret.ts). */
+/** What to do with an app's signing secret (see auth/core/tokens/appSecret.ts). */
 export type AppSecretOperation =
   | { operation: 'sign-webhook' }
   | { operation: 'sign-request'; method: string; host: string; pathWithQuery: string; installedAppId: string; channelId: string; bodyHash: string }

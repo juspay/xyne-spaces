@@ -27,7 +27,7 @@ import { workflowAgentRuns } from './agent-runs';
  * path, so the path alone cannot distinguish a live callback from a superseded
  * one. Both checks are cheap: one indexed read, one integer comparison.
  *
- * Guarded by claw-auth's service assertion (claw/serviceAuth.ts) on its
+ * Guarded by claw-auth's service assertion (auth/core/s2s/signedCalls.ts) on its
  * typed route (api/internal/s2s.controller.ts), like the automations and SDLC callbacks, and
  * answered only for a run recorded at dispatch (agent-runs.ts).
  * Throws ContractError for the 400, 404 and 500.

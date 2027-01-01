@@ -96,6 +96,8 @@ fi
 # We use 'call' logic implicitly by running npx. 
 # If database is empty, we force push.
 echo -e "${BLUE}Pushing Prisma Schema...${NC}"
+# The brain_pages GIN indexes need btree_gin, which db push does not create.
+echo 'CREATE EXTENSION IF NOT EXISTS btree_gin;' | pnpm exec dotenv -e .env.local -- pnpm exec prisma db execute --stdin --schema prisma/schema.prisma
 pnpm exec dotenv -e .env.local -- pnpm exec prisma db push
 
 echo -e "${BLUE}🌱 Seeding ACL...${NC}"

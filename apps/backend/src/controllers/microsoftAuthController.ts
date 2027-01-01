@@ -1,14 +1,14 @@
 import { AuthorizationCode } from 'simple-oauth2';
 import { logger } from '../utils/logger';
 import { UserService } from '../services/userService';
-import { MissingDeviceKeyError } from '../services/authSessionService';
+import { MissingDeviceKeyError } from '@/auth/core/sessions/authSession';
 import { completeLogin, deviceKeyRequiredAnswer } from '../services/loginCompletionService';
-import { oauthStateServiceV2 } from '../services/oauthStateServiceV2';
-import { pkceServiceV2 } from '../services/pkceServiceV2';
+import { oauthStateServiceV2 } from '@/auth/core/sessions/oauthState';
+import { pkceServiceV2 } from '@/auth/core/sessions/pkce';
 
 import '../types/express';
 import { config } from '@/config/env';
-import { signPendingAuthToken } from '@/utils/pendingAuthToken';
+import { signPendingAuthToken, signMicrosoftInvitationPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
 import { getFrontendUrl, resolveConfiguredOAuthRedirectUrl, type CookieRequest } from '@/utils/publicUrls';
 import { jwtVerify, createRemoteJWKSet } from 'jose';
 import { AuthProvider } from '@xyne/shared';
@@ -19,11 +19,10 @@ import {
 } from '@/services/organizationDomainService';
 import { getProviderLoginDenial, isMicrosoftEmailVerified } from '@/services/emailDomainPolicy';
 import { migrateLegacyIdentity } from '@/services/legacyIdentityMigrationHelper';
-import { signMicrosoftInvitationPendingAuthToken } from '@/utils/microsoftPendingAuth';
 import { redisService } from '@/services/redisService';
 import { randomUUID } from 'crypto';
 import { setOnboardingCookie } from '@/utils/onboardingCookie';
-import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessCookies';
 import { ContractError, controller, type HandlerInput, redirect, type Reply } from '@/framework/api';
 import { assertJsonBody } from '@/utils/assertJsonBody';
 

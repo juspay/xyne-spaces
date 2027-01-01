@@ -3,9 +3,9 @@ import { api } from '@xyne/spec';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { UserService } from '@/services/userService';
-import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSession';
 import { deviceKeyRequiredAnswer } from '@/services/loginCompletionService';
-import { clearAccessCookies, readWorkspaceJwt } from '@/services/accessTokenService';
+import { clearAccessCookies, readWorkspaceJwt } from '@/auth/core/sessions/accessCookies';
 import {
   completeTestLoginData,
   createSecondaryTestWorkspaceAsUserData,

@@ -237,7 +237,7 @@ const NOT_ON_USER_CALLS = new Set(["authorization", "cookie", SPACES_LANE_HEADER
 const ENC_TOKEN = /^ENC:v1\|tk-(\d{1,9})\|([A-Za-z0-9+/]+={0,2})$/;
 /** Where Claw's `claw` manifest is served, encrypted to the data plane's lane (Spaces transitProxy.controller.ts). */
 const CLAW_MANIFEST_PATH = "/internal/claw/user/client-manifest";
-/** The header a Claw user call carries its door in (Spaces framework/clawUser.ts). */
+/** The header a Claw user call carries its door in (Spaces auth/core/logins/clawUser.ts). */
 const CLAW_DOOR_HEADER = "x-xyne-claw-envelope";
 /** Asks Spaces for a stored file as a container encrypted to the caller (packages/crypto file-container.ts), which starts with the value. */
 const FILE_ENCRYPTION_HEADER = "x-file-encryption";
@@ -395,7 +395,7 @@ async function sendOnce(send: () => Promise<Response>): Promise<SpacesAnswer> {
   }
 }
 
-/** Spaces' Claw user login refuses an expired door with this answer (framework/clawUser.ts refuse); it gives no reason. */
+/** Spaces' Claw user login refuses an expired door with this answer (auth/core/logins/clawUser.ts refuse); it gives no reason. */
 function doorRefused(a: SpacesAnswer): boolean {
   if (a.status !== 401 || typeof a.answer !== "string") return false;
   try {
@@ -570,7 +570,7 @@ export async function recordedHostOp<T>(op: SpacesHostOp, run: () => Promise<T>)
 }
 
 /**
- * Under a call record, a Claw route called as the run's user (Spaces framework/clawUser.ts), when the
+ * Under a call record, a Claw route called as the run's user (Spaces auth/core/logins/clawUser.ts), when the
  * call carries the user's token (XYNE_SPACES_CLAW_USER_TOKEN) in place of the agent's own:
  * `/api/<area>/claw/...` goes to `/internal/claw/user/<area>/...` with the door and body the data
  * plane sealed (the token itself is never sent). Undefined for any other call, which goes as before.

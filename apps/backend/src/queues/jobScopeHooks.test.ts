@@ -26,8 +26,8 @@ jest.mock('bull', () => {
 import Bull from 'bull';
 import { JOB_SCOPE_FIELD, JobScopeRefused } from './jobScopeHooks';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
-import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/services/encryption/scopeToken';
-import { ed25519KeyFromSeed, ed25519PublicKeyHex, signEdJws } from '@/services/edJws';
+import { mintScopeToken, SCOPE_TOKEN_TYP } from '@/auth/core/tokens/scopeToken';
+import { ed25519KeyFromSeed, ed25519PublicKeyHex, signEdJws } from '@/auth/core/tokens/eddsa';
 import { currentJobWorkspace } from '@/database/tenant/jobWorkspace';
 
 const SEED = '9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60';

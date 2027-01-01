@@ -1,5 +1,5 @@
 import apn from '@parse/node-apn';
-import jwt from 'jsonwebtoken';
+import { signApnsProviderToken } from '@/auth/core/external/apple';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
 import { isEgressGatewayOn, sendExternal } from '@/services/encryption/egress';
@@ -102,10 +102,7 @@ class ApnsService {
   private getProviderToken(signing: { key: string; keyId: string; teamId: string }): string {
     const now = Date.now();
     if (!this.providerToken || now - this.providerToken.madeAt > PROVIDER_TOKEN_LIFETIME_MS) {
-      const value = jwt.sign({ iss: signing.teamId, iat: Math.floor(now / 1000) }, signing.key, {
-        algorithm: 'ES256',
-        header: { alg: 'ES256', kid: signing.keyId },
-      });
+      const value = signApnsProviderToken(signing, now);
       this.providerToken = { value, madeAt: now };
     }
     return this.providerToken.value;

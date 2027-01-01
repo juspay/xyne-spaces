@@ -21,7 +21,7 @@ jest.mock('@/utils/publicUrls', () => ({
   isTrustedOriginalHostname: () => false,
 }));
 jest.mock('@/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } }));
-jest.mock('@/middleware/auth', () => ({
+jest.mock('@/auth/core/logins/session', () => ({
   authMiddleware: {
     authenticate: (req: Request, res: Response, next: NextFunction) => {
       const id = req.headers['x-test-user'];
@@ -49,7 +49,7 @@ jest.mock('@/middleware/decryptionMiddleware', () => ({
   // Every typed request's input names its transit caller (the proxy, else the request's user).
   transitCaller: (req: Request) => (req.proxyClient ? { proxyClient: req.proxyClient } : {}),
 }));
-jest.mock('@/apps/middelware/authenticator', () => ({
+jest.mock('@/auth/core/logins/app', () => ({
   TRANSIT_PROXY_HEADER: 'x-xyne-transit-proxy',
   parseTransitProxyHeader: (value: unknown) => (value === 'ingress;1' ? { role: 'ingress', version: 1 } : undefined),
   authenticateApp: (req: Request, _res: Response, next: NextFunction) => {

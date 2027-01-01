@@ -11,7 +11,8 @@ import {
   type OAuthPlacement,
   type NotionPageItem,
 } from '@/services/notion/notionCanvasImporter';
-import { finishPage, ingest, NOTION_AUTHORIZE, notionTokenRequest, oauthConfig, persist, publicView, removeStaging, signState, STATE_TTL_MS, verifyState, type ImportJob, type PersonalTokenPass } from './notion-migration.jobs';
+import { finishPage, ingest, NOTION_AUTHORIZE, notionTokenRequest, oauthConfig, persist, publicView, removeStaging, STATE_TTL_MS, type ImportJob, type PersonalTokenPass } from './notion-migration.jobs';
+import { signState, verifyState } from '@/auth/core/sessions/notionOAuthState';
 import { startNotionImportInStateWorkspace } from '@/bypassAcl/apiRouteServices';
 
 

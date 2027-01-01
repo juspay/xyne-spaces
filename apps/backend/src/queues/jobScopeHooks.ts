@@ -18,8 +18,8 @@
 import Bull from 'bull';
 import { currentWorkspaceId } from '@/database/tenant/context';
 import { runWithJobWorkspace } from '@/database/tenant/jobWorkspace';
-import { canMintScopeTokens, canVerifyScopeTokens, isAccessToken, mintScopeToken, scopeTokenWorkspace, verifyScopeToken } from '@/services/encryption/scopeToken';
-import { verifyForwardedToken } from '@/services/forwardedScopeToken';
+import { canMintScopeTokens, canVerifyScopeTokens, isAccessToken, mintScopeToken, scopeTokenWorkspace, verifyScopeToken } from '@/auth/core/tokens/scopeToken';
+import { verifyForwardedToken } from '@/auth/core/tokens/forwardedScopeToken';
 import { currentJobScopeToken, runWithJobScope } from '@/services/scopeContext';
 import { scopeCompat } from '@/utils/scopeCompat';
 

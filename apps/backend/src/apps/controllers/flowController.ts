@@ -4,15 +4,15 @@ import { ContractError, controller } from '@/framework/api';
 import { logger } from '@/utils/logger';
 import { repositories } from '@/database/repositories';
 import { SsrfBlockedError, safeWebhookFetch } from '@/utils/ssrfGuard';
-import { signForApp } from '@/services/encryption/appSecret';
+import { signForApp } from '@/auth/core/tokens/appSecret';
 import { prepareAppWebhookDispatch } from '@/apps/core/appUrlResolver';
 import { SNS_CONFIRM_ACTION_ID } from './amazonSnsWebhookParser';
-import { mintFlowToken, verifyFlowToken } from '@/apps/core/flowToken';
+import { mintFlowToken, verifyFlowToken } from '@/auth/core/tokens/flow';
 import { incomingWebhookController } from './incomingWebhookController';
 import { findAgentInstall } from '@/claw/agentApps';
-import { botNoteHeader } from '@/claw/botNote';
+import { botNoteHeader } from '@/auth/core/tokens/claw/botNote';
 import { mintRunAgentToken, postAgentFlowAction } from '@/claw/events';
-import { clawUserTokenHeader } from '@/services/clawUserToken';
+import { clawUserTokenHeader } from '@/auth/core/tokens/claw/user';
 import { getFrontendUrl } from '@/utils/publicUrls';
 import { WORKFLOW_APP_ID } from '@/services/workflowChat/adapters/spaces/cards';
 import { getAutomationsBotUserId } from '@/automations/steps/automations-bot';
@@ -207,7 +207,7 @@ export const executeFlowAction = controller(api.flow.action, async (input) => {
     } else if (agent) {
       logger.info('[FLOW-ACTION] Calling Claw agent', { appId, actionId, type, messageId });
       // The clicking user's Claw user token: an approved write then runs as them, as their runs' calls do.
-      // The bot note for the answer (claw/botNote.ts), for a stored card the agent's own bot posted.
+      // The bot note for the answer (auth/core/tokens/claw/botNote.ts), for a stored card the agent's own bot posted.
       // An ephemeral card has no stored sender to check, so it gets none.
       const note =
         card?.senderId === agent.botUserId && card.msgType === MessageType.BOT

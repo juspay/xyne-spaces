@@ -4,7 +4,7 @@ import { OrgRole } from '@xyne/shared';
 import { db } from '@/database/client';
 import { currentWorkspaceScope } from '@/database/tenant/context';
 import type { Db } from '@/database/db';
-import { hashPassword } from '@/utils/passwordUtils';
+import { hashPassword } from '@/auth/core/sessions/passwords';
 import { getPasswordHash, setPasswordHash } from '@/services/orgMemberCredentialService';
 import { inWorkspace } from '../base';
 

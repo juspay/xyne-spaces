@@ -4,7 +4,7 @@
  * request user exists. apps/core/guestUtils decides what the app may touch.
  */
 import type { InstalledApps, OrgMember } from '@prisma/client';
-import type { GuestTokenClaims } from '@/apps/core/guestToken';
+import type { GuestTokenClaims } from '@/auth/core/tokens/guest';
 import type { GuestApp } from '@/apps/core/guestUtils';
 import { db } from '@/database/client';
 import { repositories } from '@/database/repositories';

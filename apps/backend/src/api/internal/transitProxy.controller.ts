@@ -1,7 +1,7 @@
 import type { Request } from 'express';
 import { api, internalApi } from '@xyne/spec';
 import { config } from '@/config/env';
-import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/apps/middelware/authenticator';
+import { TRANSIT_PROXY_HEADER, parseTransitProxyHeader } from '@/auth/core/logins/app';
 import { ContractError, controller } from '@/framework/api';
 import { getEncryptionProvider } from '@/services/encryption';
 import { logger } from '@/utils/logger';

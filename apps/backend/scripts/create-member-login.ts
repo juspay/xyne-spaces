@@ -4,7 +4,7 @@ import { PrismaClient } from '@prisma/client';
 import { AuthProvider, OrgRole, UserStatus, WorkspaceRole } from '@xyne/shared';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
-import { hashPassword } from '../src/utils/passwordUtils';
+import { hashPassword } from '@/auth/core/sessions/passwords';
 
 dotenv.config({
   path: fileURLToPath(new URL('../.env.local', import.meta.url)),

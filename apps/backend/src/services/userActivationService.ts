@@ -7,7 +7,7 @@ import { mtlsCertificateService } from '@/services/mtlsCertificateService';
 import { bulkUpdateUserStatusTx } from '@/bypassAcl/transactions/userActivationService';
 import { emailHasOnlyRemovedUserRows } from '@/bypassAcl/serviceLayerServices';
 import { orgMemberActiveElsewhereQuery } from '@/bypassAcl/userServices';
-import { authSessionService, AuthSessionRevokeReason } from '@/services/authSessionService';
+import { authSessionService, AuthSessionRevokeReason } from '@/auth/core/sessions/authSession';
 import { revokeClawDevices } from '@/services/clawAgentService';
 import { redisService } from './redisService';
 import type { Db } from '@/database/db';

@@ -36,12 +36,11 @@ import {
   sdkRouteNames,
 } from '@xyne/spec';
 import { config } from '@/config/env';
-import { authMiddleware } from '@/middleware/auth';
+import { authMiddleware } from '@/auth/core/logins/session';
 import { rateLimitStep, type RateLimitName } from '@/middleware/rateLimiters';
-import { authenticateSdk } from '@/middleware/sdkAuth';
-import { requireYSweetServerToken } from '@/middleware/ysweetServerAuth';
-import { validateS2SKey } from '@/middleware/validateS2SKey';
-import { authenticateClawService, authenticateService, authenticateServiceBody } from '@/claw/serviceAuth';
+import { authenticateSdk } from '@/auth/core/logins/sdk';
+import { validateS2SKey } from '@/auth/core/s2s/sharedKey';
+import { authenticateClawService, authenticateService, authenticateServiceBody, requireYSweetServerToken } from '@/auth/core/s2s/signedCalls';
 import { typedRouteGuestCallWorkspace, typedRouteWorkspaceScope } from '@/bypassAcl/requestAuthServices';
 import { clawDoorTransform, encryptedRoute } from '@/middleware/encryptedRoute';
 import { getEncryptionProvider } from '@/services/encryption';
@@ -50,12 +49,12 @@ import { encryptResponseBodyMiddleware, transitCaller } from '@/middleware/decry
 import type { TransitCaller } from '@/services/encryption/types';
 import { AppError, errorHandler } from '@/middleware/errorHandler';
 import multer from 'multer';
-import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/apps/middelware/authenticator';
+import { authenticateApp, parseTransitProxyHeader, TRANSIT_PROXY_HEADER } from '@/auth/core/logins/app';
 import { slackAuthenticateApp } from '@/apps/platform-adapters/slack/middleware';
 import { requireTransitProxyIngress } from '@/apps/middelware/requireTransitProxy';
 import type { AuthenticatedUser } from '@/types/express';
 import { logger } from '@/utils/logger';
-import { clawUserLogin, clawUserPath } from './clawUser';
+import { clawUserLogin, clawUserPath } from '../auth/core/logins/clawUser';
 import { API_PREFIX, INTERNAL_API_PREFIX, ROUTER_OPTIONS, SDK_API_PREFIX, findContract, productRouteOf, registerContract, registerCopyOf } from './contractGate';
 import { isAllowedRedirect } from './redirectTargets';
 import { openResponseFields, UnreadableResponseError } from './unreadableResponse';
@@ -189,7 +188,7 @@ function applyCookies(res: Response, contract: AnyRouteContract, cookies: readon
  *   (requireYSweetServerToken; 401 `{ error: 'Unauthorized' }` without it).
  * - `claw-service`: claw-auth (xyne-claw-auth), its signed one-shot service assertion in
  *   `x-service-assertion`, bound to the request's method and path (authenticateClawService,
- *   claw/serviceAuth.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
+ *   auth/core/s2s/signedCalls.ts; 401 `{ error: 'Unauthorized' }`, 503 `{ error: 'Service unavailable' }`
  *   when the replay check cannot run). Sets req.clawService, no user.
  * - `guest`: someone without an account (the call lobby's guests), through the ingress transit
  *   proxy, which encrypts their requests and decrypts their answers as it does for bots
@@ -201,7 +200,7 @@ export type RouteAuth = SharedRouteAuth;
 
 /**
  * The login a mounted route runs: its own, `claw-user` for a Claw route's copy at
- * /internal/claw/user/... (framework/clawUser.ts), or `sdk` for an SDK API route at
+ * /internal/claw/user/... (auth/core/logins/clawUser.ts), or `sdk` for an SDK API route at
  * /api/sdk/v3/... (authenticateSdk: a session as a cookie or a Bearer header, or an app guest
  * token). The auth maps never name the last two.
  */

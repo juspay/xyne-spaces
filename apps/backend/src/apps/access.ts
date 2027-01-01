@@ -1,9 +1,9 @@
-import crypto from 'node:crypto';
 import { AppIncomingWebhookType } from '@xyne/shared';
 import { z } from 'zod';
 import { repositories } from '@/database/repositories';
 import { type AccessCheck, ContractError } from '@/framework/api';
 import { decrypt } from '@/services/encryptionService';
+import { keysMatch } from '@/auth/core/verify';
 import { logger } from '@/utils/logger';
 import type { WebhookContext } from './controllers/incomingWebhookController';
 import { ChannelValidationSchema, checkChannelAccess, isConversationInChannel, resolveBotDmChannelId } from './middelware/channelValidation';
@@ -149,11 +149,9 @@ export function incomingWebhookSecret(expectedType: AppIncomingWebhookType): Acc
       const activeWebhooks = await repositories.incomingWebhooks.findActiveByInstalledAppId(installedApp.id);
 
       let matchedWebhook: (typeof activeWebhooks)[number] | null = null;
-      const secretBuffer = Buffer.from(secret, 'utf8');
       for (const webhook of activeWebhooks) {
         try {
-          const storedBuffer = Buffer.from(decrypt(webhook.secret), 'utf8');
-          if (storedBuffer.length === secretBuffer.length && crypto.timingSafeEqual(storedBuffer, secretBuffer)) {
+          if (keysMatch(decrypt(webhook.secret), secret)) {
             matchedWebhook = webhook;
             break;
           }

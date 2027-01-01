@@ -50,7 +50,7 @@ export function getProactiveRearmDelay(
 }
 
 /**
- * 401 codes from the auth middleware (`AuthFailureCode` in the backend's middleware/auth.ts)
+ * 401 codes from the auth middleware (`AuthFailureCode` in the backend's auth/core/logins/session.ts)
  * that a session refresh can fix: the JWT is missing or expired, but the session may still
  * be alive. Every other code is final.
  */

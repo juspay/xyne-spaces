@@ -4,12 +4,12 @@ import { asService } from '@/bypassAcl/base';
 import { resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
 import { DatabaseClient, db } from '@/database/client';
 import { ContractError, type HandlerInput, type RouteAnswer } from '@/framework/api';
-import { PENDING_AUTH_COOKIE } from '@/services/accessTokenService';
+import { PENDING_AUTH_COOKIE } from '@/auth/core/sessions/accessCookies';
 import { invitationService } from '@/services/invitationService';
 import { EMAIL_DOMAIN_NOT_ALLOWED_MESSAGE, isEmailDomainAllowed } from '@/services/emailDomainPolicy';
 import { isOrganizationPolicyError } from '@/services/organizationDomainService';
 import { logger } from '@/utils/logger';
-import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
+import { verifyPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
 
 type NoChecks = Record<never, never>;
 

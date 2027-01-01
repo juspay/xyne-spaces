@@ -7,8 +7,8 @@
 // import type { AuthenticatedUser } from '@/types/express';
 // import { workspaceJoinRequestService } from '@/services/workspaceJoinRequestService';
 // import { logger } from '@/utils/logger';
-// import { verifyPendingAuthToken } from '@/utils/pendingAuthToken';
-// import { PENDING_AUTH_COOKIE, readWorkspaceJwt } from '@/services/accessTokenService';
+// import { verifyPendingAuthToken } from '@/auth/core/tokens/pendingLogin';
+// import { PENDING_AUTH_COOKIE, readWorkspaceJwt } from '@/auth/core/sessions/accessCookies';
 // import type { CookieRequest } from '@/utils/publicUrls';
 // import { requestWorkspaceJoinInNamedWorkspace } from '@/bypassAcl/apiRouteServices';
 //

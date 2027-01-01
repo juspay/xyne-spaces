@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { clawUserTokensEnabled, mintClawUserToken } from '@/services/clawUserToken';
+import { clawUserTokensEnabled, mintClawUserToken } from '@/auth/core/tokens/claw/user';
 import { BaseSideEffectHandler } from '../base-handler';
 import type { SideEffectJobConfig, MessagePreviousValue } from '../types';
 import { getSlashCommandArtifactDefinition } from '@xyne/shared';

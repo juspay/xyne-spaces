@@ -4,20 +4,21 @@ import { syncCollectionAccessToVespa } from '@/services/collectionAccess';
 import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { agentBotDirectoryUser, agentBotFindUsers, agentBotGroupsByAlias, findAgentBotInstall } from '@/bypassAcl/workspace/claw';
-import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/claw/passkeyVouch';
-import { ClawAgentError, mintAgentAppToken, shareCollectionsWithAgentBot } from '@/claw/agentApps';
-import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/claw/botNote';
+import { BindBody, bindClawUser, mintPasskeyVouch, VouchBody } from '@/auth/core/tokens/claw/passkeyVouch';
+import { ClawAgentError, shareCollectionsWithAgentBot } from '@/claw/agentApps';
+import { mintAgentAppToken } from '@/auth/core/tokens/claw/agentApp';
+import { BOT_NOTE_HEADER, personBotNote, readBotNote } from '@/auth/core/tokens/claw/botNote';
 
 /**
  * /api/claw-agents (claw/routes.ts before): Claw agents, which are Spaces apps with an AGENT bot
  * (claw/agentApps.ts).
  *
- * Service routes (`claw-service` login: claw-auth's signed assertion, claw/serviceAuth.ts):
+ * Service routes (`claw-service` login: claw-auth's signed assertion, auth/core/s2s/signedCalls.ts):
  *   POST /service/app-token { appId, workspaceId, botUserId }   a 10-minute token for that agent install
  *   GET  /service/users/:id?appId=&workspaceId=&botUserId=      one user of that workspace (minimal fields)
  *   GET  /service/users?appId=&workspaceId=&botUserId=&name= | email= | handle=   mention lookup (≤ 2 active users)
  *   GET  /service/groups?appId=&workspaceId=&botUserId=&alias=  mention lookup (≤ 2 active groups)
- * A bot note in `x-claw-bot-note` (claw/botNote.ts) says which workspace claw-auth may act in: the ids
+ * A bot note in `x-claw-bot-note` (auth/core/tokens/claw/botNote.ts) says which workspace claw-auth may act in: the ids
  * must name an agent there, and without a note the answer is 403. Spaces checks the install and reads for
  * that bot (bypassAcl/workspace/claw.ts), so the answer covers only that workspace.
  *
@@ -133,7 +134,7 @@ export const clawAgentDirectoryGroups = controller(api.clawAgents.groups, async 
 
 /**
  * POST /api/claw-agents/passkey-vouch: Spaces' vouch for the user's first Claw passkey
- * (claw/passkeyVouch.ts), for that passkey and the data plane's register challenge. On the user's
+ * (auth/core/tokens/claw/passkeyVouch.ts), for that passkey and the data plane's register challenge. On the user's
  * own Spaces session only; 403 "sign-in-again" when it has ended.
  */
 export const clawAgentPasskeyVouch = controller(api.clawAgents.passkeyVouch, async ({ body, user }) =>
@@ -157,7 +158,7 @@ export const clawAgentWebOrigin = controller(api.clawAgents.webOrigin, async () 
 
 /**
  * POST /api/claw-agents/claw-user-binding: binds the user's Claw user id to them, once
- * (claw/passkeyVouch.ts), so their first-passkey vouch names it. claw-auth calls it on the user's
+ * (auth/core/tokens/claw/passkeyVouch.ts), so their first-passkey vouch names it. claw-auth calls it on the user's
  * Claw session token, signed as claw-auth (the `claw-session` login): a browser alone can't bind
  * an id to itself. An id bound to someone else is refused with 409.
  */
@@ -175,7 +176,7 @@ export const clawAgentUserBinding = controller(api.clawAgents.clawUserBinding, a
 );
 
 /**
- * POST /api/claw-agents/bot-note: the user's bot note (claw/botNote.ts) for their workspace, for a
+ * POST /api/claw-agents/bot-note: the user's bot note (auth/core/tokens/claw/botNote.ts) for their workspace, for a
  * day. claw-auth calls it for the user its Claw session token names.
  */
 export const clawAgentPersonBotNote = controller(api.clawAgents.botNote, async ({ user }) =>

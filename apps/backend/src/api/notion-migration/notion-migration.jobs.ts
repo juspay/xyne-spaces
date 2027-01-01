@@ -193,29 +193,6 @@ export function oauthTokenSource(oauth: NonNullable<ReturnType<typeof oauthConfi
   };
 }
 
-const signingKey = () => config.jwt.secret || config.encryptionKey;
-
-export function signState(state: OAuthState): string {
-  const body = Buffer.from(JSON.stringify(state)).toString('base64url');
-  return `${body}.${crypto.createHmac('sha256', signingKey()).update(body).digest('base64url')}`;
-}
-
-/** Anything malformed is just "invalid" — this runs without sign-in, so it must never throw. */
-export function verifyState(raw: string): OAuthState | null {
-  const [body, mac] = raw.split('.');
-  if (!body || !mac) return null;
-  const given = Buffer.from(mac);
-  const expected = Buffer.from(crypto.createHmac('sha256', signingKey()).update(body).digest('base64url'));
-  // Compare byte lengths: timingSafeEqual throws on unequal buffers (a non-ASCII mac has more bytes than characters).
-  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
-  try {
-    const state = JSON.parse(Buffer.from(body, 'base64url').toString()) as OAuthState;
-    return typeof state.x === 'number' && state.x > Date.now() ? state : null;
-  } catch {
-    return null;
-  }
-}
-
 /** The page the Notion consent tab/browser ends on — the user returns to the Spaces app themselves. */
 export function finishPage(title: string, message: string, ok: boolean): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
