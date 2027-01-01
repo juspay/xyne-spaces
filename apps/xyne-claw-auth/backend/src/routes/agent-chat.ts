@@ -1,6 +1,8 @@
 import { replyForLog } from "xyne-claw-shared/log-fields";
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
+import { UploadBudget } from "../lib/run-files.js";
+import { sendStoredFile } from "../lib/send-stored-file.js";
 import { isBotSend } from "../lib/bot-send.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
@@ -13,7 +15,8 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
-import { runStartLimiter } from "../middleware/rate-limiters.js";
+import { UPLOAD_FILE_MAX_BYTES, UPLOAD_FILES_MAX, UPLOAD_MEDIA_TOO_LARGE } from "xyne-claw-shared/upload-limits";
+import { atOnceLimiter, runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
@@ -641,16 +644,25 @@ router.use(brandAttachmentsRouter);
 // Multer for attachment uploads (memory buffers → GCS)
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 20 }, // 25MB/file, 10 files + 10 thumbnails
+  limits: { fileSize: UPLOAD_FILE_MAX_BYTES, files: 2 * UPLOAD_FILES_MAX }, // the files and their thumbnails
 });
+
+/** A full message's files, their thumbnails and the form around them. */
+const MAX_UPLOAD_BODY_BYTES = UPLOAD_FILES_MAX * UPLOAD_FILE_MAX_BYTES + 5 * 1024 * 1024;
 
 // POST /agents/:slug/chat/attachments/upload — upload files to GCS, return IDs
 router.post(
   "/:slug/chat/attachments/upload",
   guard({ who: ["user"], params: { slug: agentAcl.see } }),
+  atOnceLimiter(3, "Three of your uploads are still running. Try again when one has finished."),
+  (req, res, next) => {
+    // Multer limits each file, not the whole body.
+    if (Number(req.headers["content-length"] ?? 0) <= MAX_UPLOAD_BODY_BYTES) next();
+    else res.status(413).json({ success: false, error: "The files are too large together. One upload can be up to 250 MB" });
+  },
   uploadMiddleware.fields([
-    { name: "files", maxCount: 10 },
-    { name: "thumbnails", maxCount: 10 },
+    { name: "files", maxCount: UPLOAD_FILES_MAX },
+    { name: "thumbnails", maxCount: UPLOAD_FILES_MAX },
   ]) as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
@@ -691,7 +703,7 @@ router.post(
         }
       }
 
-      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId);
+      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId, () => res.destroyed);
       // Hide internal GCS path from client
       const safe = results.map(({ url: _url, thumbnailUrl: _tu, ...rest }) => rest);
       res.json({ success: true, data: safe });
@@ -716,26 +728,7 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
-    // Attachments are untrusted (agent- or user-authored). Served inline from
-    // OUR origin, an HTML file's scripts would otherwise run with the app's
-    // cookies/session — classic stored XSS. `CSP: sandbox` makes the browser
-    // treat the document as a unique origin with scripts disabled wherever
-    // it's viewed (new tab included), matching the in-page sandboxed iframe.
-    // Scoped to HTML/SVG/XML — the script-capable types; images/PDFs keep
-    // native rendering.
-    // `allow-same-origin` (WITHOUT allow-scripts) keeps the document readable
-    // for the in-page themed preview; script execution stays fully blocked.
-    if (/html|svg|xml/i.test(att.mimeType)) {
-      res.setHeader("Content-Security-Policy", "sandbox allow-same-origin");
-    }
-
-    const stream = gcsService.createReadStream(att.url);
-    stream.on("error", (err) => {
-      log.error("[agent-chat] download stream error:", err);
-      if (!res.headersSent) res.status(500).end();
-      else res.end();
-    });
-    stream.pipe(res);
+    sendStoredFile(res, att.url);
   } catch (err) {
     log.error("[agent-chat] download error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -779,9 +772,7 @@ router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: at
 
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Cache-Control", "private, max-age=86400");
-    const stream = gcsService.createReadStream(att.thumbnailUrl);
-    stream.on("error", () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
-    stream.pipe(res);
+    sendStoredFile(res, att.thumbnailUrl);
   } catch (err) {
     log.error("[agent-chat] thumbnail error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -798,20 +789,20 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    // Markup is shown without the app's origin, as in /download.
+    // Markup is shown without the app's origin: stricter than /download, which keeps it.
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (/html|svg|xml/i.test(att.mimeType)) res.setHeader("Content-Security-Policy", "sandbox");
     const total = att.size;
     const range = req.headers["range"];
 
     if (!range) {
-      res.writeHead(200, {
+      res.set({
         "Content-Length": String(total),
         "Content-Type": att.mimeType,
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=3600",
       });
-      gcsService.createReadStream(att.url).pipe(res);
+      sendStoredFile(res, att.url);
       return;
     }
 
@@ -828,13 +819,13 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
       return;
     }
 
-    res.writeHead(206, {
+    res.status(206).set({
       "Content-Range": `bytes ${start}-${end}/${total}`,
       "Accept-Ranges": "bytes",
       "Content-Length": String(end - start + 1),
       "Content-Type": att.mimeType,
     });
-    gcsService.createReadStream(att.url, { start, end }).pipe(res);
+    sendStoredFile(res, att.url, { start, end });
   } catch (err) {
     log.error("[agent-chat] stream error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -1177,6 +1168,14 @@ router.post(
     ) {
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
+    }
+    if (attachmentIds?.length) {
+      const files = await chatAttachmentRepository.findManyByIdsForUser(attachmentIds, userId);
+      const budget = new UploadBudget();
+      if (!files.every((f) => budget.add(f.mimeType, f.size))) {
+        res.status(400).json({ success: false, error: UPLOAD_MEDIA_TOO_LARGE });
+        return;
+      }
     }
 
     const normalizedDesignSelection = (() => {

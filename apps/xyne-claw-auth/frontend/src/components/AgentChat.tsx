@@ -1,8 +1,10 @@
+import { UPLOAD_FILE_MAX_BYTES } from "../../../../../packages/xyne-claw-shared/src/upload-limits";
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactElement } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Bug, ChevronLeft, Send, Square, Loader2, Plus, MessageSquare, ImagePlus, X, AtSign, Hash, Ticket, FileText, Phone, RefreshCw, GitBranch } from "lucide-react";
 import {
   sendChatMessage,
+  MessageRefusedError,
   pollChatMessages,
   listChatConversations,
   listRuns,
@@ -506,7 +508,7 @@ export function AgentChat({ userId }: Props) {
     const additions: Array<{ file: File; previewUrl: string }> = [];
     for (const file of Array.from(files)) {
       if (!file.type.startsWith("image/")) continue;
-      if (file.size > 25 * 1024 * 1024) { console.warn("[agent-chat] skipping image > 25MB"); continue; }
+      if (file.size > UPLOAD_FILE_MAX_BYTES) { console.warn("[agent-chat] skipping an image over the upload limit"); continue; }
       additions.push({ file, previewUrl: URL.createObjectURL(file) });
     }
     setPendingFiles((prev) => [...prev, ...additions]);
@@ -1126,7 +1128,7 @@ export function AgentChat({ userId }: Props) {
 
       setMessages((prev) => [
         ...prev,
-        { id: `err-${Date.now()}`, conversationId: convId ?? "", role: "assistant", content: "Failed to get response", status: "failed", createdAt: new Date().toISOString() },
+        { id: `err-${Date.now()}`, conversationId: convId ?? "", role: "assistant", content: err instanceof MessageRefusedError ? err.message : "Failed to get response", status: "failed", createdAt: new Date().toISOString() },
       ]);
     });
   }, [input, pendingFiles, selectedContext, slug, userId, convId, waiting, latestAssistantMsgId, refreshConversations, refreshRuns, isAbortError]);

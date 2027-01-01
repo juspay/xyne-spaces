@@ -56,12 +56,15 @@ export async function uploadChatAttachments(
   thumbnails: Express.Multer.File[] | undefined,
   fileMetadata: FileMeta[],
   uploaderUserId: string,
+  /** Whether the client is gone: the files not stored yet are then let go. */
+  clientLeft: () => boolean = () => false,
 ): Promise<UploadedAttachment[]> {
   const results: UploadedAttachment[] = [];
   const orgId = actingOrgId();
   let thumbCursor = 0;
 
   for (let i = 0; i < files.length; i++) {
+    if (clientLeft()) break;
     const f = files[i]!;
     const meta = fileMetadata[i] ?? {};
     const destPath = pathFor(uploaderUserId, f.originalname);

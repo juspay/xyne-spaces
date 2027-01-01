@@ -15,6 +15,7 @@
  *   - On reject: mark status=rejected; Hindsight is never touched.
  */
 
+import { parseIntParam } from "../lib/metrics-core.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { pausedFor } from "../lib/http.js";
 import { runCallLimiter } from "../middleware/rate-limiters.js";
@@ -408,7 +409,7 @@ async function checkTwinAccess(
  */
 memoryRouter.get("/reviews", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
-    const { agentSlug, status = "pending", limit = "20", offset = "0" } = req.query as Record<string, string>;
+    const { agentSlug, status = "pending", limit, offset } = req.query as Record<string, string>;
 
     const reviews = await prisma.pendingMemoryReview.findMany({
       where: {
@@ -417,8 +418,8 @@ memoryRouter.get("/reviews", requireUserAuth, guard({ who: ["user"], query: { ag
         ...(agentSlug ? { agentSlug } : {}),
       },
       orderBy: { createdAt: "desc" },
-      take: Number(limit),
-      skip: Number(offset),
+      take: parseIntParam(limit, 20, 1, 200),
+      skip: parseIntParam(offset, 0, 0),
     });
 
     // Session-ingest rows carry the WHOLE transcript (up to 200K chars) as
@@ -703,10 +704,10 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], pa
 memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const { scope, search, subsystem, limit = "50", offset = "0" } = req.query as Record<string, string>;
+    const { scope, search, subsystem, limit, offset } = req.query as Record<string, string>;
     let userTag = req.query["userTag"] as string | undefined;
-    const take = Math.min(Number(limit) || 50, 200);
-    const skip = Math.max(Number(offset) || 0, 0);
+    const take = parseIntParam(limit, 50, 1, 200);
+    const skip = parseIntParam(offset, 0, 0);
 
     // Privacy gate: the `digital-twin` bank is shared by every user who has
     // opted in. A list call MUST be restricted to the requester's own
@@ -1904,7 +1905,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
  */
 memoryRouter.get("/batches", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, required: ["agentSlug"] }), async (req, res) => {
   try {
-    const { agentSlug, status, limit = "20", offset = "0" } = req.query as Record<string, string>;
+    const { agentSlug, status, limit, offset } = req.query as Record<string, string>;
 
     // ── Digital-twin: special-case to per-user candidate clusters ───
     //
@@ -1959,8 +1960,8 @@ memoryRouter.get("/batches", requireUserAuth, guard({ who: ["user"], query: { ag
       prisma.pendingBatchReview.findMany({
         where,
         orderBy: { createdAt: "desc" },
-        take: Math.min(Number(limit) || 20, 100),
-        skip: Math.max(Number(offset) || 0, 0),
+        take: parseIntParam(limit, 20, 1, 100),
+        skip: parseIntParam(offset, 0, 0),
       }),
       prisma.pendingBatchReview.count({ where }),
     ]);
@@ -2103,6 +2104,11 @@ memoryInternalRouter.post("/recall-hits", requireAgentRun, runCallLimiter, guard
     const hits = Array.isArray(body.hits) ? body.hits : [];
     if (hits.length === 0) {
       res.json({ success: true, data: { inserted: 0 } });
+      return;
+    }
+
+    if (hits.length > 500) {
+      res.status(400).json({ success: false, error: "At most 500 hits a call" });
       return;
     }
 

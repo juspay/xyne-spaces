@@ -249,17 +249,30 @@ async function claimJti(jti: string): Promise<"fresh" | "replay" | "unavailable"
   return "fresh";
 }
 
+/** The request's assertion when one of `allow` signed it; any other request is answered with 401. */
+function verifiedOr401(req: Request, res: Response, allow: ServiceName[]) {
+  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
+  const result = verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], { allow, method: req.method, path });
+  if (typeof result !== "string") return result;
+  log.warn(`[service-assertion] rejected (${result}) ${req.method} ${path}`);
+  res.status(401).json({ success: false, error: "Unauthorized" });
+  return undefined;
+}
+
+/**
+ * Before a request's body is read: only a caller that may call some route here gets that far. The
+ * assertion isn't used up; the route's own requireService checks it again and does that.
+ */
+export function requireSignedCaller(req: Request, res: Response, next: NextFunction): void {
+  if (verifiedOr401(req, res, ["xyne-claw-auth", SELF])) next();
+}
+
 /** Only the listed services may call this route (default: claw-auth). */
 export function requireService(...allow: ServiceName[]) {
   const allowed: ServiceName[] = allow.length ? allow : ["xyne-claw-auth"];
   return async function requireServiceMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
-    const result = verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], { allow: allowed, method: req.method, path });
-    if (typeof result === "string") {
-      log.warn(`[service-assertion] rejected (${result}) ${req.method} ${path}`);
-      res.status(401).json({ success: false, error: "Unauthorized" });
-      return;
-    }
+    const result = verifiedOr401(req, res, allowed);
+    if (!result) return;
     const claim = await claimJti(result.jti);
     if (claim !== "fresh") {
       res.status(claim === "unavailable" ? 503 : 401).json({ success: false, error: claim === "unavailable" ? "Service authentication unavailable" : "Unauthorized" });

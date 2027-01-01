@@ -90,6 +90,13 @@ describe("errorMiddleware", () => {
     expect(res._status).toBe(400);
     expect(res._json).toEqual({ success: false, error: "invalid name", field: "name" });
   });
+  it("answers an upload over its route's limits with 413 or 400", () => {
+    for (const [code, status, error] of [["LIMIT_FILE_SIZE", 413, "A file is too large"], ["LIMIT_FILE_COUNT", 400, "Too many files"]] as const) {
+      const res = mockRes();
+      errorMiddleware(Object.assign(new Error("x"), { name: "MulterError", code }), {} as Request, res, vi.fn() as NextFunction);
+      expect([res._status, res._json]).toEqual([status, { success: false, error }]);
+    }
+  });
   it("maps an unknown error to a generic logged 500", () => {
     const res = mockRes();
     errorMiddleware(new Error("boom"), { method: "GET", originalUrl: "/x" } as Request, res, vi.fn() as NextFunction);

@@ -56,6 +56,7 @@ import {
   requireRequester,
 } from "../middleware/agent-acl.js";
 import { getRequesterAliases, matchesAuthenticatedUserId } from "../middleware/pin-user-id-param.js";
+import { personLimiter } from "../middleware/rate-limiters.js";
 import { findUserByAnyId, resolveCanonicalUserIdOrSelf, spacesUserIdForClawUser } from "../lib/users-jit.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
@@ -3159,7 +3160,7 @@ router.get("/:slug/knowledge-base", guard({ who: ["user"], params: { slug: see }
 
 // Regenerate the agent's routing card for answering without a mention. Writing it is an
 // LLM call that can outlast the gateway, so this only starts it; the page polls the agent.
-router.post("/:slug/proactivity/card", guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
+router.post("/:slug/proactivity/card", personLimiter(10), guard({ who: ["user"], params: { slug: edit } }), requireAgentOwnerOrAdmin, async (req: Request<{ slug: string }>, res: Response) => {
   try {
     const agent = await agentRepository.findBySlug(req.params.slug, getOrgId(req));
     if (!agent) {

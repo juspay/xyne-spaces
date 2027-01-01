@@ -1,4 +1,5 @@
-import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import express, { type Express, type NextFunction, type Request, type RequestHandler, type Response } from "express";
+import { signedCaller } from "../lib/signed-caller.js";
 
 /** The API's base path; only bodies sent under it are read. */
 export const BASE = "/claw/api/v1";
@@ -21,28 +22,32 @@ function storageBodyGuard(req: Request, res: Response, next: NextFunction): void
   next();
 }
 
+/** Keeps the body as sent for the checks of its signature or hash: express.json() uses the stream up. */
+function keepRawBody(req: unknown, _res: unknown, buf: Buffer): void {
+  if (buf?.length) (req as { rawBody?: Buffer }).rawBody = buf;
+}
+
+const jsonUpTo = (limit: string): RequestHandler => express.json({ limit, verify: keepRawBody });
+/** A chat turn's inline files, or a run's result. */
+const signedJson = jsonUpTo("50mb");
+/** From a caller nothing on the request names yet: a Slack event, a sign-in. */
+const otherJson = jsonUpTo("1mb");
+
 export function installParsers(app: Express): void {
   app.use(STORAGE_PATH, storageBodyGuard);
-  // Capture the raw request body so verify-spaces-signature middleware can
-  // HMAC-check inbound webhook bodies. express.json() consumes the stream
-  // otherwise; the verify callback gets the buffer before parsing.
-  app.use(BASE, express.json({
-    limit: "50mb",
-    verify: (req, _res, buf) => {
-      if (buf && buf.length > 0) {
-        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-      }
-    },
-  }));
+  app.use(BASE, (req, res, next) => {
+    if (signedCaller(req)) return signedJson(req, res, next);
+    otherJson(req, res, (err?: unknown) => {
+      // The answer to a page whose session ran out: it renews the session and sends again.
+      if ((err as { type?: unknown } | undefined)?.type === "entity.too.large") res.status(401).json({ success: false, error: "Authentication required" });
+      else next(err);
+    });
+  });
   // Slack slash commands POST application/x-www-form-urlencoded; the signature
   // is computed over the raw form body, so capture it the same way.
   app.use(BASE, express.urlencoded({
     extended: false,
     limit: "1mb",
-    verify: (req, _res, buf) => {
-      if (buf && buf.length > 0) {
-        (req as unknown as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-      }
-    },
+    verify: keepRawBody,
   }));
 }

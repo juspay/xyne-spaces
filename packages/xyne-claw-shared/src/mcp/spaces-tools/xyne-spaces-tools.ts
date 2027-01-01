@@ -146,10 +146,16 @@ const RAW_ATTACHMENT_INLINE_LIMIT_BYTES = Number(
 );
 const isOnyxBenchLane = (): boolean => (callEnv("ONYX_BENCH_VESPA") ?? "").trim() === "true";
 
-// Bytes come into this process and go to claw as base64, so they are bounded: claw's own ingest
-// cap (ATTACHMENT_URL_MAX_BYTES, default 50 MB). An encrypted file's is lower (SPACES_MAX_FILE_BYTES).
-const ATTACHMENT_DOWNLOAD_LIMIT_BYTES = Number(
-  callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES") ?? 50 * 1024 * 1024,
+// Bytes come into this process and go to claw as base64: claw-auth and claw read a request of at
+// most 50 MB, which is 37 MB of file. An encrypted file's limit is lower (SPACES_MAX_FILE_BYTES).
+const MOST_AS_BASE64_BYTES = 37 * 1024 * 1024;
+const ATTACHMENT_DOWNLOAD_LIMIT_BYTES = Math.min(
+  MOST_AS_BASE64_BYTES,
+  Number(callEnv("SPACES_FETCH_ATTACHMENT_FALLBACK_LIMIT_BYTES")) || MOST_AS_BASE64_BYTES,
+);
+
+const overDownloadLimit = (name: string, mimetype: string, size: number): ToolResult => err(
+  `Attachment "${name}" (${mimetype}, ${formatAttachmentBytes(size)}) is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_LIMIT_BYTES)} download limit. Ask the user for a smaller file.`,
 );
 
 /**
@@ -5360,9 +5366,7 @@ const spacesFetchAttachment: ToolDef = {
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
       if (m.size > ATTACHMENT_DOWNLOAD_LIMIT_BYTES) {
-        return err(
-          `Attachment "${name}" (${m.mimetype}, ${formatAttachmentBytes(m.size)}) is over the ${formatAttachmentBytes(ATTACHMENT_DOWNLOAD_LIMIT_BYTES)} download limit. Ask the user for a smaller file.`,
-        );
+        return overDownloadLimit(name, m.mimetype, m.size);
       }
       let dl: Awaited<ReturnType<typeof spacesFetchBuffer>>;
       try {
@@ -5395,9 +5399,10 @@ const spacesFetchAttachment: ToolDef = {
       if (!m) return err(`Attachment ${attachmentId} not found, or you can't open it`);
       const name = m.originalFilename ?? `attachment-${attachmentId}`;
 
+      if (m.size > ATTACHMENT_DOWNLOAD_LIMIT_BYTES) return overDownloadLimit(name, m.mimetype, m.size);
       let dl: { buffer: Buffer; contentType: string };
       try {
-        dl = await appFetchBuffer(`/files/download/${encodeURIComponent(attachmentId)}`);
+        dl = await appFetchBuffer(`/files/download/${encodeURIComponent(attachmentId)}`, undefined, ATTACHMENT_DOWNLOAD_LIMIT_BYTES);
       } catch (e) {
         // The app download route runs the real workspace/ACL check, so a
         // failure here is the honest signal — the file is gone, or the agent's

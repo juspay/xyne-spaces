@@ -23,10 +23,6 @@ export async function withinDownloadLimit<T>(download: Promise<T>): Promise<T> {
 
 /** A downloaded file's bytes, stopping at the limit whether or not the reply states its size. */
 export async function readDownload(response: Response): Promise<Buffer> {
-  if (Number(response.headers.get("content-length")) > MAX_DOWNLOAD_BYTES) {
-    await response.body?.cancel().catch(() => undefined);
-    throw new DownloadTooLargeError();
-  }
   return withinDownloadLimit(readCapped(response, MAX_DOWNLOAD_BYTES, response.url));
 }
 

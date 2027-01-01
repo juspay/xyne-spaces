@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { parseIntParam } from "../lib/metrics-core.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { agentCredentialScope } from "../lib/provider-credential-scope.js";
@@ -156,8 +157,8 @@ router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async 
 }));
 
 router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
-  const offset = Number(req.query["offset"] ?? 0);
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
   const eventType = req.query["eventType"] as string | undefined;
   const targetId = req.query["targetId"] as string | undefined;
   const startRaw = req.query["startDate"] as string | undefined;
@@ -287,8 +288,8 @@ router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), a
     agentSlug?: string;
     userId?: string;
   };
-  const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
-  const offset = Math.max(Number(req.query["offset"] ?? 0), 0);
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
 
   // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
   const p = principalOf(req);
@@ -759,7 +760,7 @@ router.get("/dashboard", guard({ who: ["user"], check: orgView }), asyncHandler(
   const orgId = sessionOrg(req);
   const window = windowFromDays(req.query["days"] ?? "30");
   const cutoff = window?.start ?? null;
-  const limit = Math.min(Number(req.query["topUsersLimit"] ?? 10), 50);
+  const limit = parseIntParam(req.query["topUsersLimit"], 10, 1, 50);
 
   const [agentStats, overview, agentRunStats, rawUserActivity, ratingStats, agentsForDashboard, skillUsage, subagentUsage] = await Promise.all([
     agentRepository.dashboardStats(orgId),
