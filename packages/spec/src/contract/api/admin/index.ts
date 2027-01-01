@@ -3,7 +3,6 @@ import { migrateTicketsXyneid } from './migrate-tickets-xyneid/index.js';
 import { boardConfigCopy } from './board-config-copy/index.js';
 import { gmailWatchRenewal } from './gmail-watch-renewal/index.js';
 import { callRoutingBackfill } from './call-routing-backfill/index.js';
-import { canvasMigration } from './canvas-migration/index.js';
 
 // ── Admin tools (/admin/...): one-off backfills and workspace administration. ──
 
@@ -13,5 +12,4 @@ export const admin = route('/admin', {
   boardConfigCopy,
   gmailWatchRenewal,
   callRoutingBackfill,
-  canvasMigration,
 });

@@ -5,7 +5,7 @@ import { logger } from '@/utils/logger';
 import { config } from '@/config/env';
 import { runScopedClawAgent } from '@/services/clawAgentService';
 import { registerDeskCanvasRun } from '@/services/deskCanvasRunStore';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import { ysweetGetAsUpdate } from '@/utils/ysweetUtils';
 import { newConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
@@ -100,7 +100,6 @@ async function createTicketCanvas(
     connectId
   );
 
-  await keyNewCanvas(canvasId, { workspaceId });
   // the placeholder write also makes the key, before the result is written.
   const initialized = await writeCanvasContent(canvasId, paragraphBlocks(GENERATING_TEXT));
   if (!initialized) {

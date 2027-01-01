@@ -331,8 +331,6 @@ async function extractCanvasText(row: ClawCanvas): Promise<string> {
   let content = row.content as CanvasStoredContent | string | null | undefined;
   if (isEncryptedBlob(content)) {
     content = (await decryptCanvasBlob(row.workspaceId, row.id, content)).markdown;
-  } else if (content && typeof content === "object" && "_migrating" in content) {
-    content = content.legacy;
   }
   if (typeof content === "string") return content;
   if (!content || typeof content !== "object") return "";

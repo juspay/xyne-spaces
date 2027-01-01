@@ -8,7 +8,7 @@ import { hasRequestUserToken } from '@/middleware/decryptionMiddleware';
 import { api, type UnreadableString } from '@xyne/spec';
 // import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
-import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import { canvasContentRev, checkCanvasContentWrite, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
 import { isEncryptedBlob, type CanvasBlob } from '@xyne/crypto/canvasBlob';
 import { getEncryptionProvider } from '@/services/encryption';
 import { ysweetGetAsUpdate, ysweetUpdateDoc } from '@/utils/ysweetUtils';
@@ -25,7 +25,6 @@ const CANVAS_ENCRYPTED = {
   error: 'Canvas content is encrypted: read it with a session that registered a transit key',
   code: 'CANVAS_ENCRYPTED',
 };
-const CANVAS_MIGRATING = { error: 'The canvas is being encrypted; try again shortly', code: 'CANVAS_MIGRATING' };
 
 // DISABLED: route removed (/api/canvas/create, /api/canvas/upload); kept for reference. Re-enable by uncommenting.
 // export class CanvasController {
@@ -95,7 +94,7 @@ type CanvasActor = { id?: string; workspaceId?: string } | undefined;
  * A canvas's content as Markdown, when `user` can view it: the answer the SDK's
  * GET /canvases/:canvasId/markdown gives.
  */
-type PlainCanvas = { id: string; title: UnreadableString; markdown: string; url: string };
+type PlainCanvas = { id: string; title: UnreadableString; markdown: string; blocks: unknown[]; url: string };
 // with no session token (the internal route) the answer is never a SealedCanvas.
 export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined): Promise<CanvasAnswer<PlainCanvas>>;
 export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined, signedIn: boolean): Promise<CanvasAnswer<PlainCanvas | SealedCanvas>>;
@@ -127,7 +126,6 @@ export async function readCanvasAs(
       return { status: 403, body: { error: 'Permission denied' } };
     }
 
-    if (isCanvasMigrating(canvas.content)) return { status: 409, body: CANVAS_MIGRATING };
     const content = await readCanvasContent(canvas);
     if (content.encrypted && signedIn) {
       const { wrappedKey } = await getEncryptionProvider().openCanvasContentKey({ workspaceId: canvas.workspaceId, canvasId: canvas.id, create: false });
@@ -148,6 +146,7 @@ export async function readCanvasAs(
         id: canvas.id,
         title: canvas.title,
         markdown,
+        blocks: content.blocks,
         url: getCanvasUrl(canvas.id, user?.workspaceId),
       },
     };
@@ -194,7 +193,6 @@ export async function updateCanvasAs(user: CanvasActor, canvasId: string | undef
       logger.warn(`[CANVAS-UPDATE] Permission denied for user ${userId} on canvas ${canvas.id}`);
       return { status: 403, body: { error: 'Permission denied' } };
     }
-    if (isCanvasMigrating(canvas.content)) return { status: 409, body: CANVAS_MIGRATING };
 
     if (sealed) return await withCanvasWriteLock(canvas.id, async () => {
       // the row as it stands under the lock: another server write may have just landed.

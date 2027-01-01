@@ -64,38 +64,6 @@ export function replaceBodyDiff(state: Uint8Array, blocks: readonly unknown[]): 
   return Y.encodeStateAsUpdate(doc, sv);
 }
 
-/** Items the state vector covers that are still alive: the pre-migration (plaintext) items. Same as the browser's. */
-export function liveItemsBelow(doc: Y.Doc, sv: Uint8Array): Y.Item[] {
-  const below = Y.decodeStateVector(sv);
-  const live: Y.Item[] = [];
-  doc.store.clients.forEach((structs, client) => {
-    const end = below.get(client) ?? 0;
-    for (const s of structs) {
-      if (s.id.clock >= end) break;
-      if (s instanceof Y.Item && !s.deleted) live.push(s);
-    }
-  });
-  return live;
-}
-
-/**
- * M1: fresh items for the whole doc `state` (a copy of its body, or `blocks`) and every older item deleted, in one
- * transaction: Yjs items are immutable, so a copy is the only way to new ones.
- */
-export function rebuildDocDiff(state: Uint8Array, blocks?: readonly unknown[]): Uint8Array {
-  const doc = docOf(state);
-  const sv = Y.encodeStateVector(doc);
-  doc.transact(tr => {
-    const fragment = doc.getXmlFragment(YSWEET_XML_FRAGMENT);
-    const fresh = blocks ? null : (fragment.toArray().map(node => node.clone()) as (Y.XmlElement | Y.XmlText)[]);
-    fragment.delete(0, fragment.length);
-    if (fresh) fragment.insert(0, fresh);
-    else getServerEditor().blocksToYXmlFragment(blocks as never, fragment);
-    for (const item of liveItemsBelow(doc, sv)) item.delete(tr);
-  });
-  return Y.encodeStateAsUpdate(doc, sv);
-}
-
 type LooseInline = {
   type?: string;
   text?: string;

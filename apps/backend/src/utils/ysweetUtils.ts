@@ -63,12 +63,12 @@ async function ysweetJson<T>(base: string, path: string, docId: string, body: un
   return (await res.json()) as T;
 }
 
-/** Closes y-sweet sockets of revoked auth sessions (`sids`) or of whole docs (`docIds`), and refuses their tickets. */
-export async function ysweetCloseSessions(sids: string[], docIds: string[] = []): Promise<void> {
+/** Closes y-sweet sockets of revoked auth sessions and refuses their tickets. */
+export async function ysweetCloseSessions(sids: string[]): Promise<void> {
   await ysweetRequest(`${config.ysweet.url.replace(/\/$/, '')}/internal/close-sessions`, 'internal/close-sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sids, docIds }),
+    body: JSON.stringify({ sids }),
   });
 }
 

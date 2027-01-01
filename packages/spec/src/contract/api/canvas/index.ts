@@ -27,9 +27,8 @@ export const canvas = route('/canvas', {
   /** Claw's tools (`/claw/...`), before anything a `:param` path could capture. */
   claw,
   /**
-   * Opens a canvas's socket (`docId`; `createCanvas`: create it when missing; `migrate`: give a
-   * migrating canvas its key): the Y-Sweet `ticket`, and `canvasContentKey` transit-encrypted to
-   * the session (`null`: the canvas has no key). Checked by the handler, with its own answers.
+   * Opens a canvas's socket (`docId`; `createCanvas`: create it when missing): the Y-Sweet `ticket`,
+   * and `canvasContentKey` transit-encrypted to the session (`null`: canvas encryption is off). Checked by the handler, with its own answers.
    */
   open: {
     method: 'POST',
@@ -39,7 +38,6 @@ export const canvas = route('/canvas', {
       docId: z.string().min(1),
       title: unreadableString().optional(),
       createCanvas: z.boolean().optional(),
-      migrate: z.boolean().optional(),
       channelId: z.string().optional(),
       projectId: z.string().optional(),
       folderId: z.string().optional(),
@@ -51,9 +49,6 @@ export const canvas = route('/canvas', {
       authorization: z.string().optional(),
       ticket: z.string().optional(),
       canvasContentKey: z.string().nullable(),
-      /** the `_migrating` marker's state vector at ticket time; null when the row is not a marker. */
-      legacySv: z.string().nullable().optional(),
-      migrationEnabled: z.boolean(),
     }),
   },
   /** A canvas's `canvasContentKey` only (`docId`), for a caller who can view it. */
@@ -152,6 +147,8 @@ export const canvas = route('/canvas', {
       title: unreadableString(),
       url: z.string(),
       markdown: z.string().optional(),
+      // with canvas encryption off: the live doc's blocks, which markdown cannot hold all of.
+      blocks: z.array(z.unknown()).optional(),
       content: z.record(z.string(), z.unknown()).optional(),
       canvasContentKey: z.string().optional(),
     }),

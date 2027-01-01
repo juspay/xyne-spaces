@@ -33,7 +33,7 @@ import { canvasRefToken, newCanvasRefNonce } from '@/utils/canvasRef';
 import { withServerEditor } from '@/utils/serverBlockNoteEditor';
 import { ysweetUpdateDoc } from '@/utils/ysweetUtils';
 import { getCanvasUrl, findExistingDetailedSummaryCanvas } from '@/services/canvasService';
-import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
+import { dropCanvasVersionObjects } from '@/services/canvasVersionStore';
 import { logDetailedSummaryFailed } from '@/services/detailedSummaryFailureLog';
 import { CanvasSideEffectHandler } from '@/zero/side-effects/tables/canvas-handler';
 import { vespaQueue } from '@/queues/vespaQueue';
@@ -116,7 +116,7 @@ import {
   type SummaryReplyCanvas,
 } from './callLlmRetry';
 import { isGatewayLlmEnabled } from '@/services/callAi/gatewayLlm';
-import { createCanvasContentKey, keyNewCanvas, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter.js';
+import { createCanvasContentKey, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter.js';
 import { updateCallMessageMetadataTx } from '@/bypassAcl/transactions/callDocumentService';
 
 /** A call title: the stored one is sealed; one generated this run is plain text. */
@@ -1735,7 +1735,6 @@ MANDATORY OUTPUT CONTRACT:
 
       let accessMode = 'private access';
       ({ accessMode } = await createPRDCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, accessMode, callCreatorUserId));
-      await keyNewCanvas(canvasId, { workspaceId });
 
       // Initialize Y-Sweet for collaborative editing
       const ysweetInitialized = await writeCanvasContent(canvasId, content);
@@ -1816,7 +1815,6 @@ MANDATORY OUTPUT CONTRACT:
       // participant yet); regular canvas access after this stays ACL-gated.
       let accessMode = 'private access';
       ({ accessMode } = await createDetailedSummaryCanvasTx(prisma, canvasId, title, channelId, workspaceId, createdByUserId, now, callId, conversationId, mentionedUserIds, options, accessMode, callCreatorUserId));
-      await keyNewCanvas(canvasId, { workspaceId });
 
       // Initialize Y-Sweet for collaborative editing
       const ysweetInitialized = options.keyOnly

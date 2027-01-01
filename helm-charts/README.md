@@ -125,7 +125,6 @@ bucket per purpose; the variable names are historical and apply to all three pro
 |---|---|---|
 | chat attachments and files (the default bucket) | `S3_BUCKET_NAME` (s3), `GCS_BUCKET_NAME` (gcs) or `AZURE_STORAGE_CONTAINER` (azure) | `xyne-main` |
 | documents | `GCS_DOCS_BUCKET_NAME` | `xyne-docs` |
-| canvases | `GCS_CANVAS_BUCKET_NAME` | `xyne-canvas` |
 | session recordings | `GCS_SESSION_RECORDING_BUCKET_NAME` | `xyne-recordings` |
 | transcriptions | `TRANSCRIPTION_BUCKET_NAME` | `xyne-transcription` |
 | dashboard bundles (served by `xyne-dashboard-edge`) | `GCS_BUNDLE_BUCKET_NAME` | `xyne-bundles` |
@@ -335,7 +334,6 @@ xyne-backend:
     S3_ENDPOINT: ""
     S3_BUCKET_NAME: xyne-main
     GCS_DOCS_BUCKET_NAME: xyne-docs
-    GCS_CANVAS_BUCKET_NAME: xyne-canvas
     GCS_SESSION_RECORDING_BUCKET_NAME: xyne-recordings
     TRANSCRIPTION_BUCKET_NAME: xyne-transcription
     GCS_BUNDLE_BUCKET_NAME: xyne-bundles
@@ -387,7 +385,6 @@ xyne-worker:
     S3_ENDPOINT: ""
     S3_BUCKET_NAME: xyne-main
     GCS_DOCS_BUCKET_NAME: xyne-docs
-    GCS_CANVAS_BUCKET_NAME: xyne-canvas
     GCS_SESSION_RECORDING_BUCKET_NAME: xyne-recordings
     TRANSCRIPTION_BUCKET_NAME: xyne-transcription
     GCS_BUNDLE_BUCKET_NAME: xyne-bundles

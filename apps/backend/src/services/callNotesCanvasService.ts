@@ -82,8 +82,8 @@ class CallNotesCanvasService {
             ...(call.recurringSeriesId && { recurringSeriesId: call.recurringSeriesId }),
           },
         });
-        // keyed now, so the first open needs no migration; if this fails, the first editor's open migrates it.
-        await keyNewCanvas(canvasId, { emptyRow: true });
+        // keyed now; if this fails, the first open keys it.
+        await keyNewCanvas(canvasId);
 
         const nextMetadata = { ...metadata, [NOTES_CANVAS_KEY]: canvasId };
         if (call.recurringSeriesId) {

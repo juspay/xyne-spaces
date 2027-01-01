@@ -3,7 +3,7 @@ import { db } from '@/database/client';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { createRedisClient } from '@/services/redisFactory';
 import { logger } from '@/utils/logger';
-import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
+import { dropCanvasVersionObjects } from '@/services/canvasVersionStore';
 import { fileSchema, SubApp } from '@/vespa/src/types';
 
 const LEGACY_WORKFLOW_TYPES = ['SDLC_WIKI', 'SDLC_WORK', 'SDLC_SETUP'];

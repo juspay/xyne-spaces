@@ -13,7 +13,6 @@ export interface YSweetAuthRequest {
 
 export interface CanvasOpenRequest extends YSweetAuthRequest {
   createCanvas?: boolean;
-  migrate?: boolean;
 }
 
 export interface CreateCollaborativeCanvasRequest {
@@ -32,12 +31,10 @@ export interface YSweetAuthToken {
   authorization?: 'full' | 'read-only';
 }
 
-/** `POST /api/canvas/open` reply. `canvasContentKey` null = legacy plaintext canvas. */
+/** `POST /api/canvas/open` reply. `canvasContentKey` null = canvas encryption off. */
 interface CanvasOpenResponse extends Omit<YSweetAuthToken, 'token' | 'baseUrl'> {
   ticket: string;
   canvasContentKey: string | null;
-  legacySv?: string | null;
-  migrationEnabled?: boolean;
 }
 
 export interface CanvasFileUploadResponse {

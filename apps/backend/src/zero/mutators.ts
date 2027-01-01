@@ -3,7 +3,7 @@ import { authSessionService, AuthSessionRevokeReason } from '@/services/authSess
 import { isBrainScope } from '@xyne/brain-core';
 import { canvasAuthService } from '@/services/canvasAuthService';
 import { resolveYSweetDocWorkspaceId } from '@/bypassAcl/ysweetServices';
-import { keyNewCanvas, writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent, writeCanvasContentIfEmpty, writeSealedCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AutomationStatus } from '../automations/types/status';
 import { toDisplayFilename } from '@/utils/filename';
@@ -151,7 +151,6 @@ import {
   isAttachmentUploadInFlight,
   isCanvasContentKeyed,
   canvasVersionContent,
-  isCanvasMigrating,
 } from '@xyne/shared/zero/mutators';
 
 const isSealedText = (text: string): boolean => {
@@ -203,7 +202,7 @@ import { bookmarkReminderService } from '@/services/bookmarkReminderService';
 import { releaseDevTicketNotifyService } from '@/services/release/releaseDevTicketNotifyService';
 import { EntitySequenceService } from '@/services/entitySequenceService';
 import { isEncryptedBlob } from '@xyne/crypto/canvasBlob';
-import { dropCanvasVersionObjects } from '@/services/canvasMigration/sweep';
+import { dropCanvasVersionObjects } from '@/services/canvasVersionStore';
 import { syncCanvasVersionObject } from '@/services/canvasVersions';
 
 import { nudgeRegistry } from '@/nudges/registry';
@@ -9614,7 +9613,6 @@ export function createMutators(
           }
           // the Y-Sweet write below would replace that canvas's doc before the insert fails on the id.
           if (await resolveYSweetDocWorkspaceId(id)) throw new Error(`Canvas ${id} already exists`);
-          await keyNewCanvas(id, { workspaceId: authData.workspaceId });
           const written = await writeCanvasContent(id, (content ?? []) as BlockNoteBlock[], { dbWrite: false, workspaceId: authData.workspaceId, newCanvas: true });
           if (!written) throw new Error(`Saving canvas ${id} to Y-Sweet failed`);
 
@@ -10224,14 +10222,13 @@ export function createMutators(
           }
 
           const content = params.content === undefined ? undefined : checkCanvasContentWrite(canvas, params.content, params.baseRev);
-          // writing the migration marker is not an edit.
-          const markerOnly = isCanvasMigrating(params.content) && params.title === undefined;
           // a Slack import's HTML copy goes once the content is sealed.
           const { sourceHtml, ...metadataWithoutHtml } = (canvas.metadata ?? {}) as Record<string, unknown>;
           const dropSourceHtml = sourceHtml !== undefined && isEncryptedBlob(content);
           await tx.mutate.canvases.update({
             id: canvas.id,
-            ...(!markerOnly && { lastEditedBy: authData.sub, lastEditedAt: params.timestamp }),
+            lastEditedBy: authData.sub,
+            lastEditedAt: params.timestamp,
             updatedAt: params.timestamp,
             ...(params.title !== undefined && { title: params.title }),
             ...(content !== undefined && { content: content as never }),
@@ -10709,43 +10706,6 @@ export function createMutators(
             id: version.id,
             updatedAt: timestamp,
           });
-        },
-      ),
-      reseal: defineContractMutator('canvasVersion.reseal',
-        async ({ tx, args: { id, content, contentHash, timestamp } }) => {
-          const version = await tx.run(zql.canvas_versions.where('id', id).one());
-          if (!version) {
-            throw new Error('Canvas version not found');
-          }
-          const canvas = await tx.run(zql.canvases.where('id', version.canvasId).one());
-          if (!canvas) {
-            throw new Error('Canvas not found');
-          }
-          if (!(await hasCanvasVersionEditAccess(tx, canvas, authData.sub))) {
-            throw new Error('You do not have permission to edit this canvas');
-          }
-          // only plaintext → blob, so a crashed migration can resume and nothing goes back.
-          // only once the canvas has its key, or an editor could destroy a legacy history.
-          if (!isCanvasContentKeyed(canvas) || !isEncryptedBlob(content)) {
-            throw new Error('CANVAS_VERSION_RESEAL_REFUSED: only a plaintext version can be resealed, with a blob');
-          }
-          // A replay (Zero rebase, push retry) finds its own blob: no-op, never blob over blob.
-          if (isEncryptedBlob(version.content)) return;
-          // the unique (canvasId, contentHash) key: a version whose content another version already
-          // holds is dropped. Same keyed hash = same blocks, so nothing is lost.
-          const holder = await tx.run(
-            zql.canvas_versions
-              .where('canvasId', version.canvasId)
-              .where('contentHash', contentHash)
-              .where('id', '!=', id)
-              .one(),
-          );
-          if (holder) {
-            await tx.mutate.canvas_versions.delete({ id });
-            return;
-          }
-          await syncCanvasVersionObject(version.workspaceId, version.canvasId, id, content);
-          await tx.mutate.canvas_versions.update({ id, content: content as never, contentHash, updatedAt: timestamp });
         },
       ),
     },

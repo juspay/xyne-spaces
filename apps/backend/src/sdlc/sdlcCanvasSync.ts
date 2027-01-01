@@ -2,7 +2,7 @@ import type { ReadonlyJSONValue } from '@rocicorp/zero';
 import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import { AppError } from '@/middleware/errorHandler';
 import { convertBlockNoteToMarkdown } from '@/services/canvasService';
-import { keyNewCanvas, readCanvasContent, withCanvasWriteLock, writeCanvasContent, type WrittenCanvas } from '@/utils/canvasContentWriter';
+import { readCanvasContent, withCanvasWriteLock, writeCanvasContent, type WrittenCanvas } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { isCanvasRevConflict } from '@/bypassAcl/ysweetServices';
 
@@ -42,7 +42,6 @@ export async function commitThenWriteCanvas<T>(
   blocks: BlockNoteBlock[],
 ): Promise<{ artifact: T; written: WrittenCanvas }> {
   const { artifact, canvasId } = await commit();
-  await keyNewCanvas(canvasId);
   const written = await writeCanvasContent(canvasId, blocks);
   if (!written) throw writeFailed();
   return { artifact, written };

@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client';
 import { db, DatabaseClient } from '@/database/client';
 import type { DbTx } from '@/database/db';
 import type { UnreadableString } from '@xyne/spec';
-import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
 import { isEncryptedBlob, type CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { AppError } from '@/middleware/errorHandler';
@@ -47,10 +46,10 @@ export const isCanvasRevConflict = (error: unknown): boolean => error instanceof
 
 /**
  * The DB JSON write, landing only while the stored `rev` is `baseRev` (plain blocks are 0),
- * else 409 `CANVAS_REV_CONFLICT`. Plain content never lands on a blob or a migration marker.
+ * else 409 `CANVAS_REV_CONFLICT`. Plain content never lands on a blob.
  */
 export async function writeCanvasRowContent(canvasId: string, content: CanvasContentWrite, baseRev: number, client?: DbTx): Promise<void> {
-  const allowedOnKeyed = isEncryptedBlob(content) || isCanvasMigrating(content);
+  const allowedOnKeyed = isEncryptedBlob(content);
   // Raw on purpose: one conditional UPDATE is re-checked under the row lock. Prisma's updateMany filters in a
   // separate SELECT and updates by id, so racing writers on the same rev all win and edits are lost.
   const count = await rawQuery(['Canvas'], 'canvas content writer: conditional DB JSON write on rev, access checked by the caller', () =>
@@ -61,7 +60,7 @@ export async function writeCanvasRowContent(canvasId: string, content: CanvasCon
           "updatedAt" = NOW()
       WHERE "id" = ${canvasId}
         AND COALESCE(CASE WHEN jsonb_typeof("content"->'rev') = 'number' THEN ("content"->>'rev')::int END, 0) = ${baseRev}
-        AND (${allowedOnKeyed}::boolean OR ("content"->>'_enc' IS NULL AND "content"->>'_migrating' IS NULL))`,
+        AND (${allowedOnKeyed}::boolean OR ("content"->>'_enc' IS NULL))`,
   );
   if (count !== 1) throw new AppError('The canvas content changed; read it again and retry', 409, 'CANVAS_REV_CONFLICT');
 }

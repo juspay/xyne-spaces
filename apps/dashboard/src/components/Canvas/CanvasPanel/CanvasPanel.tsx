@@ -48,7 +48,7 @@ import { usePlatform } from '../../../hooks/usePlatform';
 import { usePath } from '../../../hooks/usePath';
 import { useDebouncedValue } from '../../../hooks/useDebouncedValue';
 import { canvasService } from '../../../services/Canvas/canvasService';
-import { createCanvasWithBlocks, readCanvasBlocks } from '../../../utils/canvasVersioning';
+import { createCanvasWithBlocks, readLiveCanvasBlocks } from '../../../utils/canvasVersioning';
 import { usePersistedCanvasPreferences } from '../../../hooks/usePersistedCanvasPreferences';
 import { useCanvasArchiveToggle } from '../useCanvasArchiveToggle';
 
@@ -332,7 +332,7 @@ const CanvasPanel = (): ReactElement => {
             visibility: originalCanvas.visibility,
             ...location,
           },
-          await readCanvasBlocks(originalCanvas.id, originalCanvas.content),
+          await readLiveCanvasBlocks(originalCanvas.id),
         );
 
         toast.success('Success', {

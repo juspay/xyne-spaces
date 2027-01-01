@@ -16,7 +16,6 @@ xyne-backend:
     S3_ENDPOINT: ""
     S3_BUCKET_NAME: xyne-main
     GCS_DOCS_BUCKET_NAME: xyne-docs
-    GCS_CANVAS_BUCKET_NAME: xyne-canvas
     GCS_SESSION_RECORDING_BUCKET_NAME: xyne-recordings
     TRANSCRIPTION_BUCKET_NAME: xyne-transcription
     GCS_BUNDLE_BUCKET_NAME: xyne-bundles
@@ -68,7 +67,6 @@ xyne-worker:
     S3_ENDPOINT: ""
     S3_BUCKET_NAME: xyne-main
     GCS_DOCS_BUCKET_NAME: xyne-docs
-    GCS_CANVAS_BUCKET_NAME: xyne-canvas
     GCS_SESSION_RECORDING_BUCKET_NAME: xyne-recordings
     TRANSCRIPTION_BUCKET_NAME: xyne-transcription
     GCS_BUNDLE_BUCKET_NAME: xyne-bundles

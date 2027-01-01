@@ -29,7 +29,7 @@ import { newConnectId, resolveCanvasConnectId } from '@/database/connectGroup';
 import { createCanvasWithConnectGroupTx } from '@/bypassAcl/transactions/connectGroupEntities';
 import { convertMarkdownToBlockNote, getCanvasUrl } from '@/services/canvasService';
 import { getStorageService } from '@/services/storage';
-import { keyNewCanvas, writeCanvasContent } from '@/utils/canvasContentWriter';
+import { writeCanvasContent } from '@/utils/canvasContentWriter';
 import type { BlockNoteBlock } from '@/types/blockNoteTypes';
 import { vespaQueue } from '@/queues/vespaQueue';
 import { enqueueCanvasPermissionRefresh } from '@/services/canvasPermissionSync';
@@ -1195,7 +1195,6 @@ async function findOrCreateCanvasLocked(
   await ensureOwners(canvasId, p.ownerIds, t.workspaceId);
   await ensureOwners(canvasId, p.editorIds, t.workspaceId, CanvasRole.EDITOR);
   await ensureOwners(canvasId, p.viewerIds, t.workspaceId, CanvasRole.VIEWER);
-  await keyNewCanvas(canvasId, { workspaceId: t.workspaceId });
   return { id: canvasId, created: true };
 }
 

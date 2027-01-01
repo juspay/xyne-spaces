@@ -19,16 +19,8 @@ export type CanvasBlob = {
 /** BlockNote blocks as JSON: the plain `canvases.content` of a canvas without a key. */
 export type CanvasBlocks = ReadonlyJSONObject[];
 
-/** written before the canvas key exists; `legacy` is the plaintext already in the DB. */
-export type CanvasMigratingMarker = {
-  _migrating: 'v1';
-  legacySv: string;
-  legacy: CanvasBlocks;
-  rev?: number;
-};
-
 /** what `canvases.content` holds. */
-export type CanvasStoredContent = CanvasBlob | CanvasMigratingMarker | CanvasBlocks;
+export type CanvasStoredContent = CanvasBlob | CanvasBlocks;
 
 export const canvasContentAad = (canvasId: string): string => `canvas-content/v1|${canvasId}`;
 export const canvasAnchorAad = (canvasId: string, threadId: string): string =>

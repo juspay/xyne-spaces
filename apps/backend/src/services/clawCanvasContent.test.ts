@@ -31,7 +31,6 @@ jest.mock('@xyne/crypto/canvasBlob', () => ({
 jest.mock('@xyne/shared/zero/mutators', () => ({
   canvasContentRev: (c: { rev?: number }) => c.rev ?? 0,
   isCanvasContentKeyed: (c: { content: { _enc?: string } }) => c.content._enc === 'v1',
-  isCanvasMigrating: () => false,
   checkCanvasContentWrite: (_c: unknown, next: object, rev: number) => (Array.isArray(next) ? next : { ...next, rev: rev + 1 }),
 }));
 jest.mock('@xyne/transform', () => ({

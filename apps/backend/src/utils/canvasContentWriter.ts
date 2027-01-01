@@ -8,8 +8,7 @@ import { AppError } from '@/middleware/errorHandler';
 import { getEncryptionProvider, type CanvasBlobEnvelope } from '@/services/encryption';
 import { isCanvasRevConflict, resolveYSweetDocWorkspaceId, writeCanvasRowContent } from '@/bypassAcl/ysweetServices';
 import { db } from '@/database/client';
-import { createYSweetDocKey } from '@/services/ysweetDocKeys';
-import { canvasContentRev, isCanvasContentKeyed, isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import { canvasContentRev, isCanvasContentKeyed } from '@xyne/shared/zero/mutators';
 import {
   readFromYSweet,
   readFromYSweetStrict,
@@ -29,7 +28,7 @@ import { composeCanvasMarkdownEdit } from '@/services/encryption/unreadableBuild
 export function readCanvasRowForWrite(canvasId: string) {
   return db.canvas.findUnique({
     where: { id: canvasId },
-    select: { workspaceId: true, content: true, isCollaborative: true, _count: { select: { versions: true } } },
+    select: { workspaceId: true, content: true },
   });
 }
 
@@ -49,16 +48,23 @@ export async function createCanvasContentKey(canvasId: string, workspaceId: stri
   return (await writeCanvasContent(canvasId, [], { workspaceId })) !== null;
 }
 
-/**
- * Every server canvas insert calls this for a brand-new id: the store key in one call, and with
- * `emptyRow` (content comes later) the content key too; a creator that writes content right away
- * gets its content key from that write. Never for an existing id: a new store key would not match
- * the doc's object. Best-effort: on failure the later calls look the keys up as before.
- */
-export async function keyNewCanvas(canvasId: string, opts: { workspaceId?: string; emptyRow?: boolean } = {}): Promise<void> {
-  const workspaceId = opts.workspaceId ?? (await resolveYSweetDocWorkspaceId(canvasId)) ?? undefined;
-  await createYSweetDocKey(canvasId, workspaceId);
-  if (opts.emptyRow && config.ysweet.contentEncryption && workspaceId) await createCanvasContentKey(canvasId, workspaceId);
+/** A canvas whose key write failed gets it on open, only while its row and doc are both empty. */
+export async function keyEmptyCanvas(canvasId: string, workspaceId: string): Promise<boolean> {
+  return await withCanvasWriteLock(canvasId, async () => {
+    const row = await readCanvasRowForWrite(canvasId);
+    if (!row) return false;
+    // another open keyed it first
+    if (isCanvasContentKeyed(row)) return true;
+    if (row.content != null && !(Array.isArray(row.content) && row.content.length === 0)) return false;
+    return (await writeCanvasContent(canvasId, [], { workspaceId, locked: true })) !== null;
+  });
+}
+
+/** A new canvas whose content comes later gets its key now; a creator that writes content gets it from that write. */
+export async function keyNewCanvas(canvasId: string): Promise<void> {
+  if (!config.ysweet.contentEncryption) return;
+  const workspaceId = await resolveYSweetDocWorkspaceId(canvasId);
+  if (workspaceId) await createCanvasContentKey(canvasId, workspaceId);
 }
 
 /**
@@ -69,7 +75,7 @@ export async function keyNewCanvas(canvasId: string, opts: { workspaceId?: strin
 type CanvasBody = BlockNoteBlock[] | UnreadableString;
 
 export type WrittenCanvas = {
-  /** What the DB JSON now holds: the blob of a keyed canvas, plain blocks of a legacy one. */
+  /** What the DB JSON now holds: the blob of a keyed canvas, plain blocks with canvas encryption off. */
   content: CanvasBlobEnvelope | BlockNoteBlock[];
   /** the rev `content` was built on; a `dbWrite: false` caller writes with it. */
   baseRev: number;
@@ -161,8 +167,6 @@ async function writeOnce(
 ): Promise<WrittenCanvas> {
   const row = await readCanvasRowForWrite(canvasId);
   if (!row && opts.dbWrite !== false) throw new Error(`Canvas ${canvasId} has no row`);
-  // as claw-auth: the browser that wrote the marker finishes the migration first.
-  if (row && isCanvasMigrating(row.content)) throw new AppError('The canvas is being encrypted; try again shortly', 409, 'CANVAS_MIGRATING');
   const workspaceId = opts.workspaceId ?? row?.workspaceId;
   if (!workspaceId) throw new Error(`Canvas ${canvasId} has no workspace`);
   const keyed = row ? isCanvasContentKeyed(row) : false;
@@ -171,12 +175,11 @@ async function writeOnce(
   const empty = isEmptyDoc(state);
   // no row: a new canvas. A doc with items is another canvas's (a deleted one, or an id reused).
   if (!row && !empty && !opts.newCanvas) throw new Error(`Canvas ${canvasId} has no row but its Y-Sweet doc has items`);
-  // only a canvas with no versions gets its key here; versions are re-sealed only in the browser.
-  // A retry after a create keeps it: the doc may already hold this key's items. The same key comes back.
-  // TODO: non-collaborative canvases move to y-sweet with the DB-to-GCS migration.
-  const create = keying.create || (config.ysweet.contentEncryption && !keyed && row?.isCollaborative !== false && (empty || !row) && !row?._count.versions);
+  // only a new canvas (no row, or an empty doc) gets its key here. A retry after a create keeps it: the doc may
+  // already hold this key's items. The same key comes back.
+  const create = keying.create || (config.ysweet.contentEncryption && !keyed && (empty || !row));
   keying.create = create;
-  // With canvas encryption on, an existing canvas without its key is refused, never written in plain text (M1 keys the old ones).
+  // With canvas encryption on, an existing canvas without its key is refused, never written in plain text.
   if (config.ysweet.contentEncryption && row && !keyed && !create) throw notEncrypted();
   const enc = getEncryptionProvider();
   if (create) await enc.provisionEntity({ entityId: workspaceId, orgId: await canvasKeyOrgId(workspaceId), entityType: 'WORKSPACE_CANVAS', canvasId });
@@ -208,14 +211,13 @@ async function writeOnce(
 
 export type CanvasContent = { encrypted: true; blob: CanvasBlob } | { encrypted: false; blocks: BlockNoteBlock[] };
 
-/** A canvas without its content key while canvas encryption is on: M1 (admin canvas migration) keys it. */
-const notEncrypted = () => new AppError('The canvas is not encrypted yet; it opens again once it is migrated', 409, 'CANVAS_NOT_ENCRYPTED');
+/** A canvas without its content key while canvas encryption is on. */
+const notEncrypted = () => new AppError('The canvas is not encrypted', 409, 'CANVAS_NOT_ENCRYPTED');
 
 /**
  * reader, never keyed plaintext. A keyed canvas is its live doc sealed by Enc (a markdown reply the browser has not
- * applied yet is newer than the doc). With canvas encryption on, a canvas without its key (plain blocks, or a
- * `_migrating` marker) is refused: M1 keys the old ones. With it off, `_migrating` → its legacy blocks, and a
- * collaborative canvas reads Y-Sweet (its DB JSON can be stale).
+ * applied yet is newer than the doc). With canvas encryption on, a canvas without its key is refused. With it off,
+ * a collaborative canvas reads Y-Sweet (its DB JSON can be stale).
  */
 export async function readCanvasContent(
   canvas: { id: string; workspaceId?: string | null; content: CanvasStoredContent | ReadonlyJSONValue; isCollaborative?: boolean | null },
@@ -224,13 +226,13 @@ export async function readCanvasContent(
   const c = canvas.content;
   if (isEncryptedBlob(c)) return c.apply === 'markdown' ? { encrypted: true, blob: c } : readLiveDoc(canvas, c, opts);
   if (config.ysweet.contentEncryption) {
-    // the caller's row can be older than a migration that keyed it meanwhile.
+    // the caller's row can be older than the write that keyed a new canvas.
     const now = await readCanvasRowForWrite(canvas.id);
     if (now && isEncryptedBlob(now.content)) return readCanvasContent({ ...canvas, content: now.content }, opts);
     throw notEncrypted();
   }
-  const dbBlocks = (Array.isArray(c) ? c : isCanvasMigrating(c) ? c.legacy ?? [] : []) as unknown as BlockNoteBlock[];
-  // with the flag off nobody migrates: a collaborative canvas reads the live doc, which is newer.
+  const dbBlocks = (Array.isArray(c) ? c : []) as unknown as BlockNoteBlock[];
+  // a collaborative canvas reads the live doc, which is newer.
   if (canvas.isCollaborative) {
     const live = opts.strict ? await readFromYSweetStrict(canvas.id) : await readFromYSweet(canvas.id);
     return { encrypted: false, blocks: live.length > 0 ? live : dbBlocks };

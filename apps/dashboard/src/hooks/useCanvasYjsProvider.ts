@@ -2,7 +2,6 @@ import { useEffect, useRef, useMemo, useState, useCallback } from 'react';
 import * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import { createYjsProvider, EVENT_CONNECTION_STATUS, EVENT_LOCAL_CHANGES } from '@y-sweet/client';
-import { fromBase64 } from '@xyne/shared';
 import { DYNAMIC_HEADERS_CHANGED_EVENT } from '../services/clients/dynamicHeaders';
 import type { YSweetProvider } from '@y-sweet/client';
 import { toast } from 'sonner';
@@ -18,9 +17,6 @@ import {
 } from '../services/Canvas/contentCipherSocket';
 import { logger, Event } from '../utils/logger';
 import { afterReturn, usePageCoverage } from './usePageCoverage';
-import { isCanvasMigrating } from '@xyne/shared/zero/mutators';
-import type { ReadonlyJSONValue } from '@rocicorp/zero';
-import type { CanvasStoredContent } from '@xyne/crypto/canvasBlob';
 
 const COLLABORATION_COLORS = [
   '#E57373',
@@ -64,15 +60,11 @@ export interface CanvasYjsProviderOptions {
   userName: string;
   userColor?: string;
   channelId?: string | undefined;
-  /** `canvases.content` of the row; undefined while it loads. */
-  rowContent?: CanvasStoredContent | ReadonlyJSONValue | undefined;
 }
 
 export interface CanvasYjsProviderState {
   /** Canonical canvas id (a share link id resolves to it). */
   docId: string;
-  /** The backend runs lazy migrations (from the `/canvas/open` reply). */
-  migrationEnabled: boolean;
   doc: Y.Doc;
   awareness: Awareness | null;
   provider: YSweetProvider | null;
@@ -81,30 +73,17 @@ export interface CanvasYjsProviderState {
   connectionStatus: 'offline' | 'connecting' | 'error' | 'handshaking' | 'connected';
   hasLocalChanges: boolean;
   isReadOnly: boolean;
-  /** Edit access from the token; isReadOnly is also true while the socket reconnects. */
-  canEdit: boolean;
   connectionFailed: boolean;
   isReconnecting: boolean;
   reconnect: () => void;
 }
 
 export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasYjsProviderState {
-  const { canvasId, userId, userName, channelId, rowContent } = options;
+  const { canvasId, userId, userName, channelId } = options;
   const userColor = options.userColor ?? generateUserColor(userId);
-  const rowContentRef = useRef(rowContent);
-  rowContentRef.current = rowContent;
-  const legacySvOf = useCallback((): Uint8Array | undefined => {
-    const row = rowContentRef.current;
-    return isCanvasMigrating(row) ? fromBase64(row.legacySv) : undefined;
-  }, []);
 
   const prefetchedCanvas = useMemo(() => {
-    // A prefetched socket decrypts without the marker's state vector.
-    const row = rowContentRef.current;
-    const canvas =
-      row === undefined || isCanvasMigrating(row)
-        ? null
-        : canvasPrefetchService.consumePrefetchedCanvas(canvasId);
+    const canvas = canvasPrefetchService.consumePrefetchedCanvas(canvasId);
     if (canvas) {
       logger.info(Event.CANVAS_OPENED_FROM_PREFETCH, { canvasId });
     } else {
@@ -364,13 +343,9 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
           }
           if (lastNotificationStatusRef.current !== 'error') {
             lastNotificationStatusRef.current = 'error';
-            if (isCanvasMigrating(rowContentRef.current)) {
-              toast.info('Preparing canvas…');
-            } else {
-              toast.warning('Connection Issue', {
-                description: 'Try refreshing the page.',
-              });
-            }
+            toast.warning('Connection Issue', {
+              description: 'Try refreshing the page.',
+            });
           }
         } else if (status === 'offline' && lastNotificationStatusRef.current === 'connected') {
           setIsReadOnly(true);
@@ -431,7 +406,7 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
 
     // The ticket that came with the key is used by the first attempt only (it expires in 30 s).
     unusedSessionRef.current = firstSession === spentSessionRef.current ? null : firstSession;
-    const encryption = withContentCipher(getTicket, legacySvOf);
+    const encryption = withContentCipher(getTicket);
     const offlineKey = firstSession.keys?.offline;
     const provider = createYjsProvider(doc, actualDocId, encryption.getAuthToken, {
       ...(offlineKey ? { offlineSupport: { key: offlineKey } } : {}),
@@ -475,16 +450,11 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
           setIsReconnecting(false);
           permanentlyStoppedRef.current = true;
         }
-        // The migration closes every socket of the doc on purpose: say so instead of an error.
         if (lastNotificationStatusRef.current !== 'error') {
           lastNotificationStatusRef.current = 'error';
-          if (isCanvasMigrating(rowContentRef.current)) {
-            toast.info('Preparing canvas…');
-          } else {
-            toast.warning('Connection Issue', {
-              description: 'Try refreshing the page.',
-            });
-          }
+          toast.warning('Connection Issue', {
+            description: 'Try refreshing the page.',
+          });
         }
       } else if (status === 'offline' && lastNotificationStatusRef.current === 'connected') {
         setIsReadOnly(true);
@@ -539,7 +509,7 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
 
       setAwareness(null);
     };
-  }, [doc, canvasId, hasAuthToken, getTicket, legacySvOf, reconnectNonce]);
+  }, [doc, canvasId, hasAuthToken, getTicket, reconnectNonce]);
 
   const reconnect = useCallback((): void => {
     if (isReconnecting) return;
@@ -568,7 +538,6 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
 
   return {
     docId: authTokenData?.docId || canvasId,
-    migrationEnabled: session?.migrationEnabled ?? false,
     doc,
     awareness,
     provider: providerRef.current,
@@ -577,7 +546,6 @@ export function useCanvasYjsProvider(options: CanvasYjsProviderOptions): CanvasY
     connectionStatus,
     hasLocalChanges,
     isReadOnly,
-    canEdit: !!authTokenData && authTokenData.authorization !== 'read-only',
     connectionFailed,
     isReconnecting,
     reconnect,

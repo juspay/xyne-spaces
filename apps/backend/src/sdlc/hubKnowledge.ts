@@ -18,7 +18,7 @@ import { ensureLink } from './entityLinkService';
 import { notifySdlcResourceChanged } from './sdlcResourceChanged';
 import type { SdlcActor } from './types';
 
-/** Legacy `markdown`, or a keyed canvas's blob that claw-auth decrypts. */
+/** `markdown` with canvas encryption off, or a keyed canvas's blob that claw-auth decrypts. */
 export type HubKnowledgeDocument =
   | { title: UnreadableString; canvasId: string; markdown: string }
   | { title: UnreadableString; canvasId: string; workspaceId: string; content: CanvasBlobEnvelope };

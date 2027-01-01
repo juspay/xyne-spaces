@@ -20,7 +20,7 @@ import {
   openCanvasContent,
   sealCanvasContent,
 } from '@xyne/crypto/canvasBlob';
-import { canvasContentRev, isCanvasMigrating } from '@xyne/shared/zero/mutators';
+import { canvasContentRev } from '@xyne/shared/zero/mutators';
 import { canvasKeysFor, openCanvasSession } from '../services/Canvas/contentCipherSocket';
 import { canvasSchema } from '../components/Canvas/canvasSchema';
 import { apiInstance } from '../services/clients/apiClient';
@@ -226,7 +226,7 @@ export const useCanvasVersionSave = <TCanvas extends { id?: string; isCollaborat
       if (!canvasToVersion?.id || !canEditRef.current) return;
 
       const normalizedBlocks = normalizeCanvasContent(blocks);
-      // A row's blob or migration marker is not a version.
+      // A row's blob is not a version.
       if (!Array.isArray(normalizedBlocks)) return;
       if (isCanvasContentEmpty(normalizedBlocks)) {
         if (showSuccessToast) {
@@ -610,14 +610,21 @@ const blocksToMarkdown = (blocks: unknown[]): string =>
     blocks as Parameters<BlockNoteEditor['blocksToMarkdownLossy']>[0],
   );
 
-/** Blocks of any `canvases.content`: legacy plaintext, migration marker or content blob. */
+/** Blocks of any `canvases.content`: plaintext or content blob. */
 export const readCanvasBlocks = async (canvasId: string, content: unknown): Promise<unknown[]> => {
-  if (isCanvasMigrating(content)) return content.legacy;
   if (!isEncryptedBlob(content)) return Array.isArray(content) ? (content as unknown[]) : [];
   const keys = await canvasKeysFor(canvasId);
   if (!keys) throw new Error('No key for this content-encrypted canvas');
   const opened = await openCanvasContent(keys, canvasId, content);
   return opened.blocks ?? (headless().tryParseMarkdownToBlocks(opened.markdown) as unknown[]);
+};
+
+/** Blocks of the canvas's live doc: the row is not kept in step with it. */
+export const readLiveCanvasBlocks = async (canvasId: string): Promise<unknown[]> => {
+  const { data } = await apiInstance.get<{ content?: unknown; blocks?: unknown[] }>(
+    `/canvas/${canvasId}/markdown`,
+  );
+  return data.content ? readCanvasBlocks(canvasId, data.content) : (data.blocks ?? []);
 };
 
 /**

@@ -76,14 +76,11 @@ class CanvasPrefetchService {
         syncResolve = resolve;
       });
 
-      const encryption = withContentCipher(
-        () => {
-          const session = unused;
-          unused = null;
-          return session ? Promise.resolve(session) : openCanvasSession(request, true);
-        },
-        () => undefined,
-      );
+      const encryption = withContentCipher(() => {
+        const session = unused;
+        unused = null;
+        return session ? Promise.resolve(session) : openCanvasSession(request, true);
+      });
 
       const provider = createYjsProvider(doc, actualDocId, encryption.getAuthToken, {
         ...(keys ? { offlineSupport: { key: keys.offline } } : {}),
