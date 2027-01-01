@@ -135,7 +135,7 @@
     "isomorphic-dompurify": "2.36.0",
     "joi": "17.13.9",
     "jose": "6.2.4",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "jsonwebtoken": "9.0.3",
     "jszip": "3.10.1",
     "juicebox-sdk": "0.3.7",
