@@ -181,7 +181,7 @@ export function parseAgentSlugs(req: Request): string[] {
   return normaliseSlugs(Array.isArray(raw) ? raw : [raw]);
 }
 
-export function parseIntParam(raw: unknown, fallback: number, min: number, max: number): number {
+export function parseIntParam(raw: unknown, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER): number {
   const n = Number(raw);
   if (raw === undefined || raw === "" || !Number.isFinite(n)) return fallback;
   return Math.min(Math.max(Math.trunc(n), min), max);

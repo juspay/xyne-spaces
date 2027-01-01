@@ -674,19 +674,19 @@ publicRouter.post(
     }
     // A file comes with its bytes, re-encoded so that what is screened, stored and sent on
     // is the same. Any other field a client sends is left out.
-    const attachments = Array.isArray(sentAttachments)
-      ? (sentAttachments as StreamAttachment[])
-          .filter((a) => typeof a?.data === "string")
-          .map((a) => ({ fileName: String(a.fileName ?? "attachment"), mimeType: String(a.mimeType ?? "application/octet-stream"), data: Buffer.from(normalizeAttachmentBase64(a.data.trim()), "base64").toString("base64") }))
-      : undefined;
-    if (attachments) {
-      const rejected = screenUploadFiles(attachments.map((a) => ({ originalname: a.fileName, mimetype: a.mimeType, buffer: Buffer.from(a.data, "base64") })));
+    const attachments: StreamAttachment[] | undefined = Array.isArray(sentAttachments) ? [] : undefined;
+    for (const a of attachments ? (sentAttachments as StreamAttachment[]) : []) {
+      if (typeof a?.data !== "string") continue;
+      const fileName = String(a.fileName ?? "attachment");
+      const mimeType = String(a.mimeType ?? "application/octet-stream");
+      const buffer = Buffer.from(normalizeAttachmentBase64(a.data.trim()), "base64");
+      const rejected = screenUploadFiles([{ originalname: fileName, mimetype: mimeType, buffer }]);
       if (rejected) {
         res.status(400).json({ success: false, error: `File "${rejected.filename}" was rejected: ${rejected.reason}` });
         return;
       }
+      attachments?.push({ fileName, mimeType, data: buffer.toString("base64") });
     }
-
 
     const normalizedDesignSelection = (() => {
       if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;

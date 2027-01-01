@@ -15,6 +15,7 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
+import { UPLOAD_FILE_MAX_BYTES, UPLOAD_FILES_MAX, UPLOAD_MEDIA_TOO_LARGE } from "xyne-claw-shared/upload-limits";
 import { atOnceLimiter, runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
@@ -643,11 +644,11 @@ router.use(brandAttachmentsRouter);
 // Multer for attachment uploads (memory buffers → GCS)
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 20 }, // 25MB/file, 10 files + 10 thumbnails
+  limits: { fileSize: UPLOAD_FILE_MAX_BYTES, files: 2 * UPLOAD_FILES_MAX }, // the files and their thumbnails
 });
 
-/** Ten files of 25 MB, their thumbnails and the form around them. */
-const MAX_UPLOAD_BODY_BYTES = 255 * 1024 * 1024;
+/** A full message's files, their thumbnails and the form around them. */
+const MAX_UPLOAD_BODY_BYTES = UPLOAD_FILES_MAX * UPLOAD_FILE_MAX_BYTES + 5 * 1024 * 1024;
 
 // POST /agents/:slug/chat/attachments/upload — upload files to GCS, return IDs
 router.post(
@@ -660,8 +661,8 @@ router.post(
     else res.status(413).json({ success: false, error: "The files are too large together. One upload can be up to 250 MB" });
   },
   uploadMiddleware.fields([
-    { name: "files", maxCount: 10 },
-    { name: "thumbnails", maxCount: 10 },
+    { name: "files", maxCount: UPLOAD_FILES_MAX },
+    { name: "thumbnails", maxCount: UPLOAD_FILES_MAX },
   ]) as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
@@ -788,7 +789,7 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    // Markup is shown without the app's origin, as in /download.
+    // Markup is shown without the app's origin: stricter than /download, which keeps it.
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (/html|svg|xml/i.test(att.mimeType)) res.setHeader("Content-Security-Policy", "sandbox");
     const total = att.size;
@@ -1172,7 +1173,7 @@ router.post(
       const files = await chatAttachmentRepository.findManyByIdsForUser(attachmentIds, userId);
       const budget = new UploadBudget();
       if (!files.every((f) => budget.add(f.mimeType, f.size))) {
-        res.status(400).json({ success: false, error: "The files are too large together. Images and videos can be up to 35 MB in one message" });
+        res.status(400).json({ success: false, error: UPLOAD_MEDIA_TOO_LARGE });
         return;
       }
     }

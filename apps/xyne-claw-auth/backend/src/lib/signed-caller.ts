@@ -13,11 +13,11 @@ import { clawSessionToken } from "./spaces-session.js";
  */
 export interface SignedCaller {
   /** The service that signed this call. "mcp": the MCP service's host relay. */
-  service?: CallerService | "mcp";
+  service: CallerService | "mcp" | undefined;
   /** An event Spaces signed. */
-  event?: boolean;
+  event: boolean;
   /** The Spaces session or person the call is for. */
-  person?: string;
+  person: string | undefined;
 }
 
 const callers = new WeakMap<Request, SignedCaller>();
@@ -28,11 +28,8 @@ export function signedCaller(req: Request): SignedCaller | undefined {
 }
 
 function callingService(req: Request): SignedCaller["service"] {
-  const raw = req.headers[SERVICE_ASSERTION_HEADER];
-  if (raw) {
-    const found = verifyServiceAssertion(raw, { allow: ["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"], method: req.method, path: requestPath(req), query: requestQuery(req) });
-    if (typeof found !== "string") return found.iss;
-  }
+  const found = verifyServiceAssertion(req.headers[SERVICE_ASSERTION_HEADER], { allow: ["xyne-claw", "xyne-claw-data-plane", "xyne-spaces"], method: req.method, path: requestPath(req), query: requestQuery(req) });
+  if (typeof found !== "string") return found.iss;
   return verifySpacesHostToken(req.headers[SPACES_HOST_TOKEN_HEADER], "attachments-ingest") ? "mcp" : undefined;
 }
 
@@ -48,7 +45,7 @@ export async function readSignedCaller(req: Request): Promise<SignedCaller | und
   const event = await isSpacesEvent(req.headers[EVENT_HEADER]);
   const person = await namedPerson(req);
   if (!service && !event && !person) return undefined;
-  const caller = { ...(service ? { service } : {}), ...(event ? { event } : {}), ...(person ? { person } : {}) };
+  const caller = { service, event, person };
   callers.set(req, caller);
   return caller;
 }

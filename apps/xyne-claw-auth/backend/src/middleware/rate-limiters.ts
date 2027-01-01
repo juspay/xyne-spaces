@@ -29,7 +29,7 @@ function requesterKey(req: Request): string {
 }
 
 /** Calls the runtime and the data plane make for runs: many at once, all from their few addresses. */
-export function isRunCall(req: Request): boolean {
+function isRunCall(req: Request): boolean {
   const service = signedCaller(req)?.service;
   return service === "xyne-claw" || service === "xyne-claw-data-plane";
 }

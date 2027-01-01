@@ -409,7 +409,7 @@ async function checkTwinAccess(
  */
 memoryRouter.get("/reviews", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, check: org.agentAdmin }), async (req, res) => {
   try {
-    const { agentSlug, status = "pending", limit = "20", offset = "0" } = req.query as Record<string, string>;
+    const { agentSlug, status = "pending", limit, offset } = req.query as Record<string, string>;
 
     const reviews = await prisma.pendingMemoryReview.findMany({
       where: {
@@ -419,7 +419,7 @@ memoryRouter.get("/reviews", requireUserAuth, guard({ who: ["user"], query: { ag
       },
       orderBy: { createdAt: "desc" },
       take: parseIntParam(limit, 20, 1, 200),
-      skip: parseIntParam(offset, 0, 0, Number.MAX_SAFE_INTEGER),
+      skip: parseIntParam(offset, 0, 0),
     });
 
     // Session-ingest rows carry the WHOLE transcript (up to 200K chars) as
@@ -704,10 +704,10 @@ memoryRouter.post("/banks/:agentSlug/retention-sweep", guard({ who: ["user"], pa
 memoryRouter.get("/banks/:agentSlug/memories", requireUserAuth, guard({ who: ["user"], params: { agentSlug: memoryBank.read } }), async (req, res) => {
   try {
     const agentSlug = req.params["agentSlug"] as string;
-    const { scope, search, subsystem, limit = "50", offset = "0" } = req.query as Record<string, string>;
+    const { scope, search, subsystem, limit, offset } = req.query as Record<string, string>;
     let userTag = req.query["userTag"] as string | undefined;
     const take = parseIntParam(limit, 50, 1, 200);
-    const skip = parseIntParam(offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    const skip = parseIntParam(offset, 0, 0);
 
     // Privacy gate: the `digital-twin` bank is shared by every user who has
     // opted in. A list call MUST be restricted to the requester's own
@@ -1905,7 +1905,7 @@ memoryRouter.post("/banks/:agentSlug/upload-md", requireUserAuth, guard({ who: [
  */
 memoryRouter.get("/batches", requireUserAuth, guard({ who: ["user"], query: { agentSlug: memoryBank.write }, required: ["agentSlug"] }), async (req, res) => {
   try {
-    const { agentSlug, status, limit = "20", offset = "0" } = req.query as Record<string, string>;
+    const { agentSlug, status, limit, offset } = req.query as Record<string, string>;
 
     // ── Digital-twin: special-case to per-user candidate clusters ───
     //
@@ -1961,7 +1961,7 @@ memoryRouter.get("/batches", requireUserAuth, guard({ who: ["user"], query: { ag
         where,
         orderBy: { createdAt: "desc" },
         take: parseIntParam(limit, 20, 1, 100),
-        skip: parseIntParam(offset, 0, 0, Number.MAX_SAFE_INTEGER),
+        skip: parseIntParam(offset, 0, 0),
       }),
       prisma.pendingBatchReview.count({ where }),
     ]);

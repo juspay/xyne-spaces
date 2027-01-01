@@ -80,6 +80,7 @@ import { useChatTitles } from "../../lib/useChatTitles";
 import { openFileInNewTab, openHtmlInNewTab } from "../../lib/previewHtml";
 import { HtmlPreviewFrame } from "./HtmlPreviewFrame";
 import { visibleText } from "../../../../../../packages/xyne-claw-shared/src/flow/job-approval";
+import { isImageOrVideo, UPLOAD_FILE_MAX_BYTES, UPLOAD_FILES_MAX, UPLOAD_MEDIA_MAX_BYTES, UPLOAD_MEDIA_TOO_LARGE } from "../../../../../../packages/xyne-claw-shared/src/upload-limits";
 import { Avatar, nameToHsl } from "./ui/Avatar";
 import { ReadonlyContextPills, iconForType } from "./ReadonlyContextPills";
 import { Dialog } from "./ui/Dialog";
@@ -5266,11 +5267,11 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
 
   const pendingCount = pendingFiles.length;
   const handleAddFiles = useCallback((files: File[]) => {
-    const fitting = files.filter((file) => file.size <= 25 * 1024 * 1024);
-    const leftOut = fitting.length < files.length || pendingCount + fitting.length > 10;
-    setUploadError(leftOut ? "Some files weren't added. A message takes up to 10 files of 25 MB each." : null);
+    const fitting = files.filter((file) => file.size <= UPLOAD_FILE_MAX_BYTES);
+    const leftOut = fitting.length < files.length || pendingCount + fitting.length > UPLOAD_FILES_MAX;
+    setUploadError(leftOut ? `Some files weren't added. A message takes up to ${UPLOAD_FILES_MAX} files of ${UPLOAD_FILE_MAX_BYTES / 1024 / 1024} MB each.` : null);
     setPendingFiles((prev) => {
-      const available = Math.max(0, 10 - prev.length);
+      const available = Math.max(0, UPLOAD_FILES_MAX - prev.length);
       const accepted = fitting.slice(0, available);
       const additions = accepted.map((file) => ({
         file,
@@ -5928,12 +5929,11 @@ export function ChatPageV3({ mode = "chat" }: ChatPageV3Props) {
     if (!text && !hasFiles && !hasContext) return;
     if (mode === "design" && manualEdits.length > 0 && !editedDesignHtml) return;
 
-    // Images and videos travel to the agent in one request (the server's UploadBudget).
     const mediaBytes = pendingFiles
-      .filter(({ file }) => /^(image\/(jpeg|png|gif|webp)|video\/)/.test(file.type))
+      .filter(({ file }) => isImageOrVideo(file.type))
       .reduce((sum, { file }) => sum + file.size, 0);
-    if (mediaBytes > 35 * 1024 * 1024) {
-      setUploadError("The files are too large together. Images and videos can be up to 35 MB in one message. Remove some, or send them in two messages.");
+    if (mediaBytes > UPLOAD_MEDIA_MAX_BYTES) {
+      setUploadError(`${UPLOAD_MEDIA_TOO_LARGE}. Remove some, or send them in two messages.`);
       return;
     }
     setUploadError(null);

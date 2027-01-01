@@ -2576,6 +2576,12 @@ export interface AttachedContextRef {
   threadId?: string;
 }
 
+/** The `error` of a refused request's JSON answer, if it is text. */
+async function errorText(res: Response): Promise<string | undefined> {
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return typeof body?.error === "string" ? body.error : undefined;
+}
+
 export async function uploadChatAttachments(
   slug: string,
   userId: string,
@@ -2590,8 +2596,7 @@ export async function uploadChatAttachments(
     body: form,
   });
   if (!res.ok) {
-    const refused = (await res.json().catch(() => null)) as { error?: unknown } | null;
-    throw new Error(typeof refused?.error === "string" ? refused.error : `Upload failed: HTTP ${res.status}`);
+    throw new Error((await errorText(res)) ?? `Upload failed: HTTP ${res.status}`);
   }
   const json = (await res.json()) as { success: boolean; data: ChatAttachmentMeta[]; error?: string };
   if (!json.success) throw new Error(json.error ?? "Upload failed");
@@ -3393,12 +3398,12 @@ export async function sendChatMessage(
   });
 
   if (!res.ok) {
-    const error = ((await res.json().catch(() => null)) as { error?: unknown } | null)?.error;
+    const error = await errorText(res);
     forgetTaskIntake();
     // An out-of-date page (xyne-claw-auth transit.ts REFRESH_REQUIRED).
-    if (typeof error === "string" && error.startsWith("refresh-required: ")) throw new MessageRefusedError(error.slice("refresh-required: ".length));
+    if (error?.startsWith("refresh-required: ")) throw new MessageRefusedError(error.slice("refresh-required: ".length));
     // The server answers these before it saves the message or starts a run.
-    if (res.status < 500) throw new MessageRefusedError((res.status === 400 || res.status === 429) && typeof error === "string" ? error : `HTTP ${res.status}`);
+    if (res.status < 500) throw new MessageRefusedError((res.status === 400 || res.status === 429) && error !== undefined ? error : `HTTP ${res.status}`);
     throw new Error(`HTTP ${res.status}`);
   }
 

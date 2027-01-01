@@ -1,6 +1,6 @@
 import express, { type Express } from "express";
-import { signedJsonBody } from "./middleware/auth.js";
 import { readinessReply } from "./readiness.js";
+import { requireSignedCaller } from "./service-assertion.js";
 
 /** The server up to its routes: health answers anyone, everything after it only a signed caller. */
 export function createApp(isDraining: () => boolean, activeRuns: () => number): Express {
@@ -12,6 +12,6 @@ export function createApp(isDraining: () => boolean, activeRuns: () => number): 
     const { status, body } = readinessReply(isDraining(), activeRuns());
     res.status(status).json(body);
   });
-  app.use(...signedJsonBody);
+  app.use(requireSignedCaller, express.json({ limit: "50mb" }));
   return app;
 }

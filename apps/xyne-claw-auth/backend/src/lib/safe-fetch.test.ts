@@ -382,22 +382,9 @@ describe("config-origin policy", () => {
     expect(configOrigins().length).toBeGreaterThan(0);
   });
 
-  it("rejects look-alike and private-but-unconfigured origins", async () => {
-    for (const url of ["http://169.254.169.254/", "http://10.1.2.3:6379/", "http://evil.example.com/", "http://xyne-backend.default.svc.cluster.local/", "not a url"]) {
-      await expect(internalFetch(url), url).rejects.toBeInstanceOf(SafeFetchError);
-    }
-  });
-
-  it("internalFetch refuses a non-config origin", async () => {
-    await expect(internalFetch("http://169.254.169.254/latest/meta-data/")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
-    await expect(internalFetch("http://attacker.example.com/hook")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
-    await expect(internalFetch("http://xyne-backend.default.svc/hook")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
+  it("internalFetch refuses any other origin", async () => {
+    const others = ["http://169.254.169.254/latest/meta-data/", "http://10.1.2.3:6379/", "http://attacker.example.com/hook", "http://xyne-backend.default.svc/hook", "http://xyne-backend.default.svc.cluster.local/", "not a url"];
+    for (const url of others) await expect(internalFetch(url), url).rejects.toMatchObject({ code: "not-config-origin" });
   });
 
   it("callbackFetch takes a cluster service only when it is configured", async () => {

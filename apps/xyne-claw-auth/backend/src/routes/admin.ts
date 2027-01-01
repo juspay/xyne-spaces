@@ -155,7 +155,7 @@ router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async 
 
 router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
   const limit = parseIntParam(req.query["limit"], 50, 1, 200);
-  const offset = parseIntParam(req.query["offset"], 0, 0, Number.MAX_SAFE_INTEGER);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
   const eventType = req.query["eventType"] as string | undefined;
   const targetId = req.query["targetId"] as string | undefined;
   const startRaw = req.query["startDate"] as string | undefined;
@@ -285,7 +285,7 @@ router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), a
     userId?: string;
   };
   const limit = parseIntParam(req.query["limit"], 50, 1, 200);
-  const offset = parseIntParam(req.query["offset"], 0, 0, Number.MAX_SAFE_INTEGER);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
 
   // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
   const p = principalOf(req);

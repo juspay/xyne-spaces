@@ -36,29 +36,29 @@ export async function hydrateAttachmentRefs(
   const resolved: ResolvedAttachment[] = [];
   let hydratedBytes = 0;
   for (const [i, a] of attachments.entries()) {
+    const leaveOut = (why: string): void => {
+      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) ${why} — dropped.`);
+      leftOut.push(a.fileName);
+    };
     if (typeof a.data === "string") {
       resolved.push(a as ResolvedAttachment);
       continue;
     }
     if (!a.gcsRef) {
-      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) has neither data nor gcsRef — dropped.`);
-      leftOut.push(a.fileName);
+      leaveOut("has neither data nor gcsRef");
       continue;
     }
     if (hydratedBytes + (a.sizeBytes ?? 0) >= MAX_HYDRATED_BYTES) {
-      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}) is past the ${MAX_HYDRATED_BYTES / 1024 / 1024} MB a run's attachments may have together — dropped.`);
-      leftOut.push(a.fileName);
+      leaveOut(`is past the ${MAX_HYDRATED_BYTES / 1024 / 1024} MB a run's attachments may have together`);
       continue;
     }
     if (!RUN_ATTACHMENT_REF.test(a.gcsRef)) {
-      log("An attachment's gcsRef is not a run attachment's: dropped.");
-      leftOut.push(a.fileName);
+      leaveOut("has a gcsRef that is not a run attachment's");
       continue;
     }
     const buf = await gcsDownloadObject(a.gcsRef);
     if (!buf) {
-      log(`Attachment ${i + 1} (${mimeForLog(a.mimeType)}, ${a.gcsRef}) could not be fetched from object storage — dropped.`);
-      leftOut.push(a.fileName);
+      leaveOut(`could not be fetched from object storage (${a.gcsRef})`);
       continue;
     }
     hydratedBytes += buf.length;

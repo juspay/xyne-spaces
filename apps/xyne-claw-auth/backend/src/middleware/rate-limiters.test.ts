@@ -30,23 +30,20 @@ state.config.clawServicePrivateKey = pem(keys.claw.privateKey, "pkcs8");
 vi.mock("../config.js", () => ({ CONFIG: state.config }));
 vi.mock("../redis.js", () => ({ redisService: { getConnection: () => ({ set: vi.fn(async () => "OK") }) } }));
 
-/** A service assertion as `iss` would sign it for `method path` (aud claw-auth). */
-function assertion(iss: string, method: string, path: string, opts: { key?: KeyObject; kid?: string } = {}): string {
-  const key = opts.key ?? (iss === "xyne-spaces" ? keys.spaces.privateKey : keys.runtime.privateKey);
-  const kid = opts.kid ?? (iss === "xyne-spaces" ? "spaces-1" : "runtime-1");
-  const now = Math.floor(Date.now() / 1000);
+/** A token of type `typ` for claw-auth, valid for a minute from `ageSeconds` ago. */
+function signToken(typ: string, kid: string, key: KeyObject, claims: object, ageSeconds = 0): string {
+  const iat = Math.floor(Date.now() / 1000) - ageSeconds;
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  const input = `${b64({ alg: "ES256", typ: "xyne-service+jwt", kid })}.${b64({ iss, aud: "xyne-claw-auth", htm: method, htu: path, iat: now, exp: now + 60, jti: randomUUID() })}`;
+  const input = `${b64({ alg: "ES256", typ, kid })}.${b64({ aud: "xyne-claw-auth", iat, exp: iat + 60, jti: randomUUID(), ...claims })}`;
   return `${input}.${cryptoSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
 }
 
+/** The runtime's service assertion for a GET of `path`. */
+const assertion = (path: string, key = keys.runtime.privateKey) => signToken("xyne-service+jwt", "runtime-1", key, { iss: "xyne-claw", htm: "GET", htu: path });
+
 /** A Claw session token as Spaces signs it. */
-function sessionToken(sid: string, key: KeyObject = keys.spaces.privateKey, ageSeconds = 0): string {
-  const now = Math.floor(Date.now() / 1000) - ageSeconds;
-  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  const input = `${b64({ alg: "ES256", typ: "xyne-claw-session+jwt", kid: "spaces-1" })}.${b64({ iss: "xyne-spaces", aud: "xyne-claw-auth", sub: "u", ws: "ws-1", sid, iat: now, exp: now + 60, jti: randomUUID() })}`;
-  return `${input}.${cryptoSign("sha256", Buffer.from(input), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
-}
+const sessionToken = (sid: string, key = keys.spaces.privateKey, ageSeconds = 0) =>
+  signToken("xyne-claw-session+jwt", "spaces-1", key, { iss: "xyne-spaces", sub: "u", ws: "ws-1", sid }, ageSeconds);
 
 vi.mock("../db.js", () => ({
   prisma: {
@@ -112,7 +109,7 @@ describe("createRequesterLimiter", () => {
     await startApp(3);
     const statuses: number[] = [];
     for (let i = 0; i < 20; i += 1) {
-      const res = await fetch(`${baseUrl}/ping`, { headers: { "x-service-assertion": assertion("xyne-claw", "GET", "/ping") } });
+      const res = await fetch(`${baseUrl}/ping`, { headers: { "x-service-assertion": assertion("/ping") } });
       statuses.push(res.status);
     }
     expect(statuses.every((s) => s === 200)).toBe(true);
@@ -123,8 +120,8 @@ describe("createRequesterLimiter", () => {
     const statuses: number[] = [];
     for (let i = 0; i < 4; i += 1) {
       const bad = i % 2 === 0
-        ? assertion("xyne-claw", "GET", "/ping", { key: keys.stranger.privateKey })
-        : assertion("xyne-claw", "GET", "/other");
+        ? assertion("/ping", keys.stranger.privateKey)
+        : assertion("/other");
       const res = await fetch(`${baseUrl}/ping`, { headers: { "x-service-assertion": bad } });
       statuses.push(res.status);
     }
@@ -267,20 +264,26 @@ describe("runCallLimiter", () => {
   });
 });
 
+/** Serves GET /ping behind `limiter`, signed in as the person x-person names; returns a call of theirs. */
+async function startPersonApp(limiter: express.RequestHandler, answer: (res: express.Response) => void) {
+  const { runAs } = await import("../acl/principal.js");
+  const app = express();
+  app.use((req, _res, next) => {
+    const userId = req.headers["x-person"] as string;
+    runAs({ kind: "user", userId, ids: [userId], orgId: "o" }, next);
+  });
+  app.get("/ping", limiter, (_req, res) => answer(res));
+  server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
+  return (person: string, signal?: AbortSignal) => fetch(url, { headers: { "x-person": person }, ...(signal ? { signal } : {}) });
+}
+
 describe("personLimiter", () => {
   it("counts each person on their own", async () => {
     const { personLimiter } = await import("./rate-limiters.js");
-    const { runAs } = await import("../acl/principal.js");
-    const app = express();
-    app.use((req, _res, next) => {
-      const userId = req.headers["x-person"] as string;
-      runAs({ kind: "user", userId, ids: [userId], orgId: "o" }, next);
-    });
-    app.get("/ping", personLimiter(2), (_req, res) => void res.json({ ok: true }));
-    server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const ask = async (person: string) =>
-      (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`, { headers: { "x-person": person } })).status;
+    const call = await startPersonApp(personLimiter(2), (res) => void res.json({ ok: true }));
+    const ask = async (person: string) => (await call(person)).status;
     expect([await ask("a"), await ask("a"), await ask("a"), await ask("b")]).toEqual([200, 200, 429, 200]);
   });
 });
@@ -288,18 +291,8 @@ describe("personLimiter", () => {
 describe("atOnceLimiter", () => {
   it("takes so many of a person's requests at a time, and the next once one has ended", async () => {
     const { atOnceLimiter } = await import("./rate-limiters.js");
-    const { runAs } = await import("../acl/principal.js");
     const open: express.Response[] = [];
-    const app = express();
-    app.use((req, _res, next) => {
-      const userId = req.headers["x-person"] as string;
-      runAs({ kind: "user", userId, ids: [userId], orgId: "o" }, next);
-    });
-    app.get("/ping", atOnceLimiter(2, "wait"), (_req, res) => void open.push(res));
-    server = createServer(app);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/ping`;
-    const ask = (person: string, signal?: AbortSignal) => fetch(url, { headers: { "x-person": person }, ...(signal ? { signal } : {}) });
+    const ask = await startPersonApp(atOnceLimiter(2, "wait"), (res) => void open.push(res));
     const client = new AbortController();
     const waiting: Promise<unknown>[] = [ask("a")];
     await vi.waitFor(() => expect(open).toHaveLength(1));
