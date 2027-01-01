@@ -21,6 +21,7 @@ export default [
           { name: "undici", message: SSRF_SAFE_FETCH_MESSAGE },
           { name: "node:http", importNames: ["request", "get"], message: SSRF_SAFE_FETCH_MESSAGE },
           { name: "node:https", importNames: ["request", "get"], message: SSRF_SAFE_FETCH_MESSAGE },
+          { name: "xyne-claw-shared", importNames: ["createUncheckedLogger", "logger"], message: "Use createLogger: it checks each value of a line." },
         ],
       }],
     },

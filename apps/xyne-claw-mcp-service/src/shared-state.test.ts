@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
+import { recordLog } from "xyne-claw-shared/log-lines.testkit";
 import { memoryClaimOnce, parseClose, redisOptionsFromEnv, redisSharedState } from "./shared-state.js";
 
 /** One Redis as several pods see it. */
@@ -71,18 +72,16 @@ describe("closes", () => {
 });
 
 it("logs the code of a Redis refusal, not its text", () => {
-  const written: string[] = [];
-  const { _stdout } = console as unknown as { _stdout: NodeJS.WriteStream };
-  const spy = vi.spyOn(_stdout, "write").mockImplementation((chunk) => (written.push(String(chunk)), true));
+  const { lines, stop } = recordLog();
   try {
     const commands = Object.assign(new EventEmitter(), { set: vi.fn(), get: vi.fn(), publish: vi.fn(), subscribe: vi.fn(), disconnect: vi.fn() });
     redisSharedState(commands as never, commands as never);
     commands.emit("error", Object.assign(new Error("WRONGPASS invalid username-password pair"), { name: "ReplyError" }));
   } finally {
-    spy.mockRestore();
+    stop();
   }
-  expect(written.join("")).toContain("[redis] commands: WRONGPASS");
-  expect(written.join("")).not.toContain("username");
+  expect(lines.join("")).toContain("[redis] commands: WRONGPASS");
+  expect(lines.join("")).not.toContain("username");
 });
 
 describe("redisOptionsFromEnv", () => {

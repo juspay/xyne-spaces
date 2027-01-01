@@ -51,7 +51,7 @@ const ALLOWED = new Set([
 ]);
 
 /** Functions whose result holds none of the text they are given. */
-const SAFE = new Set(["errorForLog", "replyForLog", "mimeForLog", "Boolean", "Number"]);
+const SAFE = new Set(["errorForLog", "replyForLog", "mimeForLog", "logReply", "logError", "Boolean", "Number"]);
 
 const isLogger = (node: ts.Expression): boolean =>
   ts.isIdentifier(node) ? /^(?:c?log|logger|console|logErr|sandboxLog)$/.test(node.text) : ts.isPropertyAccessExpression(node) && /^log(?:ger)?$/.test(node.name.text) && node.expression.getText() !== "Math";

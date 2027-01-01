@@ -8,10 +8,10 @@
 import { randomUUID } from "node:crypto";
 import { Redis, type RedisOptions } from "ioredis";
 import { redisConnectionOptions } from "@xyne/redis-iam";
-import { createCheckedLogger } from "xyne-claw-shared";
-import { logId, logMatch } from "xyne-claw-shared/log-values";
+import { createLogger } from "xyne-claw-shared";
+import { logError, logId, logMatch } from "xyne-claw-shared/log-values";
 
-const log = createCheckedLogger("mcp-shared-state");
+const log = createLogger("mcp-shared-state");
 
 const KEY_PREFIX = "claw-mcp:assertion:";
 const CLOSE_CHANNEL = "claw-mcp:close";
@@ -69,7 +69,7 @@ export const redisError = (err: unknown): unknown => (err instanceof Error && er
 /** What the login with an access token logs: it hands over whole sentences, an error's text in the second. */
 const iamLog = {
   info: () => log.info("[redis] auth: IAM access token (Valkey)"),
-  error: (text: string) => log.error`[redis] failed to fetch IAM access token: ${new Error(text)} ${logMatch(text, /no access token\b(?: after| or)?|invalid_grant|A (?:Forbidden|Not Found) error|Could not refresh access token/)}`,
+  error: (text: string) => log.error`[redis] failed to fetch IAM access token: ${logError(text)} ${logMatch(text, /no access token\b(?: after| or)?|invalid_grant|A (?:Forbidden|Not Found) error|Could not refresh access token/)}`,
 };
 
 /** The connection settings, as the other claw services name them; null without REDIS_HOST. */

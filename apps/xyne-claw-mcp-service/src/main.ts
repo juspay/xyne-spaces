@@ -23,7 +23,7 @@
  *                               not passed to MCP servers)
  *   PUBLIC_SPACES_URL           public Spaces URL for links in Spaces tool output
  */
-import { createCheckedLogger } from "xyne-claw-shared";
+import { createLogger } from "xyne-claw-shared";
 import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { callEnv } from "xyne-claw-shared/mcp/call-env";
 import { SPACES_HOST_RELAY_PATH, SPACES_HOST_TOKEN_HEADER } from "xyne-claw-shared/mcp/protocol";
@@ -40,7 +40,7 @@ import { checkChildSandbox, readerSandboxFailure, sandboxedReader } from "./chil
 import { childBaseEnv } from "./child-env.js";
 import { sharedStateFromEnv } from "./shared-state.js";
 
-const log = createCheckedLogger("mcp-service");
+const log = createLogger("mcp-service");
 
 // Identify this process in structured logs (overridden by deployment env).
 process.env["SERVICE_NAME"] ||= "xyne-claw-mcp-service";

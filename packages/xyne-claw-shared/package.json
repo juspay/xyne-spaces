@@ -20,6 +20,7 @@
     "./task-command-names": "./src/task-command-names.ts",
     "./log-fields": "./src/log-fields.ts",
     "./log-values": "./src/log-values.ts",
+    "./log-lines.testkit": "./src/log-lines.testkit.ts",
     "./text-clean": "./src/text-clean.ts",
     "./text-refs": "./src/text-refs.ts",
     "./upload-limits": "./src/upload-limits.ts"

@@ -1,30 +1,16 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import winston from "winston";
 import { type CheckedLogger, createCheckedLogger } from "./checked-logger.js";
-import { logId, logMatch } from "./log-values.js";
-import { createLogger, logger, withLogContext } from "./logger.js";
+import { recordLog } from "./log-lines.testkit.js";
+import { logError, logFixed, logId, logMatch, logReply } from "./log-values.js";
+import { createLogger, withLogContext } from "./logger.js";
 
-const lines: string[] = [];
-const transport = new winston.transports.Stream({
-  stream: new Writable({
-    write(chunk, _encoding, done) {
-      lines.push(String(chunk));
-      done();
-    },
-  }),
-});
 const log = createCheckedLogger("test", "trace-1");
-/** The last line's text, between its component and its fields. */
-const text = () => /\[test\] (.*?)(?: \{.*)?\n$/s.exec(lines.at(-1)!)![1];
-const fields = () => JSON.parse(lines.at(-1)!.replace(/^[^{]*/, "")) as Record<string, unknown>;
-
-beforeEach(() => {
-  lines.length = 0;
-  logger.add(transport);
-});
-afterEach(() => void logger.remove(transport));
+let seen: ReturnType<typeof recordLog>;
+const text = () => seen.text();
+const fields = () => seen.fields();
+beforeEach(() => void (seen = recordLog()));
+afterEach(() => seen.stop());
 
 const cuid = `c${"m1b2".repeat(6)}`;
 const uuid = randomUUID();
@@ -72,6 +58,11 @@ describe("a value in a line", () => {
     ["marked list of 21", logId([...twenty, 20]), `${twenty.join(", ")} and 1 more`],
     ["known words of a text", logMatch("bwrap: not  allowed here", /not\s+allowed/), "not-allowed"],
     ["text without known words", logMatch("a sentence", /not allowed/), "10 chars"],
+    ["fixed words", logFixed(twenty.length > 1 ? "more than one" : "one"), "more than one"],
+    ["reply with a code", logReply('{"error":{"code":"rate_limit_exceeded","message":"a sentence"}}'), "rate_limit_exceeded"],
+    ["reply without a code", logReply("a sentence"), "10 chars"],
+    ["text of an error", logError("HTTP 503: a sentence"), "503"],
+    ["text of an error without a code", logError("a sentence"), "10 chars"],
   ])("%s", (_name, value, printed) => {
     log.info`got ${value} here`;
     expect(text()).toBe(`got ${printed} here`);
@@ -83,7 +74,7 @@ describe("a value in a line", () => {
     log.error`failed: ${new Error("a sentence")}`;
     expect(text()).toMatch(/^failed: Error 10 chars at checked-logger\.test\.ts:\d+$/);
     log.error("failed", { error: new Error("a sentence") });
-    expect(lines.join("")).not.toContain("a sentence");
+    expect(seen.lines.join("")).not.toContain("a sentence");
   });
 
   it("a marked value is checked in a template string too", () => {
@@ -107,8 +98,8 @@ it("keeps the line's own fields and masks a marked token", () => {
   const token = `gh${"p"}_${randomBytes(18).toString("hex")}`;
   withLogContext({ sessionId: "s-1" }, () => log.warn`got ${logId(token)}`);
   expect(fields()).toMatchObject({ traceId: "trace-1", sessionId: "s-1" });
-  expect(lines[0]).toContain("warn");
-  expect(lines[0]).not.toContain(token);
+  expect(seen.lines[0]).toContain("warn");
+  expect(seen.lines[0]).not.toContain(token);
 });
 
 it("a child adds its fields, checked, to each line", () => {
@@ -129,26 +120,22 @@ it("reads no value when the level is off", () => {
   log.debug`got ${value}`;
   log.debug("got", { value });
   expect(read).not.toHaveBeenCalled();
-  expect(lines).toEqual([]);
+  expect(seen.lines).toEqual([]);
 });
 
 it("writes each level at its own", () => {
-  const { level } = logger;
-  logger.level = "debug";
-  try {
-    for (const name of ["error", "warn", "info", "debug"] as const) {
-      expect(log.isLevelEnabled(name)).toBe(true);
-      log[name]`a line`;
-      expect(lines.at(-1)).toContain(name);
-    }
-  } finally {
-    logger.level = level;
+  seen.stop();
+  seen = recordLog("debug");
+  for (const name of ["error", "warn", "info", "debug"] as const) {
+    expect(log.isLevelEnabled(name)).toBe(true);
+    log[name]`a line`;
+    expect(seen.lines.at(-1)).toContain(name);
   }
 });
 
 it("prints its component and trace id if they have the shape of an id", () => {
   createCheckedLogger("other", "two words").info("a line");
-  expect(lines[0]).toContain("[other] a line");
+  expect(seen.lines[0]).toContain("[other] a line");
   expect(fields()["traceId"]).toBe("9 chars");
 });
 
@@ -160,9 +147,9 @@ it("keeps the fields beside a text with a percent sign", () => {
 
 it("a field can't take the name of one of the line's own, nor a name that isn't one", () => {
   log.info("a line", { message: logId("m"), level: 1, component: logId("c"), "two words": 2 });
-  expect(lines[0]).toContain("[test] a line");
+  expect(seen.lines[0]).toContain("[test] a line");
   expect(fields()).toMatchObject({ message_: "m", level_: 1, component_: "c", field4: 2 });
-  expect(lines[0]).not.toContain("two words");
+  expect(seen.lines[0]).not.toContain("two words");
 });
 
 it("prints a template with an escape that has no meaning as written", () => {
@@ -215,6 +202,13 @@ export function checkedCalls(words: string, count: number, either: "a" | "b", an
   log.info("a fixed text", new Error());
   // @ts-expect-error a third argument
   log.info("a fixed text", { count }, count);
+  log.info`${logFixed(count > 1 ? "many" : "one")} ${logFixed(either)}`;
+  // @ts-expect-error a text that isn't fixed
+  logFixed(words);
+  // @ts-expect-error a template, which is for a line
+  logFixed`a ${words}`;
+  // @ts-expect-error a value of any type
+  logFixed(anything);
   // @ts-expect-error a logger that doesn't check
   const other: CheckedLogger = createLogger("other");
   other.info("a fixed text");

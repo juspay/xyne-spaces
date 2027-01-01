@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_SERVERS,
-  checkLaunch,
+  checkLaunch as check,
   checkLaunchAddresses,
   findInstalledUvx,
   INSTALLED_NPX_SPECS,
   INSTALLED_UVX,
+  LAUNCH_REFUSAL,
   npxPackageName,
   policyFromEnv,
 } from "xyne-claw-mcp-common/launch-policy";
@@ -13,6 +14,13 @@ import { BUILTIN_SERVER_CMD } from "xyne-claw-shared/mcp/protocol";
 import { builtinServerPath } from "./servers/index.js";
 
 const policy = policyFromEnv({});
+
+/** checkLaunch, whose refusals all have words for the log. */
+const checkLaunch: typeof check = (...launch) => {
+  const refused = check(...launch);
+  if (refused) expect(refused).toMatch(LAUNCH_REFUSAL);
+  return refused;
+};
 
 describe("launch policy", () => {
   it("allows our builtin servers by name only", () => {
@@ -126,6 +134,48 @@ describe("launch policy", () => {
     expect(await checkLaunchAddresses(http, listed, resolveTo("10.1.2.3"))).toBeNull();
     const stdio = { transport: "stdio" as const, cmd: BUILTIN_SERVER_CMD, args: ["google-server"], env: {} };
     expect(await checkLaunchAddresses(stdio, policy, resolveTo("10.1.2.3"))).toBeNull();
+  });
+
+  it("has words for the log in every refusal, without the launch's own values", async () => {
+    const stdio = (cmd: string, args: string[] = [], env: Record<string, string> = {}, files?: Record<string, string>) => ({ transport: "stdio" as const, cmd, args, env, ...(files ? { files } : {}) });
+    const http = (url: string) => ({ transport: "http" as const, url, headers: {} });
+    const mongo = (address: string) => stdio("npx", ["-y", "mongodb-mcp-server@1.12.0", "--connectionString", address]);
+    const words = (refused: string | null) => LAUNCH_REFUSAL.exec(refused ?? "")?.[0];
+    const onlyListed = policyFromEnv({ MCP_HTTP_ONLY_LISTED: "true" });
+    for (const [launch, said, by = policy] of [
+      [http("zebra"), "invalid URL"],
+      [http("ftp://zebra.example"), "only http"],
+      [http("http://zebra.example"), "only https"],
+      [http("https://zebra.example"), "not allowed", onlyListed],
+      [http("https://10.1.2.3"), "internal host"],
+      [stdio("zebra"), "not allowed"],
+      [stdio("npx"), "expected"],
+      [stdio("npx", ["-y"]), "missing package"],
+      [stdio("npx", ["-y", "zebra"]), "not installed"],
+      [stdio("uvx"), "expected"],
+      [stdio("uvx", ["zebra"]), "not installed"],
+      [stdio("github-mcp-server", ["zebra"]), "expected"],
+      [stdio("github-mcp-server", ["stdio", "--zebra"]), "not allowed"],
+      [stdio(BUILTIN_SERVER_CMD), "expected"],
+      [stdio(BUILTIN_SERVER_CMD, ["zebra"]), "unknown server"],
+      [stdio("npx", [], { NODE_ZEBRA: "x" }), "not be set"],
+      [stdio("npx", [], {}, { "zebra?": "x" }), "bad name"],
+      [stdio("npx", [], {}, { zebra: "x".repeat(70_000) }), "too large"],
+      [stdio("npx", [], { A: "http://zebra.example" }), "only https"],
+      [stdio("npx", [], { A: "https://zebra\u0007.example" }), "control characters"],
+      [stdio("npx", [], { CLICKHOUSE_HOST: "zebra.example", CLICKHOUSE_SECURE: "no" }), "only over TLS"],
+      [stdio("npx", [], { GRAFANA_URL: "https://zebra:x@zebra.example" }), "not a plain host"],
+      [stdio("npx", [], { GRAFANA_URL: "https://10.1.2.3" }), "internal host"],
+      [mongo("zebra"), "starts with mongodb"],
+      [mongo("mongodb://a@b@zebra.example"), "has one"],
+      [mongo("mongodb://zebra.example/?proxyHost=x"), "may not set"],
+      [mongo("mongodb://zebra.example"), "must ask for TLS"],
+      [mongo("mongodb+srv://zebra.example/?tlsInsecure=true"), "may not set"],
+    ] as const) expect(words(check(launch, by)), JSON.stringify(launch).slice(0, 120)).toBe(said);
+    const resolved = (addresses: string[], url = "https://zebra.example") => checkLaunchAddresses(http(url), policy, async () => addresses);
+    expect(words(await resolved(["10.1.2.3"]))).toBe("internal address");
+    expect(words(await resolved([]))).toBe("cannot resolve");
+    expect(words(await resolved([], "zebra"))).toBe("invalid URL");
   });
 
   it("never runs mcp itself as the uvx program", () => {

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { logger } from "xyne-claw-shared";
+import { recordLog } from "xyne-claw-shared/log-lines.testkit";
 import type { SharedState } from "./shared-state.js";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
@@ -367,11 +368,7 @@ describe("xyne-claw-mcp service", () => {
   });
 
   it("leaves the credential's value out of an error, and what a server wrote out of the log", async () => {
-    const written: string[] = [];
-    const { level } = logger;
-    // Where the logger's console transport writes.
-    const { _stdout, _stderr } = console as unknown as Record<"_stdout" | "_stderr", NodeJS.WriteStream>;
-    const spies = [_stdout, _stderr].map((s) => vi.spyOn(s, "write").mockImplementation((chunk) => (written.push(String(chunk)), true)));
+    const { lines: written, stop } = recordLog();
     try {
       const token = randomUUID();
       const d = MCP_SERVICE_PATHS.dispatch;
@@ -400,8 +397,7 @@ describe("xyne-claw-mcp service", () => {
       await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
       expect(written.join("")).not.toContain(token);
     } finally {
-      logger.level = level;
-      for (const s of spies) s.mockRestore();
+      stop();
     }
   });
 

@@ -14,7 +14,7 @@ import { sandboxed } from "./child-sandbox.js";
 import { resolveStdioCommand } from "./installed.js";
 import { numberSetting } from "./number-setting.js";
 import { Places, type Place } from "./places.js";
-import { createCheckedLogger } from "xyne-claw-shared";
+import { createLogger } from "xyne-claw-shared";
 import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { BUNDLED, builtinServerPath } from "./servers/index.js";
 import { policyFromEnv } from "xyne-claw-mcp-common/launch-policy";
@@ -27,7 +27,7 @@ import {
   MCP_REQUEST_TIMEOUT_MS,
   type EvictRequest, type LaunchSpec, type SessionTarget, type ToolDescriptor } from "xyne-claw-shared/mcp/protocol";
 
-const log = createCheckedLogger("mcp-pool");
+const log = createLogger("mcp-pool");
 
 /**
  * No-op validator for MCP tool output schemas. Client.listTools() compiles a
@@ -136,7 +136,7 @@ const CUT = "The connection was closed while its server was starting. Try again.
 const MAX_LINE = 65_536;
 
 /** Error codes of node, npm and the system. */
-const STDERR_CODE = /\b(?:ERR_[A-Z_]{1,40}|MODULE_NOT_FOUND|E(?:NOENT|ACCES|PERM|NOMEM|ADDRINUSE|CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|AI_AGAIN))\b/;
+const STDERR_CODE = /\b(?:ERR_[A-Z_]{1,40}|MODULE_NOT_FOUND|E(?:NOENT|ACCES|PERM|NOMEM|NOSPC|PIPE|ADDRINUSE|CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|AI_AGAIN))\b/;
 
 /** That a server wrote to its stderr, with each line's length and the first error code in it, into this service's debug log: the text may hold what its tools read. */
 function logStderr(stream: Stream | null, key: string, owner: string): void {

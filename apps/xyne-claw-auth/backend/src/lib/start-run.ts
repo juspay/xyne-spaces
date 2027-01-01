@@ -1,4 +1,5 @@
 import { errorForLog } from "xyne-claw-shared/log-fields";
+import { logId } from "xyne-claw-shared/log-values";
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { randomUUID } from "crypto";
@@ -586,8 +587,8 @@ export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
   const preparation = await prepare(input);
   if (!preparation.ok) {
-    // The caller's own values: an id prints as it is, anything else as its length.
-    const [session, agent, conversation] = ["sessionId", "agentSlug", "conversationId"].map((name) => (input.body[name] ? errorForLog(String(input.body[name])) : "none"));
+    // The caller's own values.
+    const [session, agent, conversation] = ["sessionId", "agentSlug", "conversationId"].map((name) => (input.body[name] ? logId(String(input.body[name])) : "none"));
     log.warn(`[run] refused session=${session} agent=${agent} conv=${conversation} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
   }
   return preparation;

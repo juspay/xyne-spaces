@@ -1,27 +1,35 @@
-import { forLog, idText } from "./log-values.js";
+import { forLog, logId } from "./log-values.js";
 import { createLogger, type Logger } from "./logger.js";
 
 /**
- * A logger that gets each value of a line by itself and prints it through forLog (log-values.ts):
+ * The package's createLogger: it gets each value of a line by itself and prints it through forLog (log-values.ts).
  *
  *   log.info`uploaded ${fileName} for ${logId(slug)}`                    →  uploaded 14 chars for my-agent
  *   log.warn("upload failed", { error, runId, tool: logId(tool) })
  *   log.child({ runId, error }).warn`upload failed after ${ms} ms`
  *
- * A plain call takes only a text without values. The types can't tell an outside value that was cast to
- * a few fixed words from such a text, nor refuse this logger where an interface has `info(text: string)`
- * as a method. A field of the log context (withLogContext) goes before a line's field of the same name.
+ * - A plain call takes only a text without values.
+ * - The types can't tell an outside value cast to a few fixed words from such a text.
+ * - An interface with `info(text: string)` as a method accepts this logger; one with it as a property doesn't.
+ * - A field of the log context (withLogContext) goes before a line's field of the same name.
  */
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
+/** Whether a text type is wider than a few fixed words: then no key of a record of it is required. */
+type IsOpen<T extends string> = {} extends Record<T, 1> ? true : false;
 type Hint = "Text with values: write log.info`...${value}`, without parentheses";
 
 /** The strings of a tagged template, or a text known when the code is compiled. */
-type LogText<T> = IsAny<T> extends true ? never : T extends TemplateStringsArray ? T : T extends string ? ({} extends Record<T, 1> ? Hint : T) : Hint;
+export type LogText<T> =
+  IsAny<T> extends true ? never
+  : T extends TemplateStringsArray ? T
+  : T extends string ? (IsOpen<T> extends true ? Hint : T)
+  : Hint;
 
 /** Fields of a line, each printed as a value in a template. */
-export type LogFields = Readonly<Record<string, unknown>>;
+type LogFields = Readonly<Record<string, unknown>>;
 
+/** One level of the logger; also the type of a log function that is handed over. */
 export type CheckedLog = <const T>(text: LogText<T>, ...values: T extends TemplateStringsArray ? unknown[] : [fields?: LogFields]) => void;
 
 type Level = "error" | "warn" | "info" | "debug";
@@ -68,9 +76,9 @@ function checked(target: Logger): CheckedLogger {
     (text: unknown, ...values: unknown[]): void => {
       try {
         if (!target.isLevelEnabled(level)) return;
-        if (typeof text !== "string") target[level](lineOf(text as TemplateStringsArray, values));
-        // In a child: winston leaves out the fields of a line whose text has a "%d" or the like.
-        else (values[0] ? target.child(fieldsForLog(values[0])) : target)[level](text);
+        // One object, so that winston doesn't read a "%d" in the text as a place for a field.
+        if (typeof text === "string") target.log({ ...fieldsForLog(values[0]), level, message: text });
+        else target.log({ level, message: lineOf(text as TemplateStringsArray, values) });
       } catch {
         // A line that can't be written doesn't stop the code that logs it.
       }
@@ -88,5 +96,5 @@ function checked(target: Logger): CheckedLogger {
 
 /** Like createLogger, for lines whose values are checked. */
 export function createCheckedLogger(component: string, traceId?: string): CheckedLogger {
-  return checked(createLogger(idText(component), traceId && idText(traceId)));
+  return checked(createLogger(String(logId(component)), traceId && String(logId(traceId))));
 }

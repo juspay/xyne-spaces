@@ -1,8 +1,8 @@
 /** The places for stdio servers in one process: each holds one from before its start until its process is gone. */
-import { createCheckedLogger } from "xyne-claw-shared";
+import { createLogger } from "xyne-claw-shared";
 import { logId } from "xyne-claw-shared/log-values";
 
-const log = createCheckedLogger("mcp-pool");
+const log = createLogger("mcp-pool");
 
 /** How long a new server waits for a place. */
 const PLACE_WAIT_MS = 5_000;

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
-import { logger } from "xyne-claw-shared";
+import { recordLog } from "xyne-claw-shared/log-lines.testkit";
 import { bodyHash, MCP_SERVICE_PATHS } from "xyne-claw-shared/mcp/protocol";
 import { STATIC_ADAPTERS } from "xyne-claw-shared/mcp/connectors/static-adapters";
 
@@ -295,22 +295,17 @@ it("frees the place of a server that doesn't start", async () => {
 
 it("logs that a server wrote to its stderr with the line's length, not its text", async () => {
   const token = randomUUID();
-  const written: string[] = [];
-  const { _stdout } = console as unknown as { _stdout: NodeJS.WriteStream };
-  const spy = vi.spyOn(_stdout, "write").mockImplementation((chunk) => (written.push(String(chunk)), true));
-  const { level } = logger;
-  logger.level = "debug";
+  const { lines, stop } = recordLog("debug");
   try {
     const launch = { transport: "stdio" as const, cmd: process.execPath, args: ["-e", `process.stderr.write("start " + "${token}".repeat(120)); setTimeout(() => process.stderr.write(" end\\n"), 200)`], env: {} };
     await expect(poolCallTool({ key: "long", serverType: "slow", fingerprint: "f", launch }, "data-plane", "wait", {})).rejects.toThrow();
-    await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
+    await vi.waitFor(() => expect(lines.join("")).toContain("stderr"));
   } finally {
-    logger.level = level;
-    spy.mockRestore();
+    stop();
   }
-  const line = written.find((text) => text.includes("stderr"))!;
+  const line = lines.find((text) => text.includes("stderr"))!;
   expect(line).toContain("long of data-plane stderr: 4330 chars");
-  expect(written.join("")).not.toContain(token.slice(0, 13));
+  expect(lines.join("")).not.toContain(token.slice(0, 13));
 });
 
 it("takes 32 when MCP_MAX_SESSIONS is empty, and only a positive whole number", async () => {

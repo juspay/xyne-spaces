@@ -14,10 +14,10 @@
 import { createHash } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { errMsg } from "xyne-claw-shared/mcp/errors";
-import { createCheckedLogger } from "xyne-claw-shared";
+import { createLogger } from "xyne-claw-shared";
 import { logId, logMatch } from "xyne-claw-shared/log-values";
 import { SERVICE_ASSERTION_HEADER, type AssertionError, type AssertionVerifier, type CheckedAssertion } from "./auth.js";
-import { checkLaunch, checkLaunchAddresses, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
+import { checkLaunch, checkLaunchAddresses, LAUNCH_REFUSAL, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import {
   poolCallTool,
   poolEvict,
@@ -55,7 +55,7 @@ import {
   type SpacesDispatchReply,
 } from "xyne-claw-shared/mcp/protocol";
 
-const log = createCheckedLogger("mcp-service");
+const log = createLogger("mcp-service");
 
 type RawRequest = Request & { assertion?: CheckedAssertion; caller?: string };
 
@@ -215,9 +215,6 @@ function errorKind(err: unknown): string[] {
   return [err.name, ...codes.map(String)];
 }
 
-/** Why checkLaunch or checkLaunchAddresses refused a launch, without the launch's own values. */
-const REFUSAL = /invalid URL|only https?|internal (?:host|address)|cannot resolve|bad name|too large|not (?:be set|a plain host|installed|allowed)|expected(?= (?:-y|\[|exactly|stdio))|missing package|unknown server|only over TLS|has one(?= @)|must ask for TLS|may not set|starts with mongodb|control characters/;
-
 /** Our own routes by name; another path is a caller's text. */
 const pathForLog = (path: string) => (Object.values<string>(MCP_SERVICE_PATHS).includes(path) ? logId(path) : path);
 
@@ -246,7 +243,7 @@ async function launchRefused(res: Response, req: Request, target: SessionTarget,
   const refused = check(target.launch, policy) ?? (await checkLaunchAddresses(target.launch, policy));
   if (!refused) return false;
   const reason = hide(refused);
-  log.warn`[mcp-service] refused launch for ${logId(target.serverType)} from ${logId((req as RawRequest).caller)}: ${logMatch(refused, /^[\w-]+/)} ${logMatch(refused, REFUSAL)}`;
+  log.warn`[mcp-service] refused launch for ${logId(target.serverType)} from ${logId((req as RawRequest).caller)}: ${logMatch(refused, /^[\w-]+/)} ${logMatch(refused, LAUNCH_REFUSAL)}`;
   send(res, 403, { ok: false, code: "launch-not-allowed", error: `launch not allowed: ${reason}` });
   return true;
 }

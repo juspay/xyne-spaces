@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+const warn = vi.hoisted(() => vi.fn());
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+  createLogger: () => ({ error: vi.fn(), warn, info: vi.fn() }),
 }));
 
 vi.mock("../config.js", () => ({
@@ -38,6 +39,11 @@ describe("startRun validation failures", () => {
       code: "task-required",
       error: "task is required and must be a non-empty string",
     });
+  });
+
+  it("logs a refused start with its ids, and the length of what isn't one", async () => {
+    await startRun(input({ userId: "u1", sessionId: "chat:s1/2", agentSlug: "two words" }));
+    expect(warn).toHaveBeenLastCalledWith("[run] refused session=chat:s1/2 agent=9 chars conv=none status=400: task-required");
   });
 
   it("returns ok:false with today's 400 for a blank task", async () => {
