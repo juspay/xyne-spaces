@@ -67,30 +67,25 @@ RUN pnpm --filter @xyne/litellm-client run build && \
     pnpm --filter @xyne/redis-iam run build && \
     pnpm --filter @xyne/icons run build && \
     pnpm --filter @xyne/brain-core run build && \
-    pnpm --filter xyne-claw-shared run build:reader && \
     pnpm --filter xyne-claw run typecheck
 
-# The tree the service runs from: production dependencies (tsx starts it), the built workspace
-# packages and the sources tsx reads. Tests, compiler and scripts/ stay in the builder.
-FROM builder AS runtime-tree
-WORKDIR /repo
-RUN rm -rf node_modules packages/*/node_modules apps/xyne-claw/node_modules \
-    && CI=true pnpm install --frozen-lockfile --prod --ignore-scripts --filter xyne-claw... \
-    && find apps packages -path '*/node_modules' -prune -o -type f -name '*.test.ts' -exec rm {} + \
-    && rm -rf apps/xyne-claw/scripts packages/*/test packages/*/eslint* .npmrc patches pnpm-lock.yaml pnpm-workspace.yaml \
-    && mkdir /empty
+# The tree the service runs from: the bundle (scripts/build.mjs) and the skill folders it reads. The
+# layout is the repo's.
+RUN pnpm --filter xyne-claw run build \
+    && mkdir -p /out/apps/xyne-claw /empty \
+    && cp -r apps/xyne-claw/dist apps/xyne-claw/skills apps/xyne-claw/*-skills /out/apps/xyne-claw/
 
 # Production image: Node, the service and nothing else (no shell, no package manager).
 FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runner
 
 # Owned by root: the service only reads it, and writes under data/ and /repos.
-COPY --from=runtime-tree /repo /repo
+COPY --from=builder /out /repo
 # After the copy: the base image's user would own a folder made here.
 WORKDIR /repo/apps/xyne-claw
 # Each folder by itself: a copy of a tree would give its parent folders to that user as well.
-COPY --from=runtime-tree --chown=1001:1001 /empty/ /repos/
-COPY --from=runtime-tree --chown=1001:1001 /empty/ /home/claw/
-COPY --from=runtime-tree --chown=1001:1001 /empty/ /repo/apps/xyne-claw/data/
+COPY --from=builder --chown=1001:1001 /empty/ /repos/
+COPY --from=builder --chown=1001:1001 /empty/ /home/claw/
+COPY --from=builder --chown=1001:1001 /empty/ /repo/apps/xyne-claw/data/
 
 # The uid prod's securityContext also sets. `node` is on the PATH for deployments that name it.
 USER 1001:1001
@@ -103,6 +98,6 @@ EXPOSE 3002
 
 # Every module loads in this image, as its own user: without settings, the service asks for them and
 # exits with status 1. Its folders belong to root, except the three it writes to.
-RUN ["node", "-e", "const r = require('child_process').spawnSync('node', ['--import', 'tsx/esm', 'src/main.ts'], { encoding: 'utf8', timeout: 120000 }); const out = r.stdout + r.stderr; if (r.status !== 1 || !out.includes('Refusing to boot')) { console.error(out, 'start check: exit status', r.status, r.signal); process.exit(1); } const fs = require('fs'); for (const d of ['/repo', '/repo/apps', '/repo/apps/xyne-claw', '/repo/apps/xyne-claw/src']) if (fs.statSync(d).uid !== 0) { console.error(d, 'is not owned by root'); process.exit(1); } for (const d of ['/repos', '/home/claw', '/repo/apps/xyne-claw/data']) fs.accessSync(d, fs.constants.W_OK); for (const f of fs.readdirSync('/tmp')) fs.rmSync('/tmp/' + f, { recursive: true, force: true });"]
+RUN ["node", "-e", "const r = require('child_process').spawnSync('node', ['dist/main.mjs'], { encoding: 'utf8', timeout: 120000 }); const out = r.stdout + r.stderr; if (r.status !== 1 || !out.includes('Refusing to boot')) { console.error(out, 'start check: exit status', r.status, r.signal); process.exit(1); } const fs = require('fs'); for (const d of ['/repo', '/repo/apps', '/repo/apps/xyne-claw', '/repo/apps/xyne-claw/dist']) if (fs.statSync(d).uid !== 0) { console.error(d, 'is not owned by root'); process.exit(1); } for (const d of ['/repos', '/home/claw', '/repo/apps/xyne-claw/data']) fs.accessSync(d, fs.constants.W_OK);"]
 
-CMD ["--import", "tsx/esm", "src/main.ts"]
+CMD ["dist/main.mjs"]

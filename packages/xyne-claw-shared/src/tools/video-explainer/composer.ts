@@ -134,8 +134,10 @@ let mermaidBundle: Buffer | null | undefined;
 function mermaidRuntime(): Buffer | null {
   if (mermaidBundle !== undefined) return mermaidBundle;
   try {
-    const require = createRequire(import.meta.url);
-    mermaidBundle = readFileSync(require.resolve("mermaid/dist/mermaid.min.js"));
+    // The runtime's bundle has it next to this code (apps/xyne-claw/scripts/build.mjs).
+    mermaidBundle = readFileSync(
+      process.env.XYNE_BUNDLED === "1" ? new URL("./mermaid.min.js", import.meta.url) : createRequire(import.meta.url).resolve("mermaid/dist/mermaid.min.js"),
+    );
   } catch {
     mermaidBundle = null;
   }
