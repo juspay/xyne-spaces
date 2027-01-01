@@ -33,16 +33,18 @@ const signedJson = jsonUpTo("50mb");
 /** From a caller nothing on the request names yet: a Slack event, a sign-in. */
 const otherJson = jsonUpTo("1mb");
 
+function jsonBody(req: Request, res: Response, next: NextFunction): void {
+  if (signedCaller(req)) return signedJson(req, res, next);
+  otherJson(req, res, (err?: unknown) => {
+    // The answer to a page whose session ran out: it renews the session and sends again.
+    if ((err as { type?: unknown } | undefined)?.type === "entity.too.large") res.status(401).json({ success: false, error: "Authentication required" });
+    else next(err);
+  });
+}
+
 export function installParsers(app: Express): void {
   app.use(STORAGE_PATH, storageBodyGuard);
-  app.use(BASE, (req, res, next) => {
-    if (signedCaller(req)) return signedJson(req, res, next);
-    otherJson(req, res, (err?: unknown) => {
-      // The answer to a page whose session ran out: it renews the session and sends again.
-      if ((err as { type?: unknown } | undefined)?.type === "entity.too.large") res.status(401).json({ success: false, error: "Authentication required" });
-      else next(err);
-    });
-  });
+  app.use(BASE, jsonBody);
   // Slack slash commands POST application/x-www-form-urlencoded; the signature
   // is computed over the raw form body, so capture it the same way.
   app.use(BASE, express.urlencoded({
