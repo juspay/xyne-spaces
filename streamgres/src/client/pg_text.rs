@@ -62,7 +62,8 @@ fn clock(micros: u64) -> String {
     out
 }
 
-/// An `interval`: microseconds, days and months.
+/// An `interval`: microseconds, days and months. A positive field right
+/// after a negative one carries a `+`, as Postgres writes it.
 fn interval(bytes: &[u8]) -> Option<String> {
     if bytes.len() != 16 {
         return None;
@@ -73,17 +74,19 @@ fn interval(bytes: &[u8]) -> Option<String> {
     let years = months / 12;
     let months = months % 12;
     let mut parts: Vec<String> = Vec::new();
+    let mut after_negative = false;
     for (count, unit) in [(years, "year"), (months, "mon"), (days, "day")] {
         if count != 0 {
+            let sign = if after_negative && count > 0 { "+" } else { "" };
             let plural = if count == 1 { "" } else { "s" };
-            parts.push(format!("{count} {unit}{plural}"));
+            parts.push(format!("{sign}{count} {unit}{plural}"));
+            after_negative = count < 0;
         }
     }
-    let earlier_negative = years < 0 || months < 0 || days < 0;
     if micros != 0 || parts.is_empty() {
         let sign = if micros < 0 {
             "-"
-        } else if earlier_negative {
+        } else if after_negative {
             "+"
         } else {
             ""
@@ -200,17 +203,10 @@ pub(crate) fn hstore(bytes: &[u8]) -> Option<String> {
     (at == bytes.len()).then(|| pairs.join(", "))
 }
 
-/// An `hstore` key or value as its output writes it: bare unless it holds
-/// whitespace, a comma, a quote or a backslash, in which case it is
-/// double-quoted with `"` and `\` escaped.
+/// An `hstore` key or value as its output writes it: always double-quoted,
+/// with `"` and `\` escaped. Only a NULL value is bare, which is what tells
+/// it from the text `NULL`.
 fn hstore_token(text: &str) -> String {
-    let needs_quotes = text.is_empty()
-        || text
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, ',' | '"' | '\\' | '='));
-    if !needs_quotes {
-        return text.to_owned();
-    }
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for character in text.chars() {
@@ -272,7 +268,8 @@ mod tests {
     }
 
     /// An `hstore` is recognized by its count-prefixed layout and written
-    /// as Postgres writes it, quoting only where output needs it. Bytes
+    /// as Postgres writes it, every key and value quoted, so the text
+    /// `NULL` is not taken for a NULL value. Bytes
     /// that are not exactly that shape render nothing, so no other raw type
     /// is misread as a map.
     #[test]
@@ -299,11 +296,19 @@ mod tests {
         };
         assert_eq!(
             hstore(&map(&[("foo", Some("bar"))])).as_deref(),
-            Some("foo=>bar")
+            Some("\"foo\"=>\"bar\"")
         );
         assert_eq!(
             hstore(&map(&[("a", Some("1")), ("c", Some("x y")), ("d", None)])).as_deref(),
-            Some("a=>1, c=>\"x y\", d=>NULL")
+            Some("\"a\"=>\"1\", \"c\"=>\"x y\", \"d\"=>NULL")
+        );
+        assert_eq!(
+            hstore(&map(&[("a", Some("NULL")), ("b", None)])).as_deref(),
+            Some("\"a\"=>\"NULL\", \"b\"=>NULL")
+        );
+        assert_eq!(
+            hstore(&map(&[("a\"b", Some("c\\d"))])).as_deref(),
+            Some("\"a\\\"b\"=>\"c\\\\d\"")
         );
         // Not that layout: a UUID and a zeroed point must not become maps.
         assert_eq!(hstore(&[0u8; 16]), None);
@@ -328,6 +333,11 @@ mod tests {
         assert_eq!(
             text(7_200_000_000, -1, 0).as_deref(),
             Some("-1 days +02:00:00")
+        );
+        assert_eq!(text(0, 2, -12).as_deref(), Some("-1 years +2 days"));
+        assert_eq!(
+            text(7_200_000_000, 1, -1).as_deref(),
+            Some("-1 mons +1 day 02:00:00")
         );
         assert_eq!(text(-1_500_000, 0, 0).as_deref(), Some("-00:00:01.5"));
         assert_eq!(text(90_000_000_000, 0, 0).as_deref(), Some("25:00:00"));

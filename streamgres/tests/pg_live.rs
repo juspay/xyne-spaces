@@ -2620,7 +2620,7 @@ fn every_type_reads_the_same_from_a_snapshot_and_the_feed() {
         };
         assert_eq!(
             hstore.client_text.as_deref(),
-            Some("foo=>bar"),
+            Some("\"foo\"=>\"bar\""),
             "a raw user type keeps a readable projection"
         );
         assert_eq!(
@@ -2631,13 +2631,13 @@ fn every_type_reads_the_same_from_a_snapshot_and_the_feed() {
         let expected = client
             .query_one(
                 &format!(
-                    "SELECT iv::text, addr::text, tv::text, cash::numeric::text FROM {table} WHERE id = 1"
+                    "SELECT iv::text, addr::text, tv::text, cash::numeric::text, hst::text FROM {table} WHERE id = 1"
                 ),
                 &[],
             )
             .await
             .expect("Postgres's text");
-        for (index, column) in ["iv", "addr", "tv", "cash"].into_iter().enumerate() {
+        for (index, column) in ["iv", "addr", "tv", "cash", "hst"].into_iter().enumerate() {
             let Value::Raw(raw) = cell(column) else {
                 panic!("{column} is raw");
             };
