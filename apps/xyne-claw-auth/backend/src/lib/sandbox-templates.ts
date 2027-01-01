@@ -1,14 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { rotationVariantNames, type RepoConfigMap } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
+import { REPO_DIR } from "../repo-dir.js";
 
 const log = createLogger("sandbox-templates");
 
 // The image COPYs claw-deployments/kata-infra (private overlay in CI; 3 files in a public build).
-const KATA_INFRA_DIR = fileURLToPath(new URL("../../../../../claw-deployments/kata-infra", import.meta.url));
+const KATA_INFRA_DIR = join(REPO_DIR, "claw-deployments/kata-infra");
 
 let deployed: Promise<string[]> | null = null;
 

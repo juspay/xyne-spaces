@@ -18,7 +18,8 @@ export interface Extension {
 }
 
 async function loadExtension(): Promise<Extension | null> {
-  const entry = fileURLToPath(new URL("../extensions/index.ts", import.meta.url));
+  // The private build adds src/extensions/; the bundle has it as dist/extension.mjs (scripts/build.mjs).
+  const entry = fileURLToPath(new URL(process.env.XYNE_BUNDLED === "1" ? "./extension.mjs" : "../extensions/index.ts", import.meta.url));
   if (!existsSync(entry)) return null;
   try {
     const loaded = (await import(pathToFileURL(entry).href)) as { default?: Extension };

@@ -57,8 +57,8 @@ RUN pnpm --filter @xyne/brain-core run build
 WORKDIR /repo/apps/xyne-claw-mcp-service
 RUN npx tsc --noEmit
 
-# Production bundle: dist/main.mjs, dist/reader/main.mjs and dist/servers/<name>.mjs, minified, no
-# sourcemaps (scripts/build.mjs). The runtime image ships these, not src/.
+# Production bundle: dist/main.mjs, dist/reader/main.mjs and dist/servers/<name>.mjs, minified,
+# without source maps (scripts/build.mjs). The runtime image ships these, not src/.
 RUN pnpm run build
 
 # The MCP servers' stage: npm, GitHub and Python servers into /opt/mcp. Only mcp-packages/ comes in

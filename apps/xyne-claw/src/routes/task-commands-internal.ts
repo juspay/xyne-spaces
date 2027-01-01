@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { requireClawAuthService } from "../middleware/auth.js";
+import { PACKAGE_DIR } from "../package-dir.js";
 import { TASK_COMMANDS } from "../task-commands.js";
 import { createLogger } from "../logger.js";
 
@@ -10,7 +10,6 @@ const log = createLogger("task-commands-internal");
 
 const router = Router();
 
-const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 const SKILL_CONTENT_BUDGET_BYTES = 400 * 1024;
 
 async function collectMarkdownFiles(dir: string): Promise<string[]> {
@@ -40,7 +39,7 @@ router.get("/internal/task-commands/:name", requireClawAuthService, async (req: 
   let used = 0;
   let skipped = 0;
   for (const skillPath of command.skillPaths ?? []) {
-    const root = path.resolve(XYNE_CLAW_PACKAGE_DIR, skillPath);
+    const root = path.resolve(PACKAGE_DIR, skillPath);
     for (const file of await collectMarkdownFiles(root)) {
       const content = await readFile(file, "utf8").catch(() => null);
       if (content === null) continue;
@@ -50,7 +49,7 @@ router.get("/internal/task-commands/:name", requireClawAuthService, async (req: 
         continue;
       }
       used += size;
-      skills.push({ name: path.relative(XYNE_CLAW_PACKAGE_DIR, file), content });
+      skills.push({ name: path.relative(PACKAGE_DIR, file), content });
     }
   }
   if (skipped > 0) {

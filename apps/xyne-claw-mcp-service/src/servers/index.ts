@@ -7,7 +7,7 @@ import { BUILTIN_SERVERS } from "xyne-claw-mcp-common/launch-policy";
  * dist/main.mjs and each builtin server dist/servers/<name>.mjs, run by plain node.
  * Otherwise (dev, tests) the servers are run from source with tsx.
  */
-export const BUNDLED = process.env.XYNE_MCP_BUNDLED === "1";
+export const BUNDLED = process.env.XYNE_BUNDLED === "1";
 
 /** Absolute path of a builtin server's entry file. */
 export function builtinServerPath(name: string): string {

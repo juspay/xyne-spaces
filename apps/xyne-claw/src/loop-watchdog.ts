@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { metric } from "./metrics.js";
 import { createLogger } from "./logger.js";
 import { redisConnectionOptions } from "./redis.js";
@@ -264,11 +265,14 @@ export function redisWorkerConfig(env: NodeJS.ProcessEnv = process.env): Watchdo
   if (!connection) return null;
   let modulePath: string;
   let iam: WatchdogRedisConfig["iam"];
+  // The bundle has both modules in one file (watchdog-redis.ts).
+  const resolve = (name: string): string =>
+    process.env.XYNE_BUNDLED === "1" ? fileURLToPath(new URL("./watchdog-redis.mjs", import.meta.url)) : createRequire(import.meta.url).resolve(name);
   try {
-    modulePath = createRequire(import.meta.url).resolve("ioredis");
+    modulePath = resolve("ioredis");
     if (env["REDIS_IAM_AUTH"] === "true") {
       iam = {
-        modulePath: createRequire(import.meta.url).resolve("@xyne/redis-iam"),
+        modulePath: resolve("@xyne/redis-iam"),
         tlsCa: env["REDIS_TLS_CA"],
       };
     }
