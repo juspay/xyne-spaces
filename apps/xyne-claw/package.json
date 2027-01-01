@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --exclude \"**/node_modules/**\" --exclude \"**/dist/**\" --exclude \"**/.git/**\" --env-file=.env src/main.ts",
-    "start": "node --import tsx/esm src/main.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node dist/main.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && pnpm --filter xyne-claw-shared run lint",
     "test": "vitest run",

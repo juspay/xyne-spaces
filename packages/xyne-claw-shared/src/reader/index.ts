@@ -173,11 +173,10 @@ export async function readPage(html: string, opts: { convert: boolean; signal?: 
 function entry(limits: Limits): string[] {
   const heap = `--max-old-space-size=${limits.heapMb}`;
   const here = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
-  // The MCP service's bundle has this code in dist/main.mjs and dist/servers/*.mjs, the reader in dist/reader/.
-  const bundled = process.env.XYNE_MCP_BUNDLED === "1" ? ["./reader/main.mjs", "../reader/main.mjs"].map(here).find(existsSync) : undefined;
-  if (bundled ?? process.env["NODE_ENV"] === "production") {
-    // scripts/build-reader.mjs, in the images that run from source.
-    const file = bundled ?? here("../../dist/reader/main.mjs");
+  if (process.env.XYNE_BUNDLED === "1") {
+    // A service's bundle has this code in dist/ or dist/servers/, the reader in dist/reader/.
+    const file = ["./reader/main.mjs", "../reader/main.mjs"].map(here).find(existsSync);
+    if (!file) throw new Error("the build has no reader");
     return [heap, "--permission", `--allow-fs-read=${path.dirname(file)}/`, file];
   }
   const tsx = createRequire(import.meta.url).resolve("tsx/esm");

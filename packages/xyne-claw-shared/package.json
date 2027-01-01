@@ -24,7 +24,6 @@
     "./upload-limits": "./src/upload-limits.ts"
   },
   "scripts": {
-    "build:reader": "node scripts/build-reader.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -66,8 +66,6 @@ RUN pnpm --filter @xyne/transform run build
 RUN pnpm --filter @xyne/crypto run build
 RUN pnpm --filter @xyne/shared run build
 RUN pnpm --filter @xyne/icons run build
-# The process files are read in (xyne-claw-shared/reader), bundled: production starts it without tsx.
-RUN pnpm --filter xyne-claw-shared run build:reader
 RUN npx tsc --noEmit
 # The ACL lint (eslint-rules/acl.mjs): CI doesn't run claw-auth's lint, so the image build does.
 COPY apps/xyne-claw-auth/backend/eslint.config.mjs apps/xyne-claw-auth/backend/eslint-suppressions.json ./
@@ -78,24 +76,17 @@ RUN npx tsx scripts/check-route-guards.ts
 # The ACL rules can't be switched off in place: no eslint-disable naming acl/, no suppressed acl/ rule.
 RUN ! grep -rnE "eslint-disable.*acl/" src && ! grep -q '"acl/' eslint-suppressions.json
 
-# The tree the service runs from: production dependencies (tsx starts it; the Helm chart's migration
-# job runs the Prisma CLI and prisma/seed.ts from this image), the built workspace packages and the
-# sources tsx reads. Lint, tests, compiler and scripts/ stay in the builder, except the three
-# operator scripts still needed in a cluster (`node --import tsx/esm scripts/<name>.ts`).
-FROM builder AS runtime-tree
-WORKDIR /repo
-RUN rm -rf node_modules packages/*/node_modules apps/xyne-claw-auth/backend/node_modules \
-    && CI=true pnpm install --frozen-lockfile --prod --ignore-scripts --filter xyne-claw-auth... \
-    && cd apps/xyne-claw-auth/backend \
-    && find scripts -mindepth 1 -maxdepth 1 ! -name g4-backfill-texts.ts ! -name g4-backfill-run-text.ts ! -name g4-redis-cleanup.ts -exec rm -rf {} + \
-    && rm -rf eslint-rules eslint.config.mjs eslint-suppressions.json \
-    && ./node_modules/.bin/prisma generate \
-    && ./node_modules/.bin/prisma version \
+# dist/: the service, its reader and the seed, bundled (scripts/build.mjs).
+RUN pnpm run build
+
+# The tree the service runs from: the bundle, and Prisma's client and CLI with prisma/, which the Helm
+# chart's migration job uses from this image. The layout is the repo's.
+RUN ./node_modules/.bin/prisma version \
     && cd /repo \
-    && find apps packages -path '*/node_modules' -prune -o -type f -name '*.test.ts' -exec rm {} + \
-    && rm -rf packages/*/test packages/*/eslint* .npmrc patches pnpm-lock.yaml pnpm-workspace.yaml
-# @xyne/crypto takes yjs from whoever uses it; here that is @xyne/transform's copy.
-RUN ln -s ../../transform/node_modules/yjs packages/crypto/node_modules/yjs
+    && node packages/xyne-claw-shared/scripts/copy-packages.mjs apps/xyne-claw-auth/backend /out @prisma/client prisma \
+    && cp -r apps/xyne-claw-auth/backend/dist apps/xyne-claw-auth/backend/prisma /out/apps/xyne-claw-auth/backend/ \
+    && rm /out/apps/xyne-claw-auth/backend/prisma/seed.ts \
+    && mkdir -p /out/claw-deployments && cp -r claw-deployments/kata-infra /out/claw-deployments/
 
 # Production image
 FROM base AS runner
@@ -107,7 +98,7 @@ RUN groupadd --system --gid 1001 nodejs && \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 # Owned by root: the service only reads it.
-COPY --from=runtime-tree /repo /repo
+COPY --from=builder /out /repo
 
 USER clawauth
 
@@ -118,10 +109,10 @@ ENV NODE_ENV=production
 # Every module loads in this image, as its own user: without settings, the service asks for them and
 # exits with status 1.
 RUN status=0; \
-    timeout --kill-after=10 120 node --import tsx/esm src/main.ts > /tmp/load.log 2>&1 || status=$?; \
+    timeout --kill-after=10 120 node dist/main.mjs > /tmp/load.log 2>&1 || status=$?; \
     if [ "$status" != 1 ] || ! grep -q "Missing required env" /tmp/load.log; then \
       cat /tmp/load.log; echo "start check: exit status $status"; exit 1; \
     fi; \
-    rm -rf /tmp/load.log /tmp/tsx-*
+    rm /tmp/load.log
 
-CMD ["node", "--import", "tsx/esm", "src/main.ts"]
+CMD ["node", "dist/main.mjs"]

@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import type { DecideQuestion } from "../xor/questions.js";
 import { UI_TESTER_PROMPT } from "./ui-tester-prompt.js";
 
-export const UI_TESTER_EVAL_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../evals/ui-tester");
+// A service's bundle has them in dist/evals/ (scripts/bundle.mjs).
+export const UI_TESTER_EVAL_DIR = join(dirname(fileURLToPath(import.meta.url)), process.env.XYNE_BUNDLED === "1" ? "evals/ui-tester" : "../../../evals/ui-tester");
 
 export const UI_TESTER_STANDARD_CHECKS = [
   { id: "cut_off", question: "Is any text, button or control cut off at the right edge of the screen?", type: "yesno" },

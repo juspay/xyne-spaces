@@ -7,7 +7,6 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { advertiseRunOwner, currentOwnerPod, isFencedSession, withdrawRunOwner } from "../run-ownership.js";
 import {
@@ -208,6 +207,7 @@ import { SERVER, LITELLM, litellmEndpoint, isAllowedCallbackUrl } from "../confi
 import type { ProbeProviderConfig } from "../provider-probe.js";
 import { buildTaxonomyInjection, listSubsystemTaxonomy } from "../twin-memory-taxonomy.js";
 import { buildMemorySearchTool, runMemoryBankId } from "../memory-search.js";
+import { PACKAGE_DIR } from "../package-dir.js";
 import { dedupePendingActions } from "../pending-actions.js";
 import { buildMemoryWriteTool } from "../memory-write.js";
 import { buildMemoryFileTools } from "../memory-file-tools.js";
@@ -262,7 +262,6 @@ const clog = createLogger("run");
 
 /** Why a run failed, for the log; a provider's error with the provider. */
 const failureCause = (err: unknown): string => `${err instanceof ProviderTerminalError ? `provider=${err.provider} ` : ""}${errorForLog(err)}`;
-const XYNE_CLAW_PACKAGE_DIR = fileURLToPath(new URL("../../", import.meta.url));
 export const PROVIDER_REFUSAL_REPLY =
   "Claude declined to answer in this conversation: its safety filter stopped the reply. Asking again in this thread will be declined the same way, so please start a new thread and rephrase the request.";
 
@@ -4112,7 +4111,7 @@ async function processBoundTask(
         // deliverable is a document, and without the bundle the model defaults
         // to chat prose and a ledger nobody reads.
         ...(extraSkillPathNames.length > 0
-          ? { extraSkillPaths: extraSkillPathNames.map((skillPath) => resolve(XYNE_CLAW_PACKAGE_DIR, skillPath)) }
+          ? { extraSkillPaths: extraSkillPathNames.map((skillPath) => resolve(PACKAGE_DIR, skillPath)) }
           : {}),
         skillTriggers:
           resolvedTriggers.length > 0 ? resolvedTriggers : undefined,
