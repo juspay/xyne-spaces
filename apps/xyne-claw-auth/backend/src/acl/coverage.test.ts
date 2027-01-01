@@ -167,6 +167,23 @@ const ASKS_NOTHING: Record<string, string[]> = {
   ],
 };
 
+/** The routes that ask for an admin's passkey and write no audit row, by why. A new one writes a row (lib/audit.ts) or is added here. */
+const WRITES_NO_ROW: Record<string, string[]> = {
+  "starts a sign-in: the row comes when the login is saved": [
+    "routes/agents.ts POST /:slug/provider-credentials/codex/oauth/start",
+    "routes/agents.ts POST /:slug/provider-credentials/claude/oauth/start",
+    "routes/agents.ts POST /:slug/provider-credentials/copilot/github-login",
+  ],
+  "writes none": [
+    "routes/daily-brief.ts PUT /settings",
+    "routes/local-harness.ts PUT /workspace-settings",
+    "routes/loop-commands.ts POST /:id/publish",
+    "routes/loop-commands.ts DELETE /:id",
+    "routes/skills.ts PUT /:slug",
+    "routes/skills.ts PUT /:slug/files",
+  ],
+};
+
 type Stack = ReturnType<typeof stackOf>;
 /** The mounted routes that aren't reads, each once however often its router is mounted: verb and the path its router was given. */
 function registered(stack: Stack, out = new Map<unknown, [verb: string, path: string][]>()): [verb: string, path: string][] {
@@ -180,7 +197,7 @@ function registered(stack: Stack, out = new Map<unknown, [verb: string, path: st
 describe("every change an admin's role allows asks for their passkey", () => {
   let found: ReturnType<typeof adminRoutes>;
   beforeAll(() => {
-    found = adminRoutes(ROLES, "lib/admin-passkey.ts#requireAdminPasskey", ONLY_SEES);
+    found = adminRoutes(ROLES, "lib/admin-passkey.ts#requireAdminPasskey", "lib/audit.ts#writeAuditLog", ONLY_SEES);
   });
 
   it("reads every mounted route from the source", async () => {
@@ -206,6 +223,11 @@ describe("every change an admin's role allows asks for their passkey", () => {
     expect(listed.filter((route) => !open.some((f) => f.route === route)), "listed, but it asks or isn't an admin's").toEqual([]);
     expect(found.filter((f) => f.asks && !f.byRole).map((f) => f.route), "asks, but no role was found: the reader misses it").toEqual([]);
     expect(found.filter((f) => f.asks).length).toBeGreaterThan(40);
+  });
+
+  it("and writes an audit row, or is listed with the reason it doesn't", () => {
+    const without = found.filter((f) => f.asks && !f.audits).map((f) => f.route);
+    expect(without.sort()).toEqual(Object.values(WRITES_NO_ROW).flat().sort());
   });
 });
 

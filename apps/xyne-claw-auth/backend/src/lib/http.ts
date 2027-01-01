@@ -98,8 +98,7 @@ export function errorMiddleware(err: unknown, req: Request, res: Response, next:
   }
   const status = refusalStatus(err);
   if (status) {
-    const reason = (err as { reason?: unknown }).reason;
-    const code = typeof reason === "string" ? reason : "refused";
+    const code = publicError(err);
     res.status(status).json({ success: false, error: code, code });
     return;
   }

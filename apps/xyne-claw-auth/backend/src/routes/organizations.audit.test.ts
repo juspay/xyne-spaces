@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 
-const mocks = vi.hoisted(() => ({ audit: vi.fn(), member: vi.fn(), passkey: vi.fn(), upsert: vi.fn(), admins: new Set<string>() }));
+const mocks = vi.hoisted(() => ({ audit: vi.fn(), member: vi.fn(), upsert: vi.fn(), admins: new Set<string>() }));
 
 vi.mock("../lib/audit.js", () => ({ writeAuditLog: mocks.audit }));
 vi.mock("../db.js", () => ({
@@ -13,7 +13,7 @@ vi.mock("../db.js", () => ({
 vi.mock("../middleware/agent-acl.js", () => ({
   forgetOrgAdmins: vi.fn(), getRequesterId: () => "admin-1", isOrgAdmin: async () => true, isOrgOwner: async () => true, orgAdmins: async () => mocks.admins,
 }));
-vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: mocks.passkey }));
+vi.mock("../lib/admin-passkey.js", async (importOriginal) => ({ ...(await importOriginal<object>()), requireAdminPasskey: async () => undefined }));
 vi.mock("../acl/guard.js", () => ({ guard: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock("../lib/users-jit.js", () => ({
   resolveCanonicalUserIdOrSelf: async (id: string) => id,
@@ -21,7 +21,6 @@ vi.mock("../lib/users-jit.js", () => ({
 }));
 vi.mock("../logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }), createTraceId: () => "t" }));
 
-import { HttpError } from "../lib/http.js";
 import { organizationsRouter } from "./organizations.js";
 
 type Handler = (req: Request, res: Response, next: (err?: unknown) => void) => unknown;
@@ -40,7 +39,6 @@ const MEMBER = "/:id/members/:userId";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.admins = new Set();
-  mocks.passkey.mockResolvedValue(undefined);
   mocks.upsert.mockResolvedValue({});
   mocks.member.mockResolvedValue({ role: "MEMBER", leftAt: null, agentAdmin: false });
 });
@@ -77,23 +75,6 @@ describe("org membership audit rows", () => {
     expect(mocks.audit).not.toHaveBeenCalled();
   });
 
-  it("writes none when the passkey is refused", async () => {
-    mocks.passkey.mockRejectedValue(new HttpError(403, "admin-passkey-required"));
-    await call("patch", MEMBER, { role: "MEMBER" });
-    await call("put", `${MEMBER}/agent-admin`, { agentAdmin: true });
-    await call("delete", MEMBER);
-    mocks.member.mockResolvedValue({ role: "ADMIN", leftAt: null });
-    mocks.admins.add("user-2");
-    await call("patch", MEMBER, { role: "OWNER" });
-    mocks.admins.clear();
-    mocks.member.mockResolvedValue(null);
-    await call("post", "/:id/members", { userIdOrEmail: "user-2" });
-    await call("post", "/:id/members/list", { people: ["user-2", "user-3"] });
-    expect(mocks.passkey).toHaveBeenCalledTimes(5);
-    expect(mocks.upsert).not.toHaveBeenCalled();
-    expect(mocks.audit).not.toHaveBeenCalled();
-  });
-
   it("writes one row per person of a list, only for those who were added", async () => {
     mocks.member.mockResolvedValue(null);
     mocks.upsert.mockImplementation(async ({ create }: { create: { userId: string } }) => {
@@ -101,7 +82,6 @@ describe("org membership audit rows", () => {
       return {};
     });
     await call("post", "/:id/members/list", { people: ["user-2", "user-3", "user-4"] });
-    expect(mocks.passkey).toHaveBeenCalledOnce();
     expect(mocks.audit.mock.calls.map(([row]) => row)).toEqual(["user-2", "user-4"].map((id) => ({
       orgId: "org-1", actorUserId: "admin-1", eventType: "ROLE_GRANTED", targetId: id, description: `Org member ${id}: added (role MEMBER)`, metadata: { kind: "orgMember", change: "added", role: "MEMBER" },
     })));

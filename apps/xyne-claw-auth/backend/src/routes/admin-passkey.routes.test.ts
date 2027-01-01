@@ -294,6 +294,7 @@ describe("an admin's change", () => {
     const other = await call(router, route, sent, { ...approval, target: `${approval.target}-other` });
     expect(other).toMatchObject({ status: 403, body: { error: "challenge-wrong-action" } });
     expect(state.writes).toEqual([]);
+    expect(state.audited).toEqual([]);
 
     const approved = await call(router, route, sent, approval);
     expect(approved.status, JSON.stringify(approved.body)).toBeLessThan(300);
@@ -329,7 +330,7 @@ const ASKING = [...CASES.map(([, router, route, , { action }]) => [router, route
 
 describe("the calls both screens make", () => {
   it("are checked against every route that asks", () => {
-    const asks = adminRoutes([], "lib/admin-passkey.ts#requireAdminPasskey", []).filter((r) => r.asks).map((r) => `${r.verb} ${r.path}`);
+    const asks = adminRoutes([], "lib/admin-passkey.ts#requireAdminPasskey", "lib/audit.ts#writeAuditLog", []).filter((r) => r.asks).map((r) => `${r.verb} ${r.path}`);
     expect(asks.length).toBeGreaterThan(40);
     expect(asks.filter((route) => !ASKING.some((a) => `${a.verb} ${a.at}` === route))).toEqual([]);
   });
@@ -393,6 +394,7 @@ describe("a change to several people", () => {
     expect((await send({ ...approval, target: approval.target.replace(LIST, other) })).status).toBe(403);
     expect((await send({ ...approval, action: "digital-twin-other-list" })).status).toBe(403);
     expect(state.writes).toEqual([]);
+    expect(state.audited).toEqual([]);
 
     expect(await send(approval)).toMatchObject({ status: 200, body: { data: { results: [{ id: "user-3", ok: true }, { id: "user-2", ok: true }] } } });
     expect(state.audited.sort()).toEqual(["user-2", "user-3"]);

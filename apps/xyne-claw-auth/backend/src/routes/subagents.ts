@@ -29,6 +29,7 @@ import { getRequesterId, getOrgId, isAgentAdmin } from "../middleware/agent-acl.
 import { guard } from "../acl/guard.js";
 import { isPersonInOrg, isSelf, principalOf } from "../acl/principal.js";
 import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
+import { auditSubagent, type SubagentChange, type SubagentChangeDetail } from "../lib/subagent-audit.js";
 import * as org from "../acl/policies/org.js";
 import * as subagent from "../acl/policies/subagent.js";
 import { resolveCanonicalUserIdOrSelf } from "../lib/users-jit.js";
@@ -89,7 +90,7 @@ async function storeSubagentTexts(
   v: Pick<ValidatedSubagentInput, "systemPrompt" | "samples">,
   existing: { systemPrompt: string; samples: unknown } | null,
   reason?: "clone",
-  changed: string[] = [],
+  changed = new Set<string>(),
 ): Promise<{ systemPrompt?: string; samples?: string | typeof Prisma.JsonNull }> {
   const actor = { orgId: row.orgId, userId: getRequesterId(req) ?? TEXT_AGENT };
   const put = async (kind: "subagent-prompt" | "subagent-samples", field: string, raw: unknown, current: unknown) => {
@@ -98,7 +99,7 @@ async function storeSubagentTexts(
     if (!input.success || (typeof input.data === "string" && hasAnyMarker(input.data))) throw badRequest(`${field}: send the text, a sealed text or the marker the row holds`);
     const { source, base }: { source: TextSource; base?: number } = reason && typeof input.data === "string" ? { source: { plain: input.data, reason } } : textSource(req, input.data);
     const stored = await storeText(actor, kind, row, source, { base });
-    if (stored.changed) changed.push(field);
+    if (stored.changed) changed.add(field);
     if (kind === "subagent-prompt" && stored.facts.empty) throw badRequest("systemPrompt cannot be empty");
     return stored.marker;
   };
@@ -139,25 +140,10 @@ async function createWithTexts(req: Request, v: Pick<ValidatedSubagentInput, "sy
 
 type SubagentRow = Awaited<ReturnType<typeof subagentDefinitionRepository.update>>;
 
-/** One audit row for a change to a subagent: ids and field names, never a text. */
-async function audit(req: Request, row: Pick<SubagentRow, "id" | "orgId">, kind: "create" | "clone" | "update" | "disable" | "enable" | "share" | "unshare", detail: { templateId?: string; changed?: string[]; userId?: string; role?: string } = {}): Promise<void> {
-  const actorUserId = getRequesterId(req);
-  await writeAuditLog({
-    orgId: row.orgId,
-    ...(actorUserId ? { actorUserId } : {}),
-    eventType: kind === "create" || kind === "clone" ? "SUBAGENT_CREATED" : "SUBAGENT_UPDATED",
-    targetId: row.id,
-    description: `Subagent ${row.id}: ${[kind, detail.changed?.join(", ") ?? detail.userId].filter(Boolean).join(" ")}`,
-    metadata: { kind, ...detail },
-  });
-}
+const audit = (req: Request, row: Pick<SubagentRow, "id" | "orgId">, action: SubagentChange, detail?: SubagentChangeDetail): Promise<void> =>
+  auditSubagent(row, getRequesterId(req), action, detail);
 
 const AUDITED_FIELDS = ["description", "progressLabels", "systemPrompt", "paramName", "paramDescription", "tools", "mcpInstanceMap", "fast", "checks", "samples", "model", "budget"] as const;
-
-/** The names of the fields an update changed. A text keeps its marker when it changes, so those are named in `texts`. */
-function changedFields(before: SubagentRow, after: SubagentRow, texts: string[]): string[] {
-  return AUDITED_FIELDS.filter((f) => texts.includes(f) || JSON.stringify(before[f]) !== JSON.stringify(after[f]));
-}
 
 // ── Response shapes ──────────────────────────────────────────────────────
 
@@ -643,7 +629,7 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
     }
   }
 
-  const changed: string[] = [];
+  const changed = new Set<string>();
   try {
     const texts = await storeSubagentTexts(req, { orgId: existing.orgId!, subagentId: existing.id }, validated, existing, undefined, changed);
     const updated = await subagentDefinitionRepository.update(name, existing.orgId, {
@@ -660,12 +646,13 @@ router.put("/:name", guard({ who: ["user"], params: { name: subagent.edit } }), 
         : Prisma.JsonNull,
       ...fastColumns(validated, existing),
     });
-    changed.splice(0, changed.length, ...changedFields(existing, updated, changed));
+    // A text keeps its marker when it changes: storeSubagentTexts adds those.
+    for (const field of AUDITED_FIELDS) if (JSON.stringify(existing[field]) !== JSON.stringify(updated[field])) changed.add(field);
     await subagentDefinitionRepository.replaceSkills(updated.id, validated.skillIds);
     const had = existing.skills.map((s) => s.skillId).sort().join();
-    if (had !== [...new Set(validated.skillIds)].sort().join()) changed.push("skills");
+    if (had !== [...new Set(validated.skillIds)].sort().join()) changed.add("skills");
   } finally {
-    if (changed.length > 0) await audit(req, existing, "update", { changed });
+    if (changed.size > 0) await audit(req, existing, "update", { changed: [...AUDITED_FIELDS, "skills"].filter((field) => changed.has(field)) });
   }
   const refreshed = await subagentDefinitionRepository.findByName(name, getOrgId(req));
   const shares = refreshed ? await subagentShareRepository.listBySubagent(refreshed.id) : [];
@@ -784,7 +771,7 @@ router.post("/:name/shares", guard({ who: ["user"], params: { name: subagent.edi
 
   // As for an agent: only an agent admin's change to another person's.
   if (!isSelf(principalOf(req), row.createdByUserId) && (await isAgentAdmin(requesterId, row.orgId))) await requireAdminPasskey(req, "subagent-share", `${handleTarget({ id: row.id, slug: name })} ${userIdOrEmail} ${role}`, "agent-admin");
-  const shared = (await subagentShareRepository.listBySubagent(row.id)).some((s) => s.userId === target.id && s.role === role);
+  const shared = (await subagentShareRepository.findBySubagentAndUser(row.id, target.id))?.role === role;
   const share = await subagentShareRepository.upsert(row.id, target.id, role, requesterId);
   if (!shared) await audit(req, row, "share", { userId: target.id, role });
   res.status(201).json({

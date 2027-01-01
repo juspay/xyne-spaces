@@ -145,9 +145,9 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   // A run reported as not started is over at the data plane too, also when the runtime may have
   // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
   // one live run at a time).
-  const notStarted = async (status: number, error: string): Promise<RunStream> => {
+  const notStarted = async (status: number, error: string, raw = false): Promise<RunStream> => {
     await cancelDataPlaneRun(sessionId);
-    return { ok: false, status, error };
+    return { ok: false, status, error, ...(raw ? { raw } : {}) };
   };
 
   // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
@@ -174,8 +174,7 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
     const errText = await clawRes.text().catch(() => "");
     log.error(`[run-control] claw SSE returned ${clawRes.status}: ${replyForLog(errText)}`);
     await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
-    await cancelDataPlaneRun(sessionId);
-    return { ok: false, status: clawRes.status || 502, error: errText || "Failed to reach agent service", ...(errText ? { raw: true } : {}) };
+    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service", !!errText);
   }
 
   await persistUserMessage(prepared);

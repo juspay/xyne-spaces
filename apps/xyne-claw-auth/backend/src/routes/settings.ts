@@ -26,7 +26,7 @@ import {
   verifyStoredCredential,
 } from "../lib/provider-credential-verify.js";
 import { assertSafeOutboundUrl } from "../lib/safe-fetch.js";
-import { assertLlmEndpointUsable, LlmEndpointNotApprovedError, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
+import { assertLlmEndpointUsable, llmEndpointStatus, memberLlmEndpointPolicy, type LlmEndpointStatus } from "../lib/llm-endpoints.js";
 import { guard } from "../acl/guard.js";
 import { requireAdminPasskey } from "../lib/admin-passkey.js";
 import { sharesWithOthers, shareTarget } from "../lib/shared-key-share.js";
@@ -479,12 +479,7 @@ router.post("/provider-credentials/litellm/models", guard({ who: ["user"], check
   if ((req.body as { apiKey?: string } | undefined)?.apiKey) throw badRequest("Save the key first; it is never sent to the server in plain text.");
   const cred = await userProviderCredentialsRepository.findByUserAndProvider(userId, "litellm");
   if (!cred?.encryptedKey) throw badRequest("LiteLLM is not configured. Save an API key first.");
-  try {
-    await assertLlmEndpointUsable(await userOrgId(userId), "litellm", cred.baseUrl ?? null);
-  } catch (err) {
-    if (err instanceof LlmEndpointNotApprovedError) throw badRequest(err.message);
-    throw err;
-  }
+  await assertLlmEndpointUsable(await userOrgId(userId), "litellm", cred.baseUrl ?? null);
   try {
     const models = (await listStoredModels({ orgId: cred.vaultScope.org, userId }, "litellm", cred)).sort((a, b) => a.name.localeCompare(b.name));
     ok(res, models);

@@ -12,6 +12,7 @@
  *   - model listing and key verification refuse it (assertLlmEndpointUsable).
  * Approval is by origin (https://host) and holds in that org only.
  */
+import { HttpError } from "./http.js";
 import { prisma } from "../db.js";
 import { CONFIG } from "../config.js";
 import { writeAuditLog } from "./audit.js";
@@ -125,9 +126,9 @@ export async function assertLlmEndpointUsable(orgId: string, provider: string, b
   }
 }
 
-export class LlmEndpointNotApprovedError extends Error {
+export class LlmEndpointNotApprovedError extends HttpError {
   constructor(readonly origin: string) {
-    super(`The LLM endpoint ${origin} is waiting for an org admin's approval`);
+    super(400, `The LLM endpoint ${origin} is waiting for an org admin's approval`);
     this.name = "LlmEndpointNotApprovedError";
   }
 }

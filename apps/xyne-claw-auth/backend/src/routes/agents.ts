@@ -3133,7 +3133,7 @@ router.post("/:slug/user-config/:userId/claude-models", guard({ who: ["user"], p
     res.json({ success: true, data: models });
   } catch (err) {
     log.error("[agents] claude-models error:", err);
-    res.status(400).json({ success: false, error: err instanceof LlmEndpointNotApprovedError ? err.message : publicError(err, "Failed to fetch Claude models") });
+    res.status(400).json({ success: false, error: publicError(err, "Failed to fetch Claude models") });
   }
 });
 
