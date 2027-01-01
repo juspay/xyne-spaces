@@ -3,11 +3,11 @@
  * and checks every signature; claw-auth only says who the user is and relays what their browser
  * produced (a WebAuthn credential or assertion, Spaces' vouch for a first passkey), unread.
  *
- *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "org-admin" | "org-address"
+ *   POST /devices/challenge { purpose: "register" | "approve" | "admin" | "agent-admin" | "org-admin" | "org-address"
  *                             | "agent-grant" | "llm-endpoint" | "add-passkey" | "remove-passkey" | "passkeys-reset"
  *                             | "revoke" | "delegate" | "delegate-connection" | "share",
  *                             devicePublicKey?, label?, action?, target?, agent?, grants?, origin?,
- *                             passkey?, delegation?, share? }  ("admin" and "org-address":
+ *                             passkey?, delegation?, share? }  ("admin", "agent-admin" and "org-address":
  *                             lib/admin-passkey.ts; the admin route that needs it, not the browser,
  *                             confirms it. "share": sent back with the request that shares the key.
  *                             "org-admin" and "agent-grant": confirmed by admins-change
@@ -30,7 +30,8 @@
  *                             agent, "*") with their passkey
  *                             ("agent-grant" challenge); the data plane checks the admin
  *   POST /devices/admins    → { admins: [{ user, addedBy, addedAt }] }: the user's org's admins
- *   POST /devices/admins-change { action: "org-admin-add" | "org-admin-remove", target, challenge,
+ *   POST /devices/admins-change { action: "org-admin-add" | "org-admin-remove", target (or
+ *        "org-admin-add-list", targets), challenge,
  *                             assertion } → { admins }: an admin adds or removes one admin of their
  *                             org with their passkey. The data plane keeps the list; claw-auth's
  *                             roles don't count.
@@ -80,6 +81,7 @@ import { bindClawUserInSpaces, SpacesAgentError } from "../lib/spaces-agent-clie
 import { clawSessionToken } from "../lib/spaces-session.js";
 import { verifiedUser } from "../middleware/require-auth.js";
 import { forgetOrgAdmins } from "../middleware/agent-acl.js";
+import { MAX_LIST } from "../lib/admin-passkey.js";
 import { forgetLlmEndpoints } from "../lib/llm-endpoints.js";
 import { forgetSandboxProfiles, sandboxProfileProblem } from "../lib/sandbox-repo-configs.js";
 import { createLogger } from "../logger.js";
@@ -110,14 +112,17 @@ const Delegation = z.record(z.string().max(32), z.union([z.string().max(256), z.
 const Share = z.object({ from: z.string().max(256), fromAgent: z.string().max(128).optional(), to: z.string().max(256) }).strict();
 // A sandbox profile's target names every repo of it; any other target is short.
 const MAX_TARGET = 8192;
+// Several people made admins with one approval (plane/admins.rs).
+const UserIds = z.array(z.string().min(1).max(128)).min(1).max(MAX_LIST);
 const Proof = { challenge: b64, assertion: Assertion };
 const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   challenge: z.object({
-    purpose: z.enum(["register", "approve", "admin", "org-admin", "org-address", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection", "share"]),
+    purpose: z.enum(["register", "approve", "admin", "agent-admin", "org-admin", "org-address", "agent-grant", "llm-endpoint", "add-passkey", "remove-passkey", "passkeys-reset", "revoke", "delegate", "delegate-connection", "share"]),
     devicePublicKey: b64.optional(),
     label: str,
     action: z.string().regex(/^[a-z-]{1,64}$/).optional(),
     target: z.string().min(1).max(MAX_TARGET).optional(),
+    targets: UserIds.optional(),
     agent: z.string().min(1).max(128).optional(),
     grants: Grants.optional(),
     origin: Origin.optional(),
@@ -142,12 +147,10 @@ const BODIES: Record<string, z.ZodType<Record<string, unknown>>> = {
   "agent-grants-change": z.object({ action: GrantAction, agent: z.string().min(1).max(128), grants: Grants, challenge: b64, assertion: Assertion }),
   "llm-endpoints": z.object({}),
   "llm-endpoints-change": z.object({ action: z.enum(["llm-endpoint-add", "llm-endpoint-remove"]), origin: Origin, challenge: b64, assertion: Assertion }),
-  "admins-change": z.object({
-    action: z.enum(["org-admin-add", "org-admin-remove"]),
-    target: z.string().min(1).max(128),
-    challenge: b64,
-    assertion: Assertion,
-  }),
+  "admins-change": z.union([
+    z.object({ action: z.enum(["org-admin-add", "org-admin-remove"]), target: z.string().min(1).max(128), ...Proof }),
+    z.object({ action: z.literal("org-admin-add-list"), targets: UserIds, ...Proof }),
+  ]),
   "push-allowed": z.object({}),
   "push-allowed-change": z.object({ action: z.enum(["push-allow", "push-disallow"]), target: z.string().min(1).max(254), challenge: b64, assertion: Assertion }),
   "sandbox-repos": z.object({}),

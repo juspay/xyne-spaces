@@ -342,6 +342,23 @@ describe("run/stream local harness", () => {
     expect(state.fetchBodies[0]!["attachments"]).toEqual([file]);
   });
 
+  it("sends on the same bytes it checked, however they were wrapped", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const data = " data:image/png;base64,AAAA";
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ fileName: "shot.png", mimeType: "image/png", data }] }), makeResponse().res);
+    await vi.waitFor(() => expect(state.fetchBodies.length).toBeGreaterThan(0));
+    expect(state.fetchBodies[0]!["attachments"]).toEqual([{ fileName: "shot.png", mimeType: "image/png", data: "AAAA" }]);
+  });
+
+  it("refuses a file type that uploads refuse, before anything runs", async () => {
+    const { runStreamRouter } = await import("./run-stream.js");
+    const { res, capture } = makeResponse();
+    handle(runStreamRouter, makeRequest({ ...runBody, attachments: [{ fileName: "setup.exe", mimeType: "application/octet-stream", data: "AAAA" }] }), res);
+    await capture.ended;
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(state.runStarts).toHaveLength(0);
+  });
+
   describe("a browser's turn", () => {
     const signed = (body: Record<string, unknown>): Request => {
       const req = makeRequest(body);

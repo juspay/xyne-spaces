@@ -41,7 +41,7 @@ function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill,
   deletingSkill: string | null;
   savingSkill: string | null;
   onDelete: () => void;
-  onSave?: (patch: { name?: string; description?: string; content?: string }) => Promise<void>;
+  onSave?: (patch: { name?: string; description?: string; content?: string }) => Promise<boolean>;
   onRequestGlobal?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -73,8 +73,7 @@ function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill,
       setEditing(false);
       return;
     }
-    await onSave(patch);
-    setEditing(false);
+    if (await onSave(patch)) setEditing(false);
   };
 
   return (
@@ -150,7 +149,7 @@ function SkillCard({ skill, canDelete, canEdit, canRequestGlobal, deletingSkill,
               <p className="mt-2 text-xs text-zinc-600">{skill.content.length} chars</p>
             </>
           )}
-          {!editing && <SkillFilesPanel slug={skill.slug} canEdit={canEdit} />}
+          {!editing && <SkillFilesPanel skill={skill} canEdit={canEdit} />}
         </div>
       )}
     </div>
@@ -520,11 +519,11 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                   if (!newSkill.slug || !newSkill.content) return;
                   setSavingSkill(true);
                   try {
-                    await createSkill(newSkill);
+                    const created = await createSkill(newSkill);
                     if (newSkillFiles.length > 0) {
                       try {
                         await replaceSkillFiles(
-                          newSkill.slug,
+                          created,
                           newSkillFiles.map(({ relativePath, content, contentType }) => ({
                             relativePath, content, ...(contentType ? { contentType } : {}),
                           })),
@@ -571,13 +570,13 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                         onDelete={async () => {
                           if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                           setDeletingSkill(skill.slug);
-                          try { await deleteSkill(skill.slug); loadSkills(); } catch (err) { console.error("[dashboard] delete skill error:", err); }
+                          try { await deleteSkill(skill); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                           finally { setDeletingSkill(null); }
                         }}
                         onSave={async (patch) => {
                           setEditingSkill(skill.slug);
-                          try { await updateSkill(skill.slug, patch); loadSkills(); }
-                          catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
+                          try { await updateSkill(skill, patch); loadSkills(); return true; }
+                          catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                           finally { setEditingSkill(null); }
                         }}
                         onRequestGlobal={async () => {
@@ -601,13 +600,13 @@ export function DashboardPage({ userId, isAgentAdmin }: Props) {
                           onDelete={async () => {
                             if (!confirm(`Delete skill "${skill.label || skill.name}"?`)) return;
                             setDeletingSkill(skill.slug);
-                            try { await deleteSkill(skill.slug); loadSkills(); } catch (err) { console.error("[dashboard] delete skill error:", err); }
+                            try { await deleteSkill(skill); loadSkills(); } catch (err) { alert(err instanceof Error ? err.message : "Failed to delete skill"); }
                             finally { setDeletingSkill(null); }
                           }}
                           onSave={async (patch) => {
                             setEditingSkill(skill.slug);
-                            try { await updateSkill(skill.slug, patch); loadSkills(); }
-                            catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); }
+                            try { await updateSkill(skill, patch); loadSkills(); return true; }
+                            catch (err) { console.error("[dashboard] update skill error:", err); setError(err instanceof Error ? err.message : "Failed to update skill"); return false; }
                             finally { setEditingSkill(null); }
                           }}
                         />

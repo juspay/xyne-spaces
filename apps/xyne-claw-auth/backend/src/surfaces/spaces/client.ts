@@ -129,7 +129,7 @@ async function clawManifest(fresh = false): Promise<string> {
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
-    throw new DataPlaneError(503, `claw manifest unreachable: ${errMsg(err)}`);
+    throw new DataPlaneError(503, `claw manifest unreachable: ${errMsg(err)}`, undefined, { cause: err });
   }
   const token = ((await res.json().catch(() => null)) as { clientManifest?: unknown } | null)?.clientManifest;
   if (!res.ok || typeof token !== "string") throw new DataPlaneError(503, `claw manifest ${res.status}`);

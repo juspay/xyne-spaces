@@ -15,6 +15,7 @@
  */
 
 import { CONFIG } from "../config.js";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { errKind } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
 import type { MemoryProvider, SessionTranscriptForCurator, SubsystemUpdate } from "xyne-claw-shared";
@@ -165,7 +166,7 @@ export async function distillSession(t: SessionTranscriptForCurator, bankId: str
     if (!data.success || !Array.isArray(data.updates)) {
       logger.warn("[curator-client] claw returned unexpected payload", {
         sessionId: t.sessionId,
-        error: data.error,
+        error: data.error && errorForLog(data.error),
       });
       return [];
     }
@@ -284,7 +285,7 @@ export async function distillSessionFile(args: DistillSessionFileArgs): Promise<
     if (!data.success || !Array.isArray(data.updates)) {
       logger.warn("[curator-client] claw distill-session returned unexpected payload", {
         sessionId: args.sessionId,
-        error: data.error,
+        error: data.error && errorForLog(data.error),
       });
       return [];
     }

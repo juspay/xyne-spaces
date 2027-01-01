@@ -28,6 +28,7 @@ import {
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { GoogleService, type GmailSourceRow } from '@/services/googleService';
 import { classifyAndTagThread } from '@/services/messageClassification';
+import { personalizationSyncWorker } from '@/workers/personalizationSyncWorker';
 import {
   fetchAllMicrosoftEventsForBaseline,
   fetchMicrosoftDeltaChanges,
@@ -914,6 +915,17 @@ export function runMicrosoftCalendarIncrementalSyncJob(
     }
     return continuation;
   });
+}
+
+/** Personalization sync job: one user's pending signals into their Vespa document, in the user's workspace. */
+export function syncPersonalizationOfUserInWorkspace(userId: string, workspaceId: string): Promise<void> {
+  return asService(
+    [],
+    "personalization sync: one user's pending signals, in the user's workspace",
+    'personalization-sync',
+    workspaceId,
+    async () => await personalizationSyncWorker.syncUser(userId),
+  );
 }
 
 /**

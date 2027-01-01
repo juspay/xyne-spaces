@@ -146,7 +146,7 @@ export function AgentPeopleTabV2({
     setBusyUserId(targetUserId);
     try {
       // The shares endpoint upserts, so a role change is the same call as an add.
-      await addClawAgentShare(agent.slug, user.id, targetUserId, role);
+      await addClawAgentShare(agent, user.id, targetUserId, role);
       refreshShares();
       toast.success('Role updated');
     } catch (err) {
@@ -160,7 +160,7 @@ export function AgentPeopleTabV2({
     if (!user?.id || busyUserId) return;
     setBusyUserId(target.id);
     try {
-      await addClawAgentShare(agent.slug, user.id, target.id, role);
+      await addClawAgentShare(agent, user.id, target.id, role);
       refreshShares();
       toast.success(`${target.name || target.email} added`);
     } catch (err) {
@@ -188,7 +188,7 @@ export function AgentPeopleTabV2({
     if (!user?.id || !transferTarget || transferring) return;
     setTransferring(true);
     try {
-      await transferClawAgentOwnership(agent.slug, user.id, transferTarget.userId);
+      await transferClawAgentOwnership(agent, user.id, transferTarget.userId);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: clawAgentDetailKey(agent.slug) }),
         queryClient.invalidateQueries({ queryKey: ['claw-auth-agents'] }),
@@ -554,7 +554,12 @@ export function AgentPeopleTabV2({
                     <>
                       <button
                         type='button'
-                        onClick={() => cloneRequests.approve.mutate(request)}
+                        onClick={() =>
+                          cloneRequests.approve.mutate(request, {
+                            onError: err =>
+                              toast.error(clawErrorText(err, 'Could not approve this copy')),
+                          })
+                        }
                         disabled={resolving}
                         aria-label='Approve request'
                         title='Approve request'

@@ -11,11 +11,11 @@ import {
   openClawTexts,
 } from './clawRequest';
 import {
-  clawAdminPasskeyHeaders,
   clawConnectorAddressPasskeyHeaders,
   clawTextActivateSignature,
   credentialPlace,
   withSealedClawTexts,
+  type ClawHandle,
   type ConnectorRef,
 } from './clawDevice';
 import { connectorApprovalTarget } from '../../../../../packages/xyne-claw-shared/src/mcp/connector-address';
@@ -83,10 +83,12 @@ export async function getClawAgentBySlug(
   return clawApiRequest(`/agents/${encodeURIComponent(slug)}`, { userId });
 }
 
-export async function approveAgentRequest(userId: string, requestId: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(requestId)}/approve`, {
+export async function approveAgentRequest(userId: string, asked: AgentRequestItem): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/requests/${encodeURIComponent(asked.id)}/approve`, {
     userId,
     method: 'POST',
+    approves: 'request-approve',
+    shown: asked,
   });
 }
 
@@ -96,19 +98,22 @@ export async function approveAgentRequest(userId: string, requestId: string): Pr
  */
 export async function resolveSkillUpdateRequest(
   userId: string,
-  requestId: string,
+  asked: AgentRequestItem,
   decision: 'approve' | 'reject',
-  proposedTextKey?: string | null,
 ): Promise<void> {
-  const deviceSignature = proposedTextKey
-    ? await clawTextActivateSignature(
-        proposedTextKey,
-        decision === 'approve' ? 'activate' : 'reject',
-      )
-    : undefined;
+  const { proposedTextKey } = asked;
+  const body = async (): Promise<string> => {
+    const deviceSignature = proposedTextKey
+      ? await clawTextActivateSignature(
+          proposedTextKey,
+          decision === 'approve' ? 'activate' : 'reject',
+        )
+      : undefined;
+    return JSON.stringify(deviceSignature ? { deviceSignature } : {});
+  };
   await clawApiRequest<unknown>(
-    `/skills/skill-update-requests/${encodeURIComponent(requestId)}/${decision}`,
-    { userId, method: 'POST', body: JSON.stringify(deviceSignature ? { deviceSignature } : {}) },
+    `/skills/skill-update-requests/${encodeURIComponent(asked.id)}/${decision}`,
+    { userId, method: 'POST', body, shown: asked, approves: 'skill-update-approve' },
   );
 }
 
@@ -256,10 +261,9 @@ export async function listAdminMcpServers(userId: string): Promise<AdminMcpServe
  * Asks for the admin's passkey (from the click).
  */
 export async function revokeMcpServerCredentials(userId: string, type: string): Promise<void> {
-  const headers = await clawAdminPasskeyHeaders('mcp-connector-revoke', type);
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/revoke-credentials`,
-    { userId, method: 'POST', headers },
+    { userId, method: 'POST', approves: 'mcp-connector-revoke' },
   );
 }
 
@@ -284,35 +288,48 @@ export async function setMcpGlobalCredentials(
 ): Promise<void> {
   const path = `/admin/mcp-servers/${encodeURIComponent(server.type)}/global-credentials`;
   const place = credentialPlace.orgConnector(server);
-  const box = await connectorCredentialsBody(`${path}/intake`, userId, place, credentials);
-  await clawApiRequest<unknown>(path, { userId, method: 'PUT', body: JSON.stringify(box) });
+  // Signed for each send: the passkey prompt can outlast a signature.
+  const body = async (): Promise<string> =>
+    JSON.stringify(await connectorCredentialsBody(`${path}/intake`, userId, place, credentials));
+  await clawApiRequest<unknown>(path, {
+    userId,
+    method: 'PUT',
+    approves: 'org-connection-save',
+    body,
+  });
 }
 
 export async function deleteMcpGlobalCredentials(userId: string, type: string): Promise<void> {
   await clawApiRequest<unknown>(
     `/admin/mcp-servers/${encodeURIComponent(type)}/global-credentials`,
-    { userId, method: 'DELETE' },
+    { userId, method: 'DELETE', approves: 'org-connection-remove' },
   );
 }
 
-export async function promoteAgent(userId: string, slug: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/promote`, {
+export async function promoteAgent(userId: string, agent: ClawHandle): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/promote`, {
     userId,
     method: 'POST',
+    approves: 'agent-promote',
+    shown: agent,
   });
 }
 
-export async function demoteAgent(userId: string, slug: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}/demote`, {
+export async function demoteAgent(userId: string, agent: ClawHandle): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}/demote`, {
     userId,
     method: 'POST',
+    approves: 'agent-demote',
+    shown: agent,
   });
 }
 
-export async function deleteAgent(userId: string, slug: string): Promise<void> {
-  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(slug)}`, {
+export async function deleteAgent(userId: string, agent: ClawHandle): Promise<void> {
+  await clawApiRequest<unknown>(`/agents/${encodeURIComponent(agent.slug)}`, {
     userId,
     method: 'DELETE',
+    approves: 'agent-delete',
+    shown: agent,
   });
 }
 

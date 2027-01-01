@@ -311,19 +311,19 @@ export function AdminPage({ userId }: Props) {
     }
   };
 
-  const handlePromote = async (slug: string) => {
-    if (!confirm(`Promote "${slug}" to global?`)) return;
-    try { await promoteAgent(slug, userId); load(); } catch (err) { console.error("[admin] promote error:", err); }
+  const handlePromote = async (agent: AgentLight) => {
+    if (!confirm(`Promote "${agent.slug}" to global?`)) return;
+    try { await promoteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Promote failed"); }
   };
 
-  const handleDemote = async (slug: string) => {
-    if (!confirm(`Demote "${slug}" to personal?`)) return;
-    try { await demoteAgent(slug, userId); load(); } catch (err) { console.error("[admin] demote error:", err); }
+  const handleDemote = async (agent: AgentLight) => {
+    if (!confirm(`Demote "${agent.slug}" to personal?`)) return;
+    try { await demoteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Demote failed"); }
   };
 
   const handleDelete = async (agent: AgentLight) => {
     if (!confirm(`Delete "${agent.name}"? This cannot be undone.`)) return;
-    try { await deleteAgent(agent.slug, userId); load(); } catch (err) { console.error("[admin] delete error:", err); }
+    try { await deleteAgent(agent, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Delete failed"); }
   };
 
   const handleViewAgent = useCallback(async (slug: string) => {
@@ -354,12 +354,13 @@ export function AdminPage({ userId }: Props) {
   const [rowUploadSlug, setRowUploadSlug] = useState<string | null>(null);
   const [rowUploadError, setRowUploadError] = useState<string | null>(null);
 
-  const startSpacesFlow = useCallback(async (requestId: string, agentSlug: string) => {
+  const startSpacesFlow = useCallback(async (asked: AgentRequestItem, agentSlug: string) => {
+    const requestId = asked.id;
     // First approve the request
     try {
-      await approveRequest(requestId, userId);
+      await approveRequest(asked, userId);
     } catch (err) {
-      console.error("[admin] approve error:", err);
+      alert(err instanceof Error ? err.message : "Approve failed");
       return;
     }
     // Already added to this workspace? Then there is nothing to set up.
@@ -520,7 +521,7 @@ export function AdminPage({ userId }: Props) {
                       </button>
                     )}
                     {r.targetType === "skill" ? (
-                      <button onClick={async () => { try { await approveRequest(r.id, userId); load(); } catch (err) { console.error("[admin] approve error:", err); } }}
+                      <button onClick={async () => { try { await approveRequest(r, userId); load(); } catch (err) { alert(err instanceof Error ? err.message : "Approve failed"); } }}
                         className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve">
                         <CheckCircle size={16} /> Approve
                       </button>
@@ -529,7 +530,7 @@ export function AdminPage({ userId }: Props) {
                       // wizard. startSpacesFlow approves the request first (which
                       // promotes scope to global for push_to_global) and then walks
                       // through Create → Install → Configure → Photo as needed.
-                      <button onClick={() => startSpacesFlow(r.id, r.agentSlug!)}
+                      <button onClick={() => startSpacesFlow(r, r.agentSlug!)}
                         className="flex items-center gap-1 rounded px-3 py-1.5 text-sm text-green-400 transition hover:bg-green-950" title="Approve & Setup">
                         <CheckCircle size={16} /> Approve & Setup
                       </button>
@@ -792,7 +793,7 @@ export function AdminPage({ userId }: Props) {
                           <ImageIcon size={14} /> Upload Photo
                         </button>
                       )}
-                      <button onClick={() => handleDemote(a.slug)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-orange-400 hover:bg-zinc-800" title="Demote to personal">
+                      <button onClick={() => handleDemote(a)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-orange-400 hover:bg-zinc-800" title="Demote to personal">
                         <ArrowDownCircle size={14} /> Demote
                       </button>
                       <button onClick={() => handleDelete(a)} className="rounded p-1 text-zinc-600 hover:bg-red-950 hover:text-red-400" title="Delete">
@@ -847,7 +848,7 @@ export function AdminPage({ userId }: Props) {
                           <ImageIcon size={14} /> Upload Photo
                         </button>
                       )}
-                      <button onClick={() => handlePromote(a.slug)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-green-400 hover:bg-zinc-800" title="Promote to global">
+                      <button onClick={() => handlePromote(a)} className="flex items-center gap-1 rounded px-2 py-1 text-xs text-green-400 hover:bg-zinc-800" title="Promote to global">
                         <ArrowUpCircle size={14} /> Promote
                       </button>
                       <button onClick={() => handleDelete(a)} className="rounded p-1 text-zinc-600 hover:bg-red-950 hover:text-red-400" title="Delete">

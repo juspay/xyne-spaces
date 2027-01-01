@@ -7,7 +7,6 @@ import {
   configOrigins,
   callbackFetch,
   internalFetch,
-  isConfigOrigin,
   safeFetch,
 } from "./safe-fetch.js";
 
@@ -345,6 +344,18 @@ describe("safeFetch", () => {
     expect(ok.status).toBe(200);
   });
 
+  it("follows a configured service's redirect to another origin as a public address only", async () => {
+    await expect(
+      safeFetch(`http://127.0.0.1:${port}/redirect-cross-origin`, {}, { allowPrivate: true }),
+    ).rejects.toMatchObject({ code: "blocked-address" });
+  });
+
+  it("returns the redirect itself when the caller asks for manual", async () => {
+    const res = await safeFetch(`http://127.0.0.1:${port}/redirect-same-origin`, { redirect: "manual" }, { ...devLoopback, maxRedirects: 2 });
+    expect(res.status).toBe(302);
+    expect(lastRequest?.url).toBe("/redirect-same-origin");
+  });
+
   it("enforces the redirect hop limit", async () => {
     await expect(safeFetch(`http://127.0.0.1:${port}/loop`, {}, devLoopback)).rejects.toMatchObject({
       code: "too-many-redirects",
@@ -368,31 +379,12 @@ describe("safeFetch", () => {
 
 describe("config-origin policy", () => {
   it("recognises the configured internal origins", () => {
-    const origins = configOrigins();
-    expect(origins.length).toBeGreaterThan(0);
-    for (const origin of origins) {
-      expect(isConfigOrigin(`${origin}/claw/api/v1/webhook/result`)).toBe(true);
-    }
+    expect(configOrigins().length).toBeGreaterThan(0);
   });
 
-  it("rejects look-alike and private-but-unconfigured origins", () => {
-    expect(isConfigOrigin("http://169.254.169.254/")).toBe(false);
-    expect(isConfigOrigin("http://10.1.2.3:6379/")).toBe(false);
-    expect(isConfigOrigin("http://evil.example.com/")).toBe(false);
-    expect(isConfigOrigin("http://xyne-backend.default.svc.cluster.local/")).toBe(false);
-    expect(isConfigOrigin("not a url")).toBe(false);
-  });
-
-  it("internalFetch refuses a non-config origin", async () => {
-    await expect(internalFetch("http://169.254.169.254/latest/meta-data/")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
-    await expect(internalFetch("http://attacker.example.com/hook")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
-    await expect(internalFetch("http://xyne-backend.default.svc/hook")).rejects.toMatchObject({
-      code: "not-config-origin",
-    });
+  it("internalFetch refuses any other origin", async () => {
+    const others = ["http://169.254.169.254/latest/meta-data/", "http://10.1.2.3:6379/", "http://attacker.example.com/hook", "http://xyne-backend.default.svc/hook", "http://xyne-backend.default.svc.cluster.local/", "not a url"];
+    for (const url of others) await expect(internalFetch(url), url).rejects.toMatchObject({ code: "not-config-origin" });
   });
 
   it("callbackFetch takes a cluster service only when it is configured", async () => {

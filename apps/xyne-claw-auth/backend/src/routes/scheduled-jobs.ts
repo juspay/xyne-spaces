@@ -5,6 +5,7 @@
  * GET    /scheduled-jobs            — list jobs (filter by userId, status)
  * GET    /scheduled-jobs/:id        — get single job
  * DELETE /scheduled-jobs/:id        — cancel a job
+ * POST   /scheduled-jobs/:id/reschedule — a running agent asks to move a job; its owner approves on a card
  * POST   /scheduled-jobs/:id/result — callback from xyne-claw after scheduled run
  */
 
@@ -42,7 +43,7 @@ import {
 import { cancelRunRecovery, handleRunCompletion, isReplacedRun } from "../queue/run-recovery-worker.js";
 import { anyRunStopped } from "../lib/brain-run-stops.js";
 import { deliverToJobThread } from "../lib/scheduled-job-card.js";
-import { buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
+import { buildJobRescheduleFlow, buildScheduledJobApprovalFlow, withSpacesAppId } from "xyne-claw-shared";
 // cron-parser v4 is CJS (`module.exports = CronParser`). Node's native ESM
 // loader can't statically detect named exports from that pattern, so a
 // `import { parseExpression } from "cron-parser"` throws at runtime even
@@ -63,6 +64,7 @@ import { AGENT_RUN_USER, isAgentRunUser } from "../lib/agent-owned-run.js";
 import { resolveSessionContext } from "../lib/session-context.js";
 import { storeText } from "../lib/data-plane.js";
 import { JOB_TEXTS, jobTextHash } from "../lib/scheduled-job-approval.js";
+import { MIN_ONCE_DELAY_MS, ist, queueAtSavedTime, timeInWords, timeOf } from "../lib/scheduled-job-time.js";
 import { ROW_ID, TextInput, newRowId, textSource } from "./texts.js";
 import { isPerson, principalOf } from "../acl/principal.js";
 import * as job from "../acl/policies/scheduled-job.js";
@@ -349,18 +351,14 @@ async function postScheduledFailureNotice(row: {
   await postAgentMessage(bot, { channelId: dmResult.channelId, markdownText: message, metadata: { contentFormat: "markdown" } });
 }
 
-/**
- * Post the approval card of a `pending_approval` job in the thread it was asked for in, else as a DM
- * to its owner. The job stays inert until the card is approved (routes/flow-action.ts
- * schedule-approval). A job of the agent's own run always has a thread: whoever sees it may approve.
- */
-async function postScheduledJobApprovalCard(opts: {
-  row: { id: string; userId: string; agentSlug: string; orgId: string; workspaceId: string | null; label: string | null; task: string; context: string | null };
-  thread: { channelId: string; conversationId: string } | null;
-  postsTo: string;
-  scheduleSummary: string;
-}): Promise<void> {
-  const { row, thread, postsTo, scheduleSummary } = opts;
+type Flow = ReturnType<typeof buildScheduledJobApprovalFlow>;
+
+/** Post a card about a job, as its agent's bot, in `thread`, else as a DM to the job's owner. */
+async function postJobCard(
+  row: { id: string; userId: string; agentSlug: string; orgId: string; workspaceId: string | null },
+  thread: { channelId: string; conversationId: string } | null,
+  build: (agent: { id: string; name: string }) => Flow | Promise<Flow>,
+): Promise<void> {
   const agent = await prisma.agent.findFirst({ where: { slug: row.agentSlug, orgId: row.orgId } });
   if (!agent) {
     log.error(`[scheduled-jobs/approval] Agent ${row.agentSlug} not found — cannot post approval card for job ${row.id}`);
@@ -383,19 +381,7 @@ async function postScheduledJobApprovalCard(opts: {
   }
   const spacesAppUserId = botAuth.botUserId;
 
-  const flow = withSpacesAppId(buildScheduledJobApprovalFlow({
-    scheduledJobId: row.id,
-    creatorUserId: row.userId,
-    scheduleSummary,
-    task: row.task,
-    ...(row.context ? { context: row.context } : {}),
-    postsTo,
-    ...(row.label ? { label: row.label } : {}),
-    agentId: agent.id,
-    agentSlug: row.agentSlug,
-    ...(isAgentRunUser(row.userId) && thread ? { conversationId: thread.conversationId } : {}),
-  }), agent.spacesAppId);
-  const card = sealCard({ ...flow, data: { ...flow.data, textHash: await jobTextHash(row) } });
+  const card = sealCard(withSpacesAppId(await build(agent), agent.spacesAppId));
 
   if (thread) {
     await spacesBot("chat/postMessage", { body: { ...thread, flow: card, userId: spacesAppUserId, workspaceId } }, bot);
@@ -413,6 +399,35 @@ async function postScheduledJobApprovalCard(opts: {
     userId: spacesAppUserId,
     workspaceId,
   } }, bot);
+}
+
+/**
+ * Post the approval card of a `pending_approval` job in the thread it was asked for in, else as a DM
+ * to its owner. The job stays inert until the card is approved (routes/flow-action.ts
+ * schedule-approval). A job of the agent's own run always has a thread: whoever sees it may approve.
+ */
+async function postScheduledJobApprovalCard(opts: {
+  row: { id: string; userId: string; agentSlug: string; orgId: string; workspaceId: string | null; label: string | null; task: string; context: string | null };
+  thread: { channelId: string; conversationId: string } | null;
+  postsTo: string;
+  scheduleSummary: string;
+}): Promise<void> {
+  const { row, thread, postsTo, scheduleSummary } = opts;
+  await postJobCard(row, thread, async (agent) => {
+    const flow = buildScheduledJobApprovalFlow({
+      scheduledJobId: row.id,
+      creatorUserId: row.userId,
+      scheduleSummary,
+      task: row.task,
+      ...(row.context ? { context: row.context } : {}),
+      postsTo,
+      ...(row.label ? { label: row.label } : {}),
+      agentId: agent.id,
+      agentSlug: row.agentSlug,
+      ...(isAgentRunUser(row.userId) && thread ? { conversationId: thread.conversationId } : {}),
+    });
+    return { ...flow, data: { ...flow.data, textHash: await jobTextHash(row) } };
+  });
 }
 
 const MAX_ONCE_DELAY_MS = 89 * 24 * 60 * 60 * 1000;
@@ -632,7 +647,6 @@ router.post("/", guard({
 
   // Not enqueued: approving the card arms it (routes/flow-action.ts).
   if (needsApproval) {
-    const ist = (at: Date): string => `${at.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`;
     const thread = channelId && conversationId ? { channelId, conversationId } : null;
     try {
       await postScheduledJobApprovalCard({
@@ -874,7 +888,6 @@ router.patch("/:id", guard({ who: ["user"], params: { id: job.own }, body: { tar
   }
 
   let onceRescheduled = false;
-  let newDelayMsForRescheduledOnce = 0;
   if (nextRunAt !== undefined) {
     if (row.type !== "once") {
       throw badRequest("nextRunAt can only be changed on type='once' jobs");
@@ -889,13 +902,12 @@ router.patch("/:id", guard({ who: ["user"], params: { id: job.own }, body: { tar
     const newDelayMs = newDate.getTime() - Date.now();
     // 5s floor so a clock-skew race between client/server doesn't push
     // the new schedule into the past on submit.
-    if (newDelayMs < 5_000) {
+    if (newDelayMs < MIN_ONCE_DELAY_MS) {
       throw badRequest("nextRunAt must be at least 5 seconds in the future");
     }
     data.nextRunAt = newDate;
     data.delayMs = BigInt(newDelayMs);
     onceRescheduled = true;
-    newDelayMsForRescheduledOnce = newDelayMs;
   }
 
   // Last, so a refused field leaves every text as it was. task is the agent instruction executed on
@@ -910,63 +922,16 @@ router.patch("/:id", guard({ who: ["user"], params: { id: job.own }, body: { tar
 
   const updated = await prisma.scheduledJob.update({ where: { id: row.id }, data });
 
-  // Re-bind the BullMQ scheduler so the new pattern actually takes effect
-  // in Redis. upsertJobScheduler is idempotent — re-registering the same
-  // schedulerId with a new pattern atomically replaces it.
-  if (cronChanged) {
-    const schedulerId = updated.bullSchedulerId ?? `cron-${updated.id}`;
-    const jobData: ScheduledJobData = {
-      scheduledJobId: updated.id,
-      userId: updated.userId,
-      agentSlug: updated.agentSlug,
-      ...(updated.channelId ? { channelId: updated.channelId } : {}),
-      ...(updated.conversationId ? { conversationId: updated.conversationId } : {}),
-    };
+  if (cronChanged || onceRescheduled) {
     try {
-      await enqueueCronJob(schedulerId, jobData, updated.cronExpression!);
-      if (!updated.bullSchedulerId) {
-        await prisma.scheduledJob.update({
-          where: { id: updated.id },
-          data: { bullSchedulerId: schedulerId },
-        });
-      }
-      log.info(`[scheduled-jobs] Rescheduled ${updated.id} → '${updated.cronExpression}'`);
+      await queueAtSavedTime(updated);
+      log.info(`[scheduled-jobs] Rescheduled ${updated.id} → ${timeOf(updated)}`);
     } catch (err) {
-      log.error(`[scheduled-jobs] Failed to re-bind scheduler ${schedulerId}:`, err);
-      // DB is already updated — surface the Redis failure so the caller
-      // knows the binding may be stale and can retry.
-      throw new HttpError(500, "The new schedule is saved, but could not be started. Pause and resume the job to start it.");
-    }
-  }
-
-  // Once-job reschedule: cancel the prior BullMQ delayed job (if still
-  // pending) and re-enqueue with the new delay. Cancel is best-effort —
-  // if the old job already fired or was already cleaned up, ignore.
-  if (onceRescheduled) {
-    if (updated.bullJobId) {
-      await cancelJob(updated.bullJobId).catch((err) => {
-        log.warn(`[scheduled-jobs] Failed to cancel old bullJob ${updated.bullJobId} for ${updated.id}:`, err instanceof Error ? err.message : err);
-      });
-    }
-    const jobData: ScheduledJobData = {
-      scheduledJobId: updated.id,
-      userId: updated.userId,
-      agentSlug: updated.agentSlug,
-      ...(updated.channelId ? { channelId: updated.channelId } : {}),
-      ...(updated.conversationId ? { conversationId: updated.conversationId } : {}),
-    };
-    try {
-      const newBullJobId = await enqueueDelayedJob(jobData, newDelayMsForRescheduledOnce);
-      await prisma.scheduledJob.update({
-        where: { id: updated.id },
-        data: { bullJobId: newBullJobId },
-      });
-      log.info(`[scheduled-jobs] Rescheduled once-job ${updated.id} → fires at ${updated.nextRunAt?.toISOString()} (delay ${newDelayMsForRescheduledOnce}ms)`);
-    } catch (err) {
-      log.error(`[scheduled-jobs] Failed to re-enqueue once-job ${updated.id}:`, err);
-      // DB is ahead of Redis. The next fire won't happen until the user
-      // retries the reschedule. Surface this so the caller knows.
-      throw new HttpError(500, "The new time is saved, but could not be started. Save it again.");
+      // The row is already updated: say so, as the queue may still have the old time.
+      log.error(`[scheduled-jobs] Failed to queue ${updated.id} at its new time:`, err);
+      throw new HttpError(500, cronChanged
+        ? "The new schedule is saved, but could not be started. Pause and resume the job to start it."
+        : "The new time is saved, but could not be started. Save it again.");
     }
   }
 
@@ -1202,6 +1167,70 @@ router.post(
     ok(res, { id: updated.id, status: updated.status });
   }),
 );
+
+// ── POST /:id/reschedule — a running agent asks for another time ──────
+//
+// Changes nothing: posts a card with the old and the new time, and the job moves when its owner
+// approves there (routes/flow-action.ts "job-reschedule"). A person changes the time with PATCH.
+router.post("/:id/reschedule", guard({ who: ["run"], params: { id: job.own } }), asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+  const row = await prisma.scheduledJob.findUnique({ where: { id: req.params.id } });
+  if (!row) throw notFound("Not found");
+  const auth = await assertCanControlScheduledJob(req, row, { ownerOnly: true });
+  if (auth.ok === false) throw new HttpError(auth.status, auth.error);
+  if (row.status === "pending_approval") throw badRequest("This job is waiting for approval. Its card has to be approved or declined first");
+  if (row.status !== "active" && row.status !== "paused") throw badRequest(`Only active or paused jobs can be moved (current status: ${row.status})`);
+
+  const to = newTime(row.type, req.body as { cronExpression?: unknown; runAt?: unknown });
+  const from = timeOf(row);
+  const [fromWords, toWords] = [timeInWords(row.type, from), timeInWords(row.type, to)];
+  // As the card would show them.
+  if (toWords === fromWords) throw badRequest("The job already runs at that time, to the minute");
+
+  // In the Spaces thread the agent was asked in, in the job's workspace (its bot posts the card). A twin
+  // speaks for its person there, so its card goes to them alone, as does one asked for anywhere else.
+  const p = principalOf(req);
+  const run = p?.kind === "run"
+    ? await prisma.agentRun.findUnique({ where: { sessionId: p.sessionId }, select: { triggerSource: true, workspaceId: true, channelId: true, conversationId: true } })
+    : null;
+  const thread = run?.triggerSource === "spaces" && run.workspaceId === row.workspaceId && row.agentSlug !== "digital-twin" && run.channelId && run.conversationId
+    ? { channelId: run.channelId, conversationId: run.conversationId }
+    : null;
+  try {
+    await postJobCard(row, thread, (agent) => buildJobRescheduleFlow({
+      scheduledJobId: row.id,
+      creatorUserId: row.userId,
+      agentSlug: row.agentSlug,
+      agentName: agent.name,
+      from,
+      to,
+      fromWords,
+      toWords,
+      paused: row.status === "paused",
+    }));
+  } catch (err) {
+    log.error(`[scheduled-jobs] reschedule card for job ${row.id} not posted: ${errMsg(err)}`);
+    throw new HttpError(502, "Couldn't post the approval card, so the job keeps its time");
+  }
+  log.info(`[scheduled-jobs] Asked to move job ${row.id}`);
+  ok(res, { id: row.id, status: row.status, requiresApproval: true, card: thread ? "thread" : "dm" });
+}));
+
+/** The time a job of `type` is asked to move to, checked as for a new job. */
+function newTime(type: string, { cronExpression, runAt }: { cronExpression?: unknown; runAt?: unknown }): string {
+  if (type === "cron") {
+    if (typeof cronExpression !== "string") throw badRequest("This is a recurring job: pass cronExpression");
+    const v = validateCronExpression(cronExpression);
+    if (!v.ok) throw badRequest(v.error);
+    return v.cron;
+  }
+  // With its offset, so it can't be read in another time zone than the one meant.
+  const at = typeof runAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/i.test(runAt) ? new Date(runAt) : null;
+  if (!at || isNaN(at.getTime())) throw badRequest("This is a one-time job: pass runAt, a date and time with its offset (e.g. '2026-05-26T19:30:00+05:30')");
+  const delay = at.getTime() - Date.now();
+  if (delay < MIN_ONCE_DELAY_MS) throw badRequest("runAt must be at least 5 seconds in the future");
+  if (delay > MAX_ONCE_DELAY_MS) throw badRequest("A one-time job can be at most 89 days away");
+  return at.toISOString();
+}
 
 // Delete is restricted to the job owner or an agent admin of the job's org — never a running
 // agent's tool acting beyond its own user's jobs.

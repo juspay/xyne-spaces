@@ -11,6 +11,7 @@
 import { MAX_OPENED_BYTES } from "./delivered-files.js";
 import { convertAttachments, type AttachmentInput, type ResolvedAttachment } from "xyne-claw-shared/attachments";
 import { withReaderCall } from "xyne-claw-shared/reader";
+import { isImageOrVideo, UPLOAD_FILE_MAX_BYTES, UPLOAD_FILES_MAX, UPLOAD_MEDIA_MAX_BYTES } from "xyne-claw-shared/upload-limits";
 
 /** One file for runs/start. */
 export interface RunFile {
@@ -78,15 +79,8 @@ export function named(files: RunFile[]): RunFile[] {
   });
 }
 
-// The images a model takes as an image block; any other image (SVG) is converted here.
-const MODEL_IMAGES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
-const isImageOrVideo = (a: { mimeType?: string | undefined }) => {
-  const mime = (a.mimeType ?? "").split(";")[0]!.trim().toLowerCase();
-  return MODEL_IMAGES.has(mime) || mime.startsWith("video/");
-};
-
 /** Of one run's uploads together, as claw-auth holds them while it converts them: a full chat upload. */
-const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = UPLOAD_FILES_MAX * UPLOAD_FILE_MAX_BYTES;
 
 /** The room left for one run's uploads. Images and videos not in storage go to claw in one body (MAX_OPENED_BYTES). */
 export class UploadBudget {
@@ -94,14 +88,14 @@ export class UploadBudget {
   private inline = MAX_OPENED_BYTES;
 
   room(mimeType: string | undefined, stored = false): number {
-    return isImageOrVideo({ mimeType }) && !stored ? Math.min(this.all, this.inline) : this.all;
+    return isImageOrVideo(mimeType) && !stored ? Math.min(this.all, this.inline) : this.all;
   }
 
   /** Counts a file in; false when there is no room for it. */
   add(mimeType: string | undefined, bytes: number, stored = false): boolean {
     if (bytes > this.room(mimeType, stored)) return false;
     this.all -= bytes;
-    if (isImageOrVideo({ mimeType }) && !stored) this.inline -= bytes;
+    if (isImageOrVideo(mimeType) && !stored) this.inline -= bytes;
     return true;
   }
 }
@@ -137,8 +131,8 @@ export async function runFiles(
   person: string,
 ): Promise<{ files: RunFile[]; forClaw: AttachmentInput[] }> {
   const all = attachments ?? [];
-  const forClaw = all.filter(isImageOrVideo);
-  const documents = await resolve(all.filter((a) => !isImageOrVideo(a)), log);
+  const forClaw = all.filter((a) => isImageOrVideo(a.mimeType));
+  const documents = await resolve(all.filter((a) => !isImageOrVideo(a.mimeType)), log);
   const converted = documents.length > 0 ? (await withReaderCall({ person }, () => convertAttachments(documents, log))).derivedContextFiles : [];
   const files = withinLimits(named([...contextFiles, ...converted].map((f) => ({ name: fileNameFor(f.path), text: f.content }))));
   return { files, forClaw };

@@ -1,4 +1,8 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { Router, type Request, type Response } from "express";
+import { publicError } from "../lib/http.js";
+import { normalizeAttachmentBase64 } from "xyne-claw-shared/attachments";
+import { screenUploadFiles } from "../lib/upload-screening.js";
 import { errKind, errMsg } from "../lib/errors.js";
 import { randomUUID } from "node:crypto";
 import { CONFIG } from "../config.js";
@@ -670,12 +674,21 @@ publicRouter.post(
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
     }
-    // A file comes with its bytes. Any other field a client sends is left out.
-    const attachments = Array.isArray(sentAttachments)
-      ? (sentAttachments as StreamAttachment[])
-          .filter((a) => typeof a?.data === "string")
-          .map((a) => ({ fileName: String(a.fileName ?? "attachment"), mimeType: String(a.mimeType ?? "application/octet-stream"), data: a.data }))
-      : undefined;
+    // A file comes with its bytes, re-encoded so that what is screened, stored and sent on
+    // is the same. Any other field a client sends is left out.
+    const attachments: StreamAttachment[] | undefined = Array.isArray(sentAttachments) ? [] : undefined;
+    for (const a of attachments ? (sentAttachments as StreamAttachment[]) : []) {
+      if (typeof a?.data !== "string") continue;
+      const fileName = String(a.fileName ?? "attachment");
+      const mimeType = String(a.mimeType ?? "application/octet-stream");
+      const buffer = Buffer.from(normalizeAttachmentBase64(a.data.trim()), "base64");
+      const rejected = screenUploadFiles([{ originalname: fileName, mimetype: mimeType, buffer }]);
+      if (rejected) {
+        res.status(400).json({ success: false, error: `File "${rejected.filename}" was rejected: ${rejected.reason}` });
+        return;
+      }
+      attachments?.push({ fileName, mimeType, data: buffer.toString("base64") });
+    }
 
     const normalizedDesignSelection = (() => {
       if (studioMode !== "design" || !designSelection || typeof designSelection !== "object") return null;
@@ -2083,7 +2096,7 @@ publicRouter.post(
     if (!res.headersSent) {
       res.status(500).json({ success: false, error: "Internal server error" });
     } else if (!res.writableEnded) {
-      res.write(`event: error\ndata: ${JSON.stringify({ error: err instanceof Error ? err.message : "Internal error" })}\n\n`);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: publicError(err, "Internal error") })}\n\n`);
       res.end();
     }
   } finally {
@@ -2137,7 +2150,8 @@ publicRouter.post("/cancel", requireAuth, guard({ who: ["user"] }), async (req: 
     const cancelled = await cancelRun(sessionId, run.userId);
     if (cancelled.status !== 200) {
       const error = typeof cancelled.body["error"] === "string" ? cancelled.body["error"] : undefined;
-      res.status(502).json({ success: false, error: error ?? `Cancel failed: HTTP ${cancelled.status}` });
+      log.error(`[run-stream] cancel failed session=${sessionId}: ${error ?? `HTTP ${cancelled.status}`}`);
+      res.status(502).json({ success: false, error: "Could not stop the run. Try again." });
       return;
     }
 
@@ -3053,7 +3067,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
         error: userFacingError,
       });
       if (cb.status !== 200) {
-        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+        log.warn(`[run-stream/sse] failed-callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
       }
     } catch (err) {
       log.error(`[run-stream/sse] failed-callback POST threw (stream=${streamId}): ${errMsg(err)}`);
@@ -3073,7 +3087,7 @@ async function runViaSseTransport(opts: RunViaSseOpts): Promise<void> {
     agentSlug: slug,
   }));
   if (cb.status !== 200) {
-    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+    log.warn(`[run-stream/sse] /callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
   }
 }
 

@@ -9,6 +9,7 @@
  * with max-turn + cost guards so a transient judge outage never strands a
  * goal in an infinite loop.
  */
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { createLogger, createTraceId } from "../logger.js";
@@ -62,7 +63,7 @@ export async function judgeGoalViaClaw(req: GoalJudgeRequest, usage: UsageScope 
       const body = await res.text().catch(() => "");
       logger.warn("[goal-judge-client] non-OK from claw", {
         status: res.status,
-        body: body.slice(0, 200),
+        reply: replyForLog(body),
       });
       return { done: false, reason: "judge_unavailable" };
     }

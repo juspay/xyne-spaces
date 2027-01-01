@@ -35,6 +35,7 @@ import {
 import { isAgentAdmin } from "../middleware/agent-acl.js";
 import { resolveAgentCapabilities, toConfigTools, unknownToolsNote } from "./agent-card.js";
 import { writeAuditLog } from "./audit.js";
+import { auditSubagent } from "./subagent-audit.js";
 import { clearConnectorTools, isBuiltInConnector } from "./connector-visibility.js";
 import { DataPlaneError, isPersonsText, storeText, type ToolApproval } from "./data-plane.js";
 import { createLogger } from "../logger.js";
@@ -307,13 +308,7 @@ async function createSubagent(params: Record<string, unknown>, userId: string): 
   const put = await storeText({ orgId, userId }, "subagent-prompt", { orgId, subagentId: created.id }, { plain: systemPrompt, reason: "agent-tool-approved" });
   await subagentDefinitionRepository.update(name, orgId, { systemPrompt: put.marker });
 
-  await writeAuditLog({
-    actorUserId: userId,
-    eventType: "SUBAGENT_CREATED",
-    targetId: created.id,
-    description: `agent-authored subagent "${name}" approved from a create-subagent card`,
-    metadata: { subagents: resolved.subagents, custom: resolved.custom },
-  }).catch(() => {});
+  await auditSubagent({ id: created.id, orgId }, userId, "create", { card: true, subagents: resolved.subagents, custom: resolved.custom });
   log.info(`[create-subagent] created ${name} (id=${created.id}) owner=${userId} org=${orgId}`);
 
   const note = unknownToolsNote(resolved.unknown);
@@ -332,10 +327,14 @@ async function updateSubagent(params: Record<string, unknown>, userId: string, a
 
   // Mirrors canEditSubagent in routes/subagents.ts: creator, EDITOR share, agent admin.
   const share = await subagentShareRepository.findBySubagentAndUser(existing.id, userId);
-  const mayEdit =
-    existing.createdByUserId === userId || share?.role === "EDITOR" || (await isAgentAdmin(userId, existing.orgId));
+  const othersAsAdmin = existing.createdByUserId !== userId && (await isAgentAdmin(userId, existing.orgId));
+  const mayEdit = existing.createdByUserId === userId || share?.role === "EDITOR" || othersAsAdmin;
   if (!mayEdit) {
     return { ok: false, error: `You don't have permission to change the subagent "${name}".` };
+  }
+  // Asks for the admin's passkey, which only the page can (DELETE /subagents/:name).
+  if (othersAsAdmin && params["enabled"] === false) {
+    return { ok: false, error: `Turn off the subagent "${name}" on its page in Claw.` };
   }
 
   const data: Record<string, unknown> = {};
@@ -373,13 +372,7 @@ async function updateSubagent(params: Record<string, unknown>, userId: string, a
   }
 
   await subagentDefinitionRepository.update(name, orgId, data);
-  await writeAuditLog({
-    actorUserId: userId,
-    eventType: "SUBAGENT_UPDATED",
-    targetId: existing.id,
-    description: `subagent "${name}" updated from an update-subagent card (${changed.join(", ")})`,
-    metadata: { changed },
-  }).catch(() => {});
+  await auditSubagent({ id: existing.id, orgId }, userId, "update", { card: true, changed });
   log.info(`[update-subagent] ${name} updated by ${userId} fields=${changed.join(",")}`);
 
   return { ok: true, message: `Subagent "${name}" updated — changed ${changed.join(", ")}.`, ...(note ? { note } : {}) };

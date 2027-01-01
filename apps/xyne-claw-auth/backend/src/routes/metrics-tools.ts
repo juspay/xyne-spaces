@@ -58,7 +58,7 @@ function sendError(res: Response, tag: string, err: unknown): void {
     ? 400
     : message === "x-user-id header is required" ? 401 : message === "orgId is required" ? 400 : 500;
   if (status === 500) log.error(`[metrics${tag}] error:`, err);
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: status === 500 ? "Internal server error" : message });
 }
 
 const flag = (v: unknown): boolean => v === "1" || v === "true";
@@ -84,7 +84,7 @@ metricsToolsRouter.get("/tools", guard({ who: ["user"], check: member }), async 
     const sort: ToolSortKey = (TOOL_SORT_KEYS as readonly string[]).includes(rawSort) ? (rawSort as ToolSortKey) : "errors";
     const dir = req.query["dir"] === "asc" ? "asc" : "desc";
     const limit = parseIntParam(req.query["limit"], DEFAULT_TOOL_PAGE, 1, MAX_TOOL_PAGE);
-    const offset = parseIntParam(req.query["offset"], 0, 0, Number.MAX_SAFE_INTEGER);
+    const offset = parseIntParam(req.query["offset"], 0, 0);
     const search = str(req.query["search"]);
 
     const [rollup, coverage] = await Promise.all([rollupBlock(window), coverageBlock(window)]);
@@ -108,7 +108,7 @@ metricsToolsRouter.get("/tools/error-classes", guard({ who: ["user"], check: mem
     const { window, scope, days, agentSlugs } = await resolveRequestWindow(req, "/metrics/tools/error-classes");
     const tool = str(req.query["tool"])?.slice(0, 200);
     const limit = parseIntParam(req.query["limit"], 50, 1, MAX_TOOL_PAGE);
-    const offset = parseIntParam(req.query["offset"], 0, 0, Number.MAX_SAFE_INTEGER);
+    const offset = parseIntParam(req.query["offset"], 0, 0);
     const perTool = req.query["perTool"] !== undefined ? parseIntParam(req.query["perTool"], 5, 1, 50) : undefined;
     const params = { tool: tool ?? null, limit, offset, perTool: perTool ?? null };
     const { value, cached } = await cachedMetric({ endpoint: KEY.errorClasses, window, params }, METRIC_TTL.current, () =>

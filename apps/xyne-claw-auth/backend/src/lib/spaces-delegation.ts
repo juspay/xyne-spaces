@@ -26,7 +26,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { importSPKI, jwtVerify, decodeProtectedHeader, type CryptoKey, type JWTPayload } from "jose";
+import { compactVerify, importSPKI, jwtVerify, decodeProtectedHeader, type CryptoKey, type JWTPayload } from "jose";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 
@@ -34,6 +34,8 @@ export const DELEGATION_HEADER = "x-spaces-delegation";
 export const DELEGATION_ISSUER = "xyne-spaces";
 export const DELEGATION_AUDIENCE = "xyne-claw-auth";
 export const DELEGATION_TYP = "xyne-spaces-delegation+jwt";
+/** The Claw session token (Spaces claw/sessionToken.ts). */
+export const SESSION_TYP = "xyne-claw-session+jwt";
 const MAX_LIFETIME_SECONDS = 600;
 const CLOCK_TOLERANCE_SECONDS = 30;
 
@@ -83,7 +85,7 @@ const keyCache = new Map<string, Promise<CryptoKey>>();
 
 /** kid -> PEM (SPKI). Parsed once; rotation means adding a kid, then removing the old one. */
 function publicKeyPem(kid: string): string | undefined {
-  return CONFIG.spacesDelegationPublicKeys[kid];
+  return Object.hasOwn(CONFIG.spacesDelegationPublicKeys, kid) ? CONFIG.spacesDelegationPublicKeys[kid] : undefined;
 }
 
 function publicKey(kid: string): Promise<CryptoKey> | undefined {
@@ -209,6 +211,25 @@ async function eventPayload(raw: unknown): Promise<JWTPayload | DelegationError>
     return lifetime.exp - lifetime.iat > MAX_LIFETIME_SECONDS ? "lifetime-too-long" : payload;
   } catch {
     return "invalid";
+  }
+}
+
+/**
+ * The claims of a token of type `typ` that Spaces signed for claw-auth; undefined for any other. One
+ * that has run out counts too, so this says who to count a request by, never who may do something.
+ */
+export async function signedBySpaces(raw: unknown, typ: string): Promise<JWTPayload | undefined> {
+  const token = RawToken.safeParse(raw).data;
+  if (!token) return undefined;
+  try {
+    const header = decodeProtectedHeader(token);
+    const key = header.typ === typ && header.kid ? publicKey(header.kid) : undefined;
+    if (!key) return undefined;
+    const { payload } = await compactVerify(token, await key, { algorithms: ["ES256"] });
+    const claims = JSON.parse(Buffer.from(payload).toString("utf8")) as JWTPayload | null;
+    return claims?.iss === DELEGATION_ISSUER && claims.aud === DELEGATION_AUDIENCE ? claims : undefined;
+  } catch {
+    return undefined;
   }
 }
 

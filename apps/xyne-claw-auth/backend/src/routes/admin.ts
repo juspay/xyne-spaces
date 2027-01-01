@@ -1,10 +1,11 @@
 import { Router, type Request, type Response } from "express";
+import { parseIntParam } from "../lib/metrics-core.js";
 import { connectorBox, connectorIntake, sealTypedConnector } from "../lib/connector-credentials.js";
 import { resolveConnectorDefinition } from "../mcp/connector-definitions.js";
 import { agentCredentialScope } from "../lib/provider-credential-scope.js";
 import { copyToShared } from "../lib/model-credential-flows.js";
 import { errMsg } from "../lib/errors.js";
-import { asyncHandler, ok, badRequest, forbidden, notFound, conflict } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, forbidden, notFound, conflict, errorMiddleware, refusalStatus } from "../lib/http.js";
 import { requireAgentAdmin, getRequesterId, getOrgId, isOrgAdmin, isRequestOrgAdmin, isRequestAgentAdmin, hasSearchEvalAccess, requireRequester, orgAdmins } from "../middleware/agent-acl.js";
 import { windowFromDays } from "../lib/time-window.js";
 import { writeAuditLog } from "../lib/audit.js";
@@ -93,6 +94,7 @@ router.post("/roles", guard({ who: ["user"], check: org.admin }), asyncHandler(a
   // Only to someone in the requester's own org.
   if (!requesterOrgId || targetUser.orgId !== requesterOrgId) throw notFound(`No user matches "${raw}"`);
 
+  await requireAdminPasskey(req, "role-grant", `${raw} ${role}`);
   const grantedRole = await userRoleRepository.upsert(targetUser.id, role, requesterId);
   await writeAuditLog({
     actorUserId: requesterId,
@@ -121,6 +123,7 @@ router.delete("/roles/:userId", guard({ who: ["user"], params: { userId: userAcl
     if (!targetUser || targetUser.orgId !== getOrgId(req)) { res.status(404).json({ success: false, error: "User not found" }); return; }
     if (targetUser.id === requesterId) { res.status(400).json({ success: false, error: `Cannot revoke your own ${role} role` }); return; }
 
+    await requireAdminPasskey(req, "role-revoke", `${userId} ${role}`);
     await userRoleRepository.delete(targetUser.id, role);
     await writeAuditLog({ actorUserId: requesterId, eventType: "ROLE_REVOKED", targetId: targetUser.id, description: `${role} revoked from ${targetUser.email}`, metadata: { targetEmail: targetUser.email, role } });
     log.info(`[admin] ${role} revoked from user=${targetUser.id} by ${requesterId}`);
@@ -130,6 +133,7 @@ router.delete("/roles/:userId", guard({ who: ["user"], params: { userId: userAcl
       res.status(404).json({ success: false, error: "User does not have that role" });
       return;
     }
+    if (refusalStatus(err)) return errorMiddleware(err, req, res, () => {});
     log.error("[admin] revoke role error:", err);
     res.status(500).json({ success: false, error: "Internal server error" });
   }
@@ -153,8 +157,8 @@ router.get("/roles/check/:userId", guard({ who: ["user"] }), asyncHandler(async 
 }));
 
 router.get("/audit-logs", guard({ who: ["user"], check: org.agentAdmin }), asyncHandler(async (req: Request, res: Response) => {
-  const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
-  const offset = Number(req.query["offset"] ?? 0);
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
   const eventType = req.query["eventType"] as string | undefined;
   const targetId = req.query["targetId"] as string | undefined;
   const startRaw = req.query["startDate"] as string | undefined;
@@ -203,6 +207,7 @@ router.put("/llm-endpoints/policy", guard({ who: ["user"], check: org.admin }), 
   const { userId, orgId } = await requireOrgAdminOrg(req);
   const { customEndpoints } = (req.body ?? {}) as { customEndpoints?: unknown };
   if (typeof customEndpoints !== "boolean") throw badRequest("customEndpoints must be a boolean");
+  await requireAdminPasskey(req, "custom-llm-endpoints", customEndpoints ? "on" : "off");
   ok(res, await setOrgCustomLlmEndpoints(orgId, customEndpoints, userId));
 }));
 
@@ -283,8 +288,8 @@ router.get("/scheduled-jobs", guard({ who: ["user"], check: org.agentAdmin }), a
     agentSlug?: string;
     userId?: string;
   };
-  const limit = Math.min(Number(req.query["limit"] ?? 50), 200);
-  const offset = Math.max(Number(req.query["offset"] ?? 0), 0);
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
+  const offset = parseIntParam(req.query["offset"], 0, 0);
 
   // The admin's org-wide view (the guard checked they're an agent admin): their own org's jobs.
   const p = principalOf(req);
@@ -480,6 +485,7 @@ router.put("/mcp-servers/:type/global-credentials", guard({ who: ["user"], param
   if (!org) throw notFound("Organization not found");
   const server = await orgCredentialServer(req.params.type, credOrgId);
 
+  await requireAdminPasskey(req, "org-connection-save", server.type);
   // Tried and sealed by the data plane, under the org.
   const sealed = await sealTypedConnector({ actorUserId: requesterId, ref: { kind: "global", orgId: credOrgId, mcpServerId: server.id }, server, box });
   const data = { ...sealed, setByUserId: requesterId };
@@ -518,6 +524,7 @@ router.delete("/mcp-servers/:type/global-credentials", guard({ who: ["user"], pa
   const orgIdParam = sessionOrg(req);
   const server = await orgCredentialServer(req.params.type, orgIdParam);
 
+  await requireAdminPasskey(req, "org-connection-remove", server.type);
   const { count } = await prisma.globalMcpCredentials.deleteMany({
     where: { mcpServerId: server.id, orgId: orgIdParam },
   });
@@ -652,10 +659,11 @@ router.post("/provider-credentials/:id/bind", guard(CREDENTIAL_AGENT), asyncHand
   const agent = await prisma.agent.findUnique({ where: { id: agentId }, select: { id: true, orgId: true, slug: true } });
   if (!agent) throw notFound("Agent not found");
   if (agent.orgId !== shared.orgId) throw forbidden("Agent and credential belong to different orgs");
-  await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, {
-    model: model?.trim() || null,
-    reasoningEffort: reasoningEffort?.trim() || null,
-  });
+  const settings = { model: model?.trim() || null, reasoningEffort: reasoningEffort?.trim() || null };
+  // The approval names them as words of one line, "-" for none.
+  if ([settings.model, settings.reasoningEffort].some((v) => v && (v === "-" || /\s/.test(v)))) throw badRequest("model and reasoningEffort can't have spaces or be \"-\"");
+  await requireAdminPasskey(req, "shared-key-bind", [shared.id, agentId, settings.model ?? "-", settings.reasoningEffort ?? "-"].join(" "), "agent-admin");
+  await agentProviderCredentialsRepository.bindShared(agentId, shared.provider, shared.id, settings);
   await writeAuditLog({
     actorUserId: requesterId,
     eventType: "PROVIDER_CREDENTIAL_BOUND",
@@ -671,6 +679,7 @@ router.post("/provider-credentials/:id/unbind", guard(CREDENTIAL_AGENT), asyncHa
   if (!agentId) throw badRequest("agentId is required");
   const shared = await sharedProviderCredentialRepository.findById(req.params.id);
   if (!shared || shared.orgId !== sessionOrg(req)) throw notFound("Shared credential not found");
+  await requireAdminPasskey(req, "shared-key-unbind", `${shared.id} ${agentId}`, "agent-admin");
   const { count } = await prisma.agentProviderCredentials.deleteMany({
     where: { agentId, provider: shared.provider, sharedCredentialId: shared.id },
   });
@@ -736,6 +745,7 @@ router.delete("/provider-credentials/:id", guard({ who: ["user"], params: { id: 
   if (!shared || shared.orgId !== sessionOrg(req)) throw notFound("Shared credential not found");
   const bindings = await sharedProviderCredentialRepository.countBindings(shared.id);
   if (bindings > 0) throw conflict(`Credential has ${bindings} bound agent(s) — unbind them first`);
+  await requireAdminPasskey(req, "shared-key-delete", shared.id, "agent-admin");
   await sharedProviderCredentialRepository.delete(shared.id);
   await writeAuditLog({
     actorUserId: requesterId,
@@ -758,7 +768,7 @@ router.get("/dashboard", guard({ who: ["user"], check: orgView }), asyncHandler(
   const orgId = sessionOrg(req);
   const window = windowFromDays(req.query["days"] ?? "30");
   const cutoff = window?.start ?? null;
-  const limit = Math.min(Number(req.query["topUsersLimit"] ?? 10), 50);
+  const limit = parseIntParam(req.query["topUsersLimit"], 10, 1, 50);
 
   const [agentStats, overview, agentRunStats, rawUserActivity, ratingStats, agentsForDashboard, skillUsage, subagentUsage] = await Promise.all([
     agentRepository.dashboardStats(orgId),

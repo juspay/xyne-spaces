@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { getRequesterId, getOrgId, requireRequester } from "../middleware/agent-acl.js";
-import { asyncHandler, ok, badRequest, unauthorized } from "../lib/http.js";
+import { asyncHandler, ok, badRequest, publicError, unauthorized } from "../lib/http.js";
+import { handleTarget, requireAdminPasskey } from "../lib/admin-passkey.js";
 import { withGlobalLlmSlot } from "../lib/llm-slot.js";
 import { createLogger } from "../logger.js";
 import { CONFIG } from "../config.js";
@@ -310,7 +311,7 @@ router.post("/regenerate", guard({ who: ["user"], check: member }), async (req: 
   } catch (err) {
     log.error("[daily-brief] regenerate", err);
     send("error", {
-      message: !started ? "Your brief is already being generated. Try again when it is done." : err instanceof Error ? err.message : "Regeneration failed",
+      message: !started ? "Your brief is already being generated. Try again when it is done." : publicError(err, "Regeneration failed"),
     });
   } finally {
     if (keepalive) { clearInterval(keepalive); keepalive = null; }
@@ -360,15 +361,18 @@ router.put("/settings", guard({ who: ["user"], check: agentAdmin }), asyncHandle
   }
   const slug = typeof body.agentSlug === "string" ? body.agentSlug.trim() : "";
 
+  let target = "default";
   if (slug) {
     const agent = await prisma.agent.findUnique({
       where: { orgId_slug: { orgId, slug } },
-      select: { slug: true, enabled: true },
+      select: { id: true, slug: true, enabled: true },
     });
     if (!agent) throw badRequest(`Agent '${slug}' not found in this org`);
     if (!agent.enabled) throw badRequest(`Agent '${slug}' is disabled`);
+    target = handleTarget(agent);
   }
 
+  await requireAdminPasskey(req, "daily-brief-agent", target, "agent-admin");
   await prisma.organization.update({
     where: { id: orgId },
     data: { dailyBriefAgentSlug: slug || null },

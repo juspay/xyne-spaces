@@ -4,6 +4,7 @@ import { logger } from '../utils/logger';
 import { canvasAuthService } from '../services/canvasAuthService.js';
 import { DatabaseClient } from '@/database/client';
 import { ContractError, controller } from '@/framework/api';
+import { hasRequestUserToken } from '@/middleware/decryptionMiddleware';
 import { api, type UnreadableString } from '@xyne/spec';
 // import { createCanvasFromMarkdown, uploadCanvasFile } from '@/api/canvas/canvas.controller';
 import { readCanvasContent, withCanvasWriteLock, writeCanvasContent } from '@/utils/canvasContentWriter';
@@ -67,8 +68,9 @@ const CANVAS_MIGRATING = { error: 'The canvas is being encrypted; try again shor
  * typed route): readCanvasAs. A typed route, so the sealed title is opened at the answer.
  */
 export const canvasMarkdownRead = controller(api.canvas.markdown, async ({ params, user, transitCaller }) => {
-  // the session token the login verified: the cookie, or on the SDK API a Bearer header.
-  const answer = await readCanvasAs(user, params.canvasId, transitCaller.authToken);
+  // the session token the login verified (the cookie, or on the SDK API a Bearer header) goes with the
+  // key request as x-scope-token; the key comes back encrypted to its login.
+  const answer = await readCanvasAs(user, params.canvasId, !transitCaller.proxyClient && hasRequestUserToken());
   if (answer.status !== 200) throw new ContractError(answer.status, answer.body);
   return answer.body;
 });
@@ -94,13 +96,13 @@ type CanvasActor = { id?: string; workspaceId?: string } | undefined;
  * GET /canvases/:canvasId/markdown gives.
  */
 type PlainCanvas = { id: string; title: UnreadableString; markdown: string; url: string };
-// with no transit token (the internal route) the answer is never a SealedCanvas.
+// with no session token (the internal route) the answer is never a SealedCanvas.
 export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined): Promise<CanvasAnswer<PlainCanvas>>;
-export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined, authToken: string | undefined): Promise<CanvasAnswer<PlainCanvas | SealedCanvas>>;
+export async function readCanvasAs(user: CanvasActor, canvasId: string | undefined, signedIn: boolean): Promise<CanvasAnswer<PlainCanvas | SealedCanvas>>;
 export async function readCanvasAs(
   user: CanvasActor,
   canvasId: string | undefined,
-  authToken?: string,
+  signedIn?: boolean,
 ): Promise<CanvasAnswer<PlainCanvas | SealedCanvas>> {
   try {
     const userId = user?.id;
@@ -127,8 +129,8 @@ export async function readCanvasAs(
 
     if (isCanvasMigrating(canvas.content)) return { status: 409, body: CANVAS_MIGRATING };
     const content = await readCanvasContent(canvas);
-    if (content.encrypted && authToken) {
-      const { wrappedKey } = await getEncryptionProvider().openCanvasContentKey({ workspaceId: canvas.workspaceId, canvasId: canvas.id, create: false, authToken });
+    if (content.encrypted && signedIn) {
+      const { wrappedKey } = await getEncryptionProvider().openCanvasContentKey({ workspaceId: canvas.workspaceId, canvasId: canvas.id, create: false });
       if (!wrappedKey) return { status: 409, body: CANVAS_ENCRYPTED };
       return {
         status: 200,

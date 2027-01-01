@@ -1,6 +1,9 @@
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { conversationAgents, deleteNotedKey, noteKeyDeletions } from "../lib/vault-shred.js";
 import { WRITE_ACTION_TTL_SEC, writeActionTerms, writeClaimKey } from "../lib/write-action-terms.js";
 import { SPACES_SERVERS } from "../lib/spaces-session-server-types.js";
+import { UploadBudget } from "../lib/run-files.js";
+import { sendStoredFile } from "../lib/send-stored-file.js";
 import { listStoredModels } from "../lib/provider-credential-verify.js";
 import { callerService, serviceAuthHeaders } from "../lib/service-assertion.js";
 import { cancelRun, cloneSession, consumeRunStream, runFor, type RunFor } from "../lib/run-control.js";
@@ -12,12 +15,13 @@ import { applyAiScreenCommand } from "../lib/ai-screen-commands.js";
 import { labelModel, modelDisplayName } from "../lib/model-catalog.js";
 import { parseSlashCommand } from "../lib/parseSlashCommand.js";
 import { screenUploadFiles } from "../lib/upload-screening.js";
-import { runStartLimiter } from "../middleware/rate-limiters.js";
+import { UPLOAD_FILE_MAX_BYTES, UPLOAD_FILES_MAX, UPLOAD_MEDIA_TOO_LARGE } from "xyne-claw-shared/upload-limits";
+import { atOnceLimiter, runStartLimiter } from "../middleware/rate-limiters.js";
 import { Router, type Request, type RequestHandler, type Response } from "express";
 import { errMsg } from "../lib/errors.js";
 import { AGENT_RUN_USER } from "../lib/agent-owned-run.js";
 import { baseConversationId } from "../lib/conversation-access.js";
-import { refusalStatus } from "../lib/http.js";
+import { publicError, refusalStatus } from "../lib/http.js";
 import { artifactSignal, IMMEDIATE_TASK_COMMAND_RE, parseLocalSandboxCommand } from "xyne-claw-shared";
 import { collectRefMarkers, isRefId } from "xyne-claw-shared/text-refs";
 import { chatCommand } from "xyne-claw-shared/task-command-names";
@@ -641,16 +645,25 @@ router.use(brandAttachmentsRouter);
 // Multer for attachment uploads (memory buffers → GCS)
 const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024, files: 20 }, // 25MB/file, 10 files + 10 thumbnails
+  limits: { fileSize: UPLOAD_FILE_MAX_BYTES, files: 2 * UPLOAD_FILES_MAX }, // the files and their thumbnails
 });
+
+/** A full message's files, their thumbnails and the form around them. */
+const MAX_UPLOAD_BODY_BYTES = UPLOAD_FILES_MAX * UPLOAD_FILE_MAX_BYTES + 5 * 1024 * 1024;
 
 // POST /agents/:slug/chat/attachments/upload — upload files to GCS, return IDs
 router.post(
   "/:slug/chat/attachments/upload",
   guard({ who: ["user"], params: { slug: agentAcl.see } }),
+  atOnceLimiter(3, "Three of your uploads are still running. Try again when one has finished."),
+  (req, res, next) => {
+    // Multer limits each file, not the whole body.
+    if (Number(req.headers["content-length"] ?? 0) <= MAX_UPLOAD_BODY_BYTES) next();
+    else res.status(413).json({ success: false, error: "The files are too large together. One upload can be up to 250 MB" });
+  },
   uploadMiddleware.fields([
-    { name: "files", maxCount: 10 },
-    { name: "thumbnails", maxCount: 10 },
+    { name: "files", maxCount: UPLOAD_FILES_MAX },
+    { name: "thumbnails", maxCount: UPLOAD_FILES_MAX },
   ]) as unknown as RequestHandler<{ slug: string }>,
   async (req: Request<{ slug: string }>, res: Response): Promise<void> => {
     try {
@@ -691,13 +704,13 @@ router.post(
         }
       }
 
-      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId);
+      const results = await uploadChatAttachments(files, thumbnails, fileMetadata, userId, () => res.destroyed);
       // Hide internal GCS path from client
       const safe = results.map(({ url: _url, thumbnailUrl: _tu, ...rest }) => rest);
       res.json({ success: true, data: safe });
     } catch (err) {
       log.error("[agent-chat] upload error:", err);
-      res.status(500).json({ success: false, error: err instanceof Error ? err.message : "Upload failed" });
+      res.status(500).json({ success: false, error: publicError(err, "Upload failed") });
     }
   },
 );
@@ -716,26 +729,7 @@ router.get("/attachments/:id/download", guard({ who: ["user"], params: { id: att
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(att.originalFilename)}"`);
     if (att.size) res.setHeader("Content-Length", String(att.size));
     res.setHeader("Cache-Control", "private, max-age=3600");
-    // Attachments are untrusted (agent- or user-authored). Served inline from
-    // OUR origin, an HTML file's scripts would otherwise run with the app's
-    // cookies/session — classic stored XSS. `CSP: sandbox` makes the browser
-    // treat the document as a unique origin with scripts disabled wherever
-    // it's viewed (new tab included), matching the in-page sandboxed iframe.
-    // Scoped to HTML/SVG/XML — the script-capable types; images/PDFs keep
-    // native rendering.
-    // `allow-same-origin` (WITHOUT allow-scripts) keeps the document readable
-    // for the in-page themed preview; script execution stays fully blocked.
-    if (/html|svg|xml/i.test(att.mimeType)) {
-      res.setHeader("Content-Security-Policy", "sandbox allow-same-origin");
-    }
-
-    const stream = gcsService.createReadStream(att.url);
-    stream.on("error", (err) => {
-      log.error("[agent-chat] download stream error:", err);
-      if (!res.headersSent) res.status(500).end();
-      else res.end();
-    });
-    stream.pipe(res);
+    sendStoredFile(res, att.url);
   } catch (err) {
     log.error("[agent-chat] download error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -779,9 +773,7 @@ router.get("/attachments/:id/thumbnail", guard({ who: ["user"], params: { id: at
 
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Cache-Control", "private, max-age=86400");
-    const stream = gcsService.createReadStream(att.thumbnailUrl);
-    stream.on("error", () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
-    stream.pipe(res);
+    sendStoredFile(res, att.thumbnailUrl);
   } catch (err) {
     log.error("[agent-chat] thumbnail error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -798,20 +790,20 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
     const att = await chatAttachmentRepository.findOwned(req.params.id);
     if (!att) { res.status(404).json({ success: false, error: "Attachment not found" }); return; }
 
-    // Markup is shown without the app's origin, as in /download.
+    // Markup is shown without the app's origin: stricter than /download, which keeps it.
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (/html|svg|xml/i.test(att.mimeType)) res.setHeader("Content-Security-Policy", "sandbox");
     const total = att.size;
     const range = req.headers["range"];
 
     if (!range) {
-      res.writeHead(200, {
+      res.set({
         "Content-Length": String(total),
         "Content-Type": att.mimeType,
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=3600",
       });
-      gcsService.createReadStream(att.url).pipe(res);
+      sendStoredFile(res, att.url);
       return;
     }
 
@@ -828,13 +820,13 @@ router.get("/attachments/:id/stream", guard({ who: ["user"], params: { id: attac
       return;
     }
 
-    res.writeHead(206, {
+    res.status(206).set({
       "Content-Range": `bytes ${start}-${end}/${total}`,
       "Accept-Ranges": "bytes",
       "Content-Length": String(end - start + 1),
       "Content-Type": att.mimeType,
     });
-    gcsService.createReadStream(att.url, { start, end }).pipe(res);
+    sendStoredFile(res, att.url, { start, end });
   } catch (err) {
     log.error("[agent-chat] stream error:", err);
     if (!res.headersSent) res.status(500).json({ success: false, error: "Internal server error" });
@@ -903,7 +895,7 @@ async function listPlatformModels(): Promise<{
     });
     if (!upstream.ok) {
       const text = await upstream.text().catch(() => "");
-      log.error(`[agent-chat] platform models via claw failed: ${upstream.status} ${text.slice(0, 200)}`);
+      log.error(`[agent-chat] platform models via claw failed: ${upstream.status} ${replyForLog(text)}`);
       return empty;
     }
     const payload = (await upstream.json()) as { data?: Array<{ id?: string; name?: string }>; defaultModel?: string | null };
@@ -1042,11 +1034,7 @@ router.get("/:slug/litellm-models", guard({ who: ["user"], params: { slug: agent
     });
   } catch (err) {
     log.error("[agent-chat] litellm-models error:", err);
-    // fetch() network failures bury the real reason (ENOTFOUND, ECONNREFUSED)
-    // in err.cause — surface it so a prod 500 body is diagnosable on sight.
-    const cause = err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : "";
-    const message = err instanceof Error ? err.message : "Failed to fetch models";
-    res.status(500).json({ success: false, error: `${message}${cause}` });
+    res.status(500).json({ success: false, error: publicError(err, "Failed to fetch models") });
   }
 });
 
@@ -1177,6 +1165,14 @@ router.post(
     ) {
       res.status(400).json({ success: false, error: "Invalid Design Studio artifact" });
       return;
+    }
+    if (attachmentIds?.length) {
+      const files = await chatAttachmentRepository.findManyByIdsForUser(attachmentIds, userId);
+      const budget = new UploadBudget();
+      if (!files.every((f) => budget.add(f.mimeType, f.size))) {
+        res.status(400).json({ success: false, error: UPLOAD_MEDIA_TOO_LARGE });
+        return;
+      }
     }
 
     const normalizedDesignSelection = (() => {
@@ -1960,7 +1956,7 @@ router.post(
       log.info(`[agent-chat] local sandbox spec unavailable for /${sandboxCommand} conv=${conversationId} — using the server run`);
     }
 
-    let runBody: { success: boolean; sessionId?: string; error?: string; deferred?: boolean };
+    let runBody: { success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean };
     const pickedDevice = sealedTask && pinnedHarnessProvider && isLocalHarnessProvider(pinnedHarnessProvider)
       ? await resolveLocalHarnessTargetForProvider(userId, pinnedHarnessProvider).catch(() => undefined)
       : undefined;
@@ -2077,7 +2073,7 @@ router.post(
         role: "assistant",
         content: errContent,
         status: "failed",
-        ...(runBody.error ? { errorCode: runBody.error } : {}),
+        ...(runBody.error ? { errorCode: runBody.errorCode ?? runBody.error } : {}),
         parentId: assistantParentId,
       })}\n\n`);
       res.end();
@@ -2205,7 +2201,8 @@ router.post("/:slug/chat/cancel", guard({ who: ["user"], params: { slug: agentAc
     try {
       await cancelRunSession(sessionId, run.userId);
     } catch (err) {
-      res.status(502).json({ success: false, error: errMsg(err) });
+      log.error(`[agent-chat] cancel failed session=${sessionId}: ${errMsg(err)}`);
+      res.status(refusalStatus(err) ?? 502).json({ success: false, error: publicError(err, "Could not stop the run. Try again.") });
       return;
     }
 
@@ -4591,7 +4588,7 @@ interface RunAgentChatViaSseOpts {
 
 async function runAgentChatViaSse(
   opts: RunAgentChatViaSseOpts,
-): Promise<{ success: boolean; sessionId?: string; error?: string; deferred?: boolean }> {
+): Promise<{ success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean }> {
   const { forwardBody, browser, turnRun, callbackId, slug, conversationId, assistantMessageId } = opts;
   // The triggering user — used to scope live events to /live viewers (same ACL
   // as /messages). v3-driven runs report via THIS path, not /webhook/*.
@@ -4602,7 +4599,7 @@ async function runAgentChatViaSse(
     agentChatCallback({ sessionId, userId: liveUserId, agentSlug: slug }, { slug, convId: conversationId, callbackId }, body);
   return new Promise((resolve) => {
     let handed = false;
-    const handoff = (body: { success: boolean; sessionId?: string; error?: string; deferred?: boolean }): void => {
+    const handoff = (body: { success: boolean; sessionId?: string; error?: string; errorCode?: string; deferred?: boolean }): void => {
       if (handed) return;
       handed = true;
       resolve(body);
@@ -4737,7 +4734,7 @@ async function runAgentChatViaSse(
           try {
             const cb = await replay(doneSid, callbackBody);
             if (cb.status !== 200) {
-              log.warn(`[agent-chat/sse] /callback returned ${cb.status}: ${JSON.stringify(cb.body).slice(0, 300)}`);
+              log.warn(`[agent-chat/sse] /callback returned ${cb.status}: ${replyForLog(JSON.stringify(cb.body))}`);
             }
           } catch (err) {
             log.error(`[agent-chat/sse] /callback POST failed (callbackId=${callbackId}): ${errMsg(err)}`);
@@ -4759,7 +4756,7 @@ async function runAgentChatViaSse(
         // If we never handed off, surface the failure synchronously so the
         // outer handler can short-circuit with the proper error message.
         if (!handed) {
-          handoff({ success: false, error: err instanceof Error ? err.message : "Failed to reach agent service" });
+          handoff({ success: false, error: errMsg(err), errorCode: publicError(err, "Failed to reach agent service") });
           return;
         }
         // We already returned success to the outer handler — push a synthetic

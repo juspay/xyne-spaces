@@ -1,4 +1,5 @@
 import type { DecideQuestion } from "xyne-claw-shared";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { CONFIG } from "../config.js";
 import { errMsg } from "../lib/errors.js";
 import { runtimeAuthHeaders, serviceCallsConfigured } from "../lib/internal-call.js";
@@ -41,7 +42,7 @@ export async function tryChecksViaClaw(req: {
       ms?: number;
     };
     if (!res.ok || !data.success || !data.answers) {
-      logger.warn("[xor-try-client] non-OK from claw", { status: res.status, error: data.error });
+      logger.warn("[xor-try-client] non-OK from claw", { status: res.status, error: data.error && errorForLog(data.error) });
       return { ok: false, status: res.status >= 400 && res.status < 500 ? res.status : 502, error: data.error ?? "xor try failed" };
     }
     return { ok: true, answers: data.answers, unavailable: data.unavailable === true, ms: data.ms ?? 0 };
@@ -92,7 +93,7 @@ export async function evalChecksViaClaw(req: {
     });
     const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string } & Partial<Extract<XorEvalResult, { ok: true }>>;
     if (!res.ok || !data.success || !data.report) {
-      logger.warn("[xor-try-client] eval non-OK from claw", { status: res.status, error: data.error });
+      logger.warn("[xor-try-client] eval non-OK from claw", { status: res.status, error: data.error && errorForLog(data.error) });
       return { ok: false, status: res.status >= 400 && res.status < 500 ? res.status : 502, error: data.error ?? "xor eval failed" };
     }
     return { ok: true, report: data.report, regressions: data.regressions ?? [], markdown: data.markdown ?? "" };

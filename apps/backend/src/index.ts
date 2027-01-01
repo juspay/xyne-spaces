@@ -1,4 +1,5 @@
 import './profiling.js';
+import '@/queues/jobScopeHooks';
 import '@/services/redisFactory';
 import '@/services/otel/queueMetrics';
 import { App } from './app.js';

@@ -12,6 +12,11 @@ import {
   TransitReader,
   type RunTextRow,
 } from '../../../../../packages/xyne-claw-shared/browser/transit';
+import {
+  ADMIN_ACTION_FAILURES,
+  type AdminRequest,
+  sendApproved,
+} from '../../../../../packages/xyne-claw-shared/browser/admin-approval';
 
 // Same base as the other claw services: same-origin `/claw` by default (the
 // dashboard host routes `/claw/*` to claw-auth; local dev uses the Vite proxy
@@ -29,10 +34,14 @@ export class ClawApiError extends Error {
   }
 }
 
+/** Whether the user closed the passkey prompt that an admin's change asked for. */
+export const isPasskeyCancelled = (error: unknown): boolean =>
+  error instanceof ClawApiError && error.message === 'passkey-cancelled';
+
 /** Converts a claw request failure to safe, consistent user-facing copy. */
 export const clawErrorText = (error: unknown, fallback: string): string => {
   if (error instanceof ClawApiError && error.status === 403) {
-    return 'You don’t have permission to do that';
+    return ADMIN_ACTION_FAILURES[error.message] ?? 'You don’t have permission to do that';
   }
   // claw-auth answers a refusal on an id as 404, the same as an id that doesn't exist.
   if (error instanceof ClawApiError && error.status === 404) {
@@ -41,11 +50,20 @@ export const clawErrorText = (error: unknown, fallback: string): string => {
   return error instanceof Error ? error.message : fallback;
 };
 
-export interface ClawApiRequestInit extends Omit<RequestInit, 'headers'> {
-  userId?: string;
-  headers?: Record<string, string>;
+export interface ClawRequestInit extends Omit<RequestInit, 'body'> {
+  /** A function is called for each send: a device signature in the body is short-lived. */
+  body?: BodyInit | null | (() => Promise<BodyInit | null>);
+  /** The row the page shows, for a change an admin's passkey may have to approve (AdminRequest). */
+  shown?: object;
+  /** What the button may ask the admin's passkey for; without it, no prompt opens. */
+  approves?: AdminRequest['approves'];
   /** false: keep `⟦text⟧` markers (a caller that needs the ids, e.g. to diff two versions). */
   openTexts?: boolean;
+}
+
+export interface ClawApiRequestInit extends Omit<ClawRequestInit, 'headers'> {
+  userId?: string;
+  headers?: Record<string, string>;
 }
 
 /**
@@ -81,20 +99,27 @@ export function openClawRunText<T>(
     .catch(() => value);
 }
 
-export async function clawRequest<T>(
-  path: string,
-  init?: RequestInit & { openTexts?: boolean },
-): Promise<T> {
-  // Central claw transport predates the dashboard's axios-only service rule.
-  // eslint-disable-next-line local-rules/no-fetch-use-axios
-  const res = await fetch(`${CLAW_API_BASE}${path}`, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
-  });
+export async function clawRequest<T>(path: string, init: ClawRequestInit = {}): Promise<T> {
+  const { shown, approves, body: sent, openTexts, ...rest } = init;
+  const url = `${CLAW_API_BASE}${path}`;
+  const res = await sendApproved(
+    { method: init.method ?? 'GET', url, body: sent, shown, approves },
+    (body, approval) =>
+      // Central claw transport predates the dashboard's axios-only service rule.
+      // eslint-disable-next-line local-rules/no-fetch-use-axios
+      fetch(url, {
+        credentials: 'include',
+        ...rest,
+        ...(body === undefined ? {} : { body }),
+        headers: {
+          'Content-Type': 'application/json',
+          ...init.headers,
+          ...approval,
+        },
+      }),
+    // Loaded when needed: clawDevice imports this file.
+    async (answer, request) => (await import('./clawDevice')).approveClawChange(answer, request),
+  );
 
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -102,7 +127,7 @@ export async function clawRequest<T>(
   }
 
   const body = (await res.json()) as T;
-  return init?.openTexts === false ? body : openClawTexts(body);
+  return openTexts === false ? body : openClawTexts(body);
 }
 
 /** Calls a standard `/api/v1` endpoint and unwraps its `{ success, data }` envelope. */

@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from "express";
+import { parseIntParam } from "../lib/metrics-core.js";
 import { errMsg } from "../lib/errors.js";
 import { withChatLink } from "../lib/conversation-kind.js";
 import { agentRunRepository, agentRepository } from "../repositories/index.js";
@@ -47,7 +48,7 @@ router.get("/", guard({ who: ["user"] }), asyncHandler(async (req: Request, res:
   const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
   const conversationId = typeof req.query["conversationId"] === "string" ? req.query["conversationId"] : undefined;
   const agentSlug = typeof req.query["agentSlug"] === "string" ? req.query["agentSlug"] : undefined;
-  const limit = typeof req.query["limit"] === "string" ? Math.min(parseInt(req.query["limit"], 10) || 50, 200) : 50;
+  const limit = parseIntParam(req.query["limit"], 50, 1, 200);
 
   // "All Runs": every user's runs of a single agent, ACL-filtered
   // (your own always; other users' only when usedUserToken=false). Requires
@@ -214,9 +215,6 @@ router.get("/paged", guard({ who: ["user"] }), asyncHandler(async (req: Request,
   // COUNT(*); without it an unbounded `total` walks the whole table.
   if (to.getTime() - from.getTime() > 366 * RUN_PAGED_DAY_MS) throw badRequest("date range may not exceed 366 days");
 
-  // Clamp in /runs/light's form, NOT /runs' Math.min(parseInt || 50, 200):
-  // that one lets limit=-5 through as a negative Prisma `take`, which does not
-  // error — it silently returns the OLDEST rows.
   const limit = typeof req.query["limit"] === "string"
     ? Math.min(Math.max(parseInt(req.query["limit"], 10) || 50, 1), 100)
     : 50;

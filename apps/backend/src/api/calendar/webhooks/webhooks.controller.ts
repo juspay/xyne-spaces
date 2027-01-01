@@ -2,11 +2,13 @@ import { createHash } from 'crypto';
 import { api } from '@xyne/spec';
 import { controller, file, stream, type Reply } from '@/framework/api';
 import { logger } from '@/utils/logger';
-import { handleMicrosoftCalendarLifecycleEvent } from '@/bypassAcl/apiRouteServices';
+import {
+  handleMicrosoftCalendarLifecycleEvent,
+  queueGoogleCalendarSyncFromWebhook,
+  queueMicrosoftCalendarSyncFromWebhook,
+} from '@/bypassAcl/apiRouteServices';
 import { parseCalendarCredentials } from '@/database/repositories/externalSourceRepository';
-import { microsoftCalendarSyncQueue } from '@/queues/microsoftCalendarSyncQueue';
 import { MicrosoftCalendarSubscriptionService } from '@/services/microsoftCalendarSubscriptionService';
-import { googleCalendarSyncQueue } from '@/queues/googleCalendarSyncQueue';
 import { GoogleCalendarWatchService } from '@/services/googleCalendarWatchService';
 import { redisService } from '@/services/redisService';
 
@@ -151,7 +153,7 @@ async function processMicrosoftNotification(notification: MicrosoftNotification)
       changeType: notification.changeType,
     });
 
-    await microsoftCalendarSyncQueue.enqueueIncrementalSync(subscription.id);
+    await queueMicrosoftCalendarSyncFromWebhook(subscription.workspaceId, subscription.id);
   } catch (error) {
     logger.error(`${MICROSOFT_TAG} Error processing notification`, {
       error: error instanceof Error ? error.message : String(error),
@@ -285,14 +287,14 @@ export const googleCalendarWebhook = controller(api.calendar.webhooks.googleCale
                 channelId,
                 sourceId: subscription.id,
               });
-              await googleCalendarSyncQueue.enqueueIncrementalSync(subscription.id);
+              await queueGoogleCalendarSyncFromWebhook(subscription.workspaceId, subscription.id);
             } else {
               logger.warn(`${GOOGLE_TAG} Webhook burst coalesced`, {
                 channelId,
                 sourceId: subscription.id,
                 delayMs: GOOGLE_WEBHOOK_COALESCED_JOB_DELAY_MS,
               });
-              await googleCalendarSyncQueue.enqueueIncrementalSync(subscription.id, {
+              await queueGoogleCalendarSyncFromWebhook(subscription.workspaceId, subscription.id, {
                 delayMs: GOOGLE_WEBHOOK_COALESCED_JOB_DELAY_MS,
                 jobIdSuffix: 'coalesced',
               });

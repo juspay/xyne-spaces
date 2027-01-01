@@ -69,6 +69,17 @@ export const PASSKEY_SETUP_FAILURES = {
   "vouch-wrong-person": "This Claw account is linked to a different Spaces person. Ask your admin.",
 } as const;
 
+/** One approval of an admin's change to several people or things: how many, and the SHA-256 of their sorted ids, one per line. */
+export async function listTarget(ids: readonly string[]): Promise<string> {
+  return `${ids.length} ${await sha256Hex([...ids].sort().join("\n"))}`;
+}
+
+/** The most one approval takes (claw-auth lib/admin-passkey.ts MAX_LIST). */
+export const MAX_APPROVED_LIST = 100;
+
+/** What happened to each person of an approved list. */
+export type ListResult = { id: string; ok: boolean; error?: string };
+
 /** This browser's device as kept in IndexedDB. */
 const StoredDevice = z.object({ id: z.string(), privateKey: CryptoKeySchema, expiresAt: z.number() });
 type StoredDevice = z.infer<typeof StoredDevice>;
@@ -85,7 +96,7 @@ const Challenge = z.object({ challenge: z.string(), nonce: z.string().optional()
  * action that claw-auth put in the request makes another challenge, so Touch ID never signs it.
  */
 type BoundPurpose =
-  | "approve" | "admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
+  | "approve" | "admin" | "agent-admin" | "org-admin" | "org-address" | "agent-grant" | "llm-endpoint"
   | "add-passkey" | "remove-passkey" | "passkeys-reset" | "revoke" | "delegate" | "delegate-connection" | "share";
 
 export async function boundChallenge(purpose: BoundPurpose, approved: string[], nonce: string): Promise<string> {
@@ -498,6 +509,9 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
     list: () => api("list", {}, DeviceList),
     /** The `x-claw-admin-passkey` header value for one admin action on one target. */
     adminPasskey: (user: User, action: string, target: string) => adminPasskey(api, user, vouch, action, target),
+    /** The same for an action of an agent admin of `org`, the user's org: the passkey signs `org` too. */
+    agentAdminPasskey: async (user: User, org: string, action: string, target: string) =>
+      passkeyHeader(await passkeyProof(api, user, vouch, "agent-admin", { action, target }, [org, action, target])),
     /**
      * That header's value for approving where one of the connectors of `org`, the user's org, goes
      * (`target`: connectorApprovalTarget). The passkey signs `org`, the action and `target`.
@@ -531,6 +545,12 @@ export function deviceClient(baseUrl: string, vouch: SpacesVouch) {
       const action = `org-admin-${change}`;
       const proof = await passkeyProof(api, user, vouch, "org-admin", { action, target }, [org, action, target]);
       return api("admins-change", { action, target, ...proof }, OrgAdminList);
+    },
+    /** Add several people as admins with one approval, which names the list (listTarget). */
+    addOrgAdmins: async (user: User, org: string, targets: string[]) => {
+      const action = "org-admin-add-list";
+      const proof = await passkeyProof(api, user, vouch, "org-admin", { action, targets }, [org, action, await listTarget(targets)]);
+      return api("admins-change", { action, targets, ...proof }, OrgAdminList);
     },
     /** Whose runs may push from a sandbox in the user's org: addresses, and `*@domain` for a whole domain. */
     pushAllowed: () => api("push-allowed", {}, PushAllowedList),

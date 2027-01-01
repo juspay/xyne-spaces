@@ -10,6 +10,7 @@ import type { Request, Response } from "express";
 import { requireClawAuthService } from "../middleware/auth.js";
 import { curateUsagePatterns, type UsagePatternRequest } from "../usage-pattern-curator.js";
 
+import { errorForLog } from "xyne-claw-shared";
 import { createLogger } from "../logger.js";
 const log = createLogger("usage-pattern-curator");
 
@@ -38,7 +39,7 @@ usagePatternCuratorRouter.post("/internal/usage-pattern-curator/distill", requir
     });
     res.json({ success: true, ...result });
   } catch (err) {
-    log.error(`[usage-pattern-curator-route] distill failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.error(`[usage-pattern-curator-route] distill failed: ${errorForLog(err)}`);
     res.status(500).json({ success: false, ok: false, error: err instanceof Error ? err.message : "Internal error" });
   }
 });

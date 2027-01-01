@@ -6,12 +6,14 @@
  * same operations as plain calls: the caller already knows the user, so it
  * passes the id, and nothing has to prove it.
  */
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { buildSandboxStoreKey, ClawSseParser } from "xyne-claw-shared";
 import { z } from "zod";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { createLogger } from "../logger.js";
 import { errMsg } from "./errors.js";
+import { HttpError } from "./http.js";
 import { noteRunStopped } from "./brain-run-stops.js";
 import { fetchClawRunWithRetry } from "./claw-fetch.js";
 import { consumeAlreadyOpenStream, type ConsumeClawStreamOptions, type ConsumeClawStreamResult } from "./consume-claw-stream.js";
@@ -122,7 +124,8 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
 
 export type RunStream =
   | { ok: true; sessionId: string; task: string; stream: ReadableStream<Uint8Array> }
-  | { ok: false; status: number; error: string };
+  /** `raw`: `error` is the runtime's own reply, for the log; else a refusal's text. */
+  | { ok: false; status: number; error: string; raw?: boolean };
 
 /**
  * Start a run and return the runtime's event stream. The run is recorded before
@@ -142,9 +145,9 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   // A run reported as not started is over at the data plane too, also when the runtime may have
   // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
   // one live run at a time).
-  const notStarted = async (status: number, error: string): Promise<RunStream> => {
+  const notStarted = async (status: number, error: string, raw = false): Promise<RunStream> => {
     await cancelDataPlaneRun(sessionId);
-    return { ok: false, status, error };
+    return { ok: false, status, error, ...(raw ? { raw } : {}) };
   };
 
   // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
@@ -169,9 +172,9 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
-    log.error(`[run-control] claw SSE returned ${clawRes.status}: ${errText.slice(0, 300)}`);
+    log.error(`[run-control] claw SSE returned ${clawRes.status}: ${replyForLog(errText)}`);
     await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
-    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service");
+    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service", !!errText);
   }
 
   await persistUserMessage(prepared);
@@ -253,7 +256,11 @@ export async function consumeRunStream(
   opts: Omit<ConsumeClawStreamOptions, "url" | "body" | "extraHeaders">,
 ): Promise<ConsumeClawStreamResult> {
   const opened = await openRunStream(body, { ...who, ...(opts.signal ? { signal: opts.signal } : {}) });
-  if (!opened.ok) throw new Error(`Claw SSE upstream returned ${opened.status}: ${opened.error.slice(0, 500)}`);
+  if (!opened.ok) {
+    const message = `Claw SSE upstream returned ${opened.status}: ${opened.error.slice(0, 500)}`;
+    // A refusal's text reaches the page, which acts on some of them (approval-required).
+    throw opened.raw ? new Error(message) : new HttpError(opened.status, message);
+  }
   return consumeAlreadyOpenStream(opened.stream, opts.handlers, opts.onSeqGap, opts.artifactContext);
 }
 

@@ -56,7 +56,7 @@ export const useCreateClawSkill = (
 
       if (s.files.length > 0) {
         await replaceSkillFiles(
-          skill.slug,
+          skill,
           s.files.map(({ relativePath, content, contentType }) => ({
             relativePath,
             content,
