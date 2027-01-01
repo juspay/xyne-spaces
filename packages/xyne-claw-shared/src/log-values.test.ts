@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a script without types
-import { printLogValues } from "../scripts/log-values.mjs";
+import { LISTED, printLogValues } from "../scripts/log-values.mjs";
 import * as logValues from "./log-values.js";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -78,11 +78,15 @@ describe("a line's values", () => {
 
 describe("which calls", () => {
   it("every logger, optional and child ones too", () => {
-    for (const logger of ["log", "clog", "logger", "ctx.log", "this.logger", "console", "log?", 'createLogger("a")', "log.child({ id })"]) {
+    for (const logger of ["log", "clog", "logger", "ctx.log", "this.logger", "console", "log?", 'createLogger("a")', "getAppLogger()", "log.child({ id })"]) {
       expect(made(`${logger}.warn(\`\${title}\`)`)).toBe(`${logger}.warn(\`\${__log.value(title)}\`)`);
     }
     expect(made("if (log.isLevelEnabled('debug')) log.debug(`${title}`)")).toContain("__log.value(title)");
     expect(made("send(`${title}`); Math.log(x); users.list(`${title}`)")).toBe("send(`${title}`); Math.log(x); users.list(`${title}`)");
+  });
+
+  it("an event's name in place of a text, with fields", () => {
+    expect(made("log.info(Event.CACHE_HIT, { title })")).toBe("log.info(__log.id(Event.CACHE_HIT), { title: __log.value(title) })");
   });
 
   it("a local log function: its calls are changed, not the text it hands on", () => {
@@ -109,11 +113,22 @@ describe("which calls", () => {
   ])("the build stops at %s", (_what, code) => expect(() => made(`\n${code}`)).toThrow("apps/a/src/a.ts:2: "));
 });
 
-it("the services' log calls can all be checked", () => {
-  const files = execFileSync("git", ["ls-files", "apps/xyne-claw-auth/backend/src", "apps/xyne-claw/src", "apps/xyne-claw-mcp-service/src", "packages/xyne-claw-shared/src"], { cwd: REPO, encoding: "utf8" });
-  const seen = { calls: 0, values: [] };
+it("the services' log calls can all be checked, and every listed place is still there", () => {
+  const trees = ["apps/xyne-claw-auth/backend", "apps/xyne-claw", "apps/xyne-claw-mcp-service", "packages/xyne-claw-shared", "packages/storage", "packages/redis-iam", "packages/litellm-client", "packages/kata-sdk"];
+  const files = execFileSync("git", ["ls-files", ...trees.map((t) => `${t}/src`)], { cwd: REPO, encoding: "utf8" });
+  const seen = { calls: 0, values: [], used: new Set<string>() };
   for (const file of files.split("\n")) {
     if (/(?<!\.test|\.testkit)\.tsx?$/.test(file) && !file.endsWith("log-values.ts")) printLogValues(readFileSync(path.join(REPO, file), "utf8"), path.join(REPO, file), seen);
   }
   expect(seen.calls).toBeGreaterThan(2500);
+  expect((LISTED as string[]).filter((place) => !seen.used.has(place))).toEqual([]);
 }, 60_000);
+
+it("a listed place is that value or call only, in the source and as built", () => {
+  const at = (text: string, file = "packages/storage/src/x.ts") => () => made(`log.info(${text})`, file);
+  expect(made("const clog = (m) => 1; log.info(m)", "apps/xyne-claw/src/routes/attachments.ts")).toContain("log.info(m)");
+  expect(at("message", "apps/xyne-claw/src/routes/attachments.ts")).toThrow("attachments.ts:1");
+  expect(at("makeLine(x)", "apps/xyne-claw/src/routes/attachments.ts")).toThrow("attachments.ts:1");
+  const built = "packages/litellm-client/dist/index.js";
+  expect(made("log.info(`${event.label} ${label}`)", built)).toBe("log.info(`${__log.id(event.label)} ${__log.value(label)}`)");
+});

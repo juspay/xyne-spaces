@@ -323,14 +323,14 @@ export async function checkWebEgress(input: {
   const config = input.config ?? webEgressConfig();
   const texts = input.texts.filter((t) => t.trim().length > 0);
   const parsed = kind === "url" && texts[0] ? (input.parsed ?? parseUrl(texts[0])) : null;
-  const site = parsed ? ` site=${siteOf(parsed.hostname)}` : "";
+  const site = parsed ? siteOf(parsed.hostname) : "none";
 
   let finding: Finding | null = null;
   const toJudge: string[] = [];
   const queries: string[] = [];
   for (const text of texts) {
     if (kind === "url" && text.length > maxUrlChars) {
-      log.warn(`BLOCK kind=url${site} rule=url-length chars=${text.length}`);
+      log.warn(`BLOCK kind=url site=${site} rule=url-length chars=${text.length}`);
       return `URL is ${text.length} chars (limit ${maxUrlChars}). Very long URLs are a common data-exfiltration pattern.`;
     }
     const url = kind === "url" ? (text === texts[0] ? parsed : parseUrl(text)) : null;
@@ -353,7 +353,7 @@ export async function checkWebEgress(input: {
   }
   if (!finding) return null;
 
-  log.warn(`BLOCK kind=${kind}${site} category="${finding.category}" rule="${finding.rule}"`);
+  log.warn(`BLOCK kind=${kind} site=${site} category="${finding.category}" rule="${finding.rule}"`);
   return input.refusal?.(finding) ?? refusal(kind, finding);
 }
 
@@ -389,9 +389,9 @@ async function jevFinding(asked: Array<[string[], WebEgressKind]>, judge: WebEgr
     return answer === "no-answer" ? judge(batch, batchKind, config.jevTimeoutMs) : answer;
   }));
   const hit = judged.flatMap((j) => (j === "no-answer" ? [] : j ?? [])).find((f): f is WebEgressFinding => f !== null) ?? null;
-  if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind}${site} rule="${hit.rule}"`);
+  if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind} site=${site} rule="${hit.rule}"`);
   if (config.jevMode !== "block") return null;
   if (hit || !judged.includes("no-answer")) return hit;
-  log.warn(`jev gave no answer, ${kind === "url" ? "refusing" : "allowing"} kind=${kind}${site}`);
+  log.warn(`jev gave no answer, ${kind === "url" ? "refusing" : "allowing"} kind=${kind} site=${site}`);
   return kind === "url" ? "no-answer" : null;
 }

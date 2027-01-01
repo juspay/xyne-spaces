@@ -19,11 +19,11 @@ const HELPERS = path.join(REPO, "packages/xyne-claw-shared/src/log-values.ts");
 
 /** The last word of a name whose value is an id, or a word from our own code. */
 const ID_NAME =
-  /(?:^|[a-z\d_])(?:ids?|uid|sid|tid|slugs?|status|state|kind|type|mode|phase|stage|step|op|action|event|outcome|finish_?reason|stop_?reason|error_?reason|code|method|provider|tool|tools|server|surface|scope|role|level|source|caller|pod|host|port|version|model|cron|hash|jti|sha|signal|purpose|subsystem|route|permission|tool_?name|job_?name|event_?name|query_?name|mutation_?name|request_?path|(?:agent|store|session|row|lock|queue|conversation|idempotency|date)_?key|date_?str|date_?bucket|review_?date|label|bank|bucket|bucket_?name|owner|holder|agent|site|rule|provider_?order|provider_?configs|changed|activated|mentioned|tool_?names|trigger|verdict|variant|budget|arm|category|thinking|language|delegation|template|canonical|callee|repo|(?:command|sub_?agent|server|route|service|env)_?name|sandbox_?command|speed_?override|thinking_?override)$/i;
+  /(?:^|[a-z\d_])(?:ids?|uid|sid|tid|slugs?|status|state|kind|type|mode|phase|stage|step|op|action|event|outcome|finish_?reason|stop_?reason|error_?reason|code|method|provider|tool|tools|server|surface|role|level|caller|pod|host|port|version|model|cron|hash|jti|sha|signal|purpose|subsystem|route|permission|tool_?name|job_?name|event_?name|query_?name|mutation_?name|request_?path|(?:agent|store|session|row|lock|queue|conversation|idempotency|date)_?key|date_?str|date_?bucket|review_?date|bank|bucket|bucket_?name|rule|provider_?order|provider_?configs|tool_?names|verdict|variant|budget|arm|category|thinking|delegation|callee|(?:command|sub_?agent|server|route|service|env)_?name|sandbox_?command|speed_?override|thinking_?override)$/i;
 /** Names with an owner that are keys of our own. */
 const ID_OWNED_NAME = /^(?:(?:\w*tool|t|def|server|skill|spec|cmd|event|job|queue|function|e|err|error)\.name|(?:target|session)\.key|taskCommand\.command)$/i;
 /** Of these, what a person or a model writes, and what nobody should read. */
-const NOT_ID = /(?:token|secret|password|title|content|text|body)/i;
+const NOT_ID = /(?:token|secret|password|title|content|text|body|screen_?id)/i;
 const CONSTANT = /^[A-Z][A-Z\d]*(?:_[A-Z\d]+)+$/;
 
 /** Functions that return nothing of the text they are given. */
@@ -48,7 +48,6 @@ const ID_HERE = new Set([
   "apps/xyne-claw-auth/backend/src/routes/agent-chat.ts: handoff.reason",
   "apps/xyne-claw-auth/backend/src/routes/run-stream.ts: handoff.reason",
   "apps/xyne-claw-auth/backend/src/routes/run-stream.ts: profile.providers",
-  "apps/xyne-claw-auth/backend/src/routes/flow-action.ts: decision",
   "apps/xyne-claw-auth/backend/src/routes/sandbox-access.ts: reason",
   "apps/xyne-claw-auth/backend/src/routes/webhook.ts: r.reason",
   "apps/xyne-claw-auth/backend/src/queue/usage-pattern-worker.ts: outcome.skipped",
@@ -58,16 +57,55 @@ const ID_HERE = new Set([
   "apps/xyne-claw-auth/backend/src/lib/conversation-artifacts.ts: input.refService",
   "apps/xyne-claw/src/suggest-connectors.ts: known",
   "apps/xyne-claw/src/suggest-providers.ts: known",
-  "apps/xyne-claw/src/xor.ts: reason",
   "apps/xyne-claw/src/session-store.ts: decision",
   "apps/xyne-claw/src/plan-gate.ts: decision.reason",
   "apps/xyne-claw/src/routes/run.ts: u.reason",
+  // Fixed words of the code, pods, services and ids under names that elsewhere can hold a person's words.
+  "apps/xyne-claw-auth/backend/src/lib/agent-tools-apply.ts: changed",
+  "apps/xyne-claw-auth/backend/src/lib/claw-fetch.ts: label",
+  "apps/xyne-claw-auth/backend/src/lib/conversation-artifact-signals.ts: label",
+  "apps/xyne-claw-auth/backend/src/lib/cron-leader-lock.ts: owner",
+  "apps/xyne-claw-auth/backend/src/lib/cron-leader-lock.ts: holder",
+  "apps/xyne-claw-auth/backend/src/lib/llm-slot.ts: label",
+  "apps/xyne-claw-auth/backend/src/lib/run-callbacks.ts: label",
+  "apps/xyne-claw-auth/backend/src/queue/digital-twin-backfill-worker.ts: source",
+  "apps/xyne-claw-auth/backend/src/queue/usage-pattern-worker.ts: trigger",
+  "apps/xyne-claw-auth/backend/src/retry.ts: label",
+  "apps/xyne-claw-auth/backend/src/routes/agents.ts: label",
+  "apps/xyne-claw-auth/backend/src/routes/connections.ts: label",
+  "apps/xyne-claw-auth/backend/src/routes/control-center-twin-metrics.ts: label",
+  "apps/xyne-claw-auth/backend/src/routes/loop-commands.ts: row.template",
+  "apps/xyne-claw-auth/backend/src/routes/loop-commands.ts: activated",
+  "apps/xyne-claw-auth/backend/src/routes/webhook.ts: src.label",
+  "apps/xyne-claw-auth/backend/src/routes/webhook.ts: mentioned",
+  "apps/xyne-claw-auth/backend/src/routes/webhook.ts: step.holder",
+  "apps/xyne-claw-auth/backend/src/routes/webhook.ts: holder",
+  "apps/xyne-claw-auth/backend/src/services/digitalTwinDailyCron.ts: source",
+  "apps/xyne-claw-auth/backend/src/services/memoryHygieneService.ts: cluster.canonical",
+  "apps/xyne-claw-auth/backend/src/services/twinMentionIntake.ts: mentioned",
+  "apps/xyne-claw-auth/backend/src/services/twinMentionIntake.ts: decision.source",
+  "apps/xyne-claw-auth/backend/src/services/userMemoryCuratorClient.ts: source",
+  "apps/xyne-claw/src/agent.ts: debugThinking.source",
+  "apps/xyne-claw/src/judge-site.ts: spec.site",
+  "apps/xyne-claw/src/routes/debug.ts: owner",
+  "apps/xyne-claw/src/routes/run.ts: agent",
+  "apps/xyne-claw/src/routes/run.ts: scope",
+  "apps/xyne-claw/src/routes/schema/common.ts: label",
+  "apps/xyne-claw/src/routes/workflow-sandbox.ts: cfg.template",
+  "apps/xyne-claw/src/routes/workflow-sandbox.ts: parsed.language",
+  "apps/xyne-claw/src/run-queue-worker.ts: agent",
+  "apps/xyne-claw/src/session-store.ts: source",
+  "apps/xyne-claw/src/stream-model-fallback.ts: opts.label",
+  "apps/xyne-claw-mcp-service/src/app.ts: label",
+  "apps/xyne-claw-mcp-service/src/pool.ts: owner",
+  "apps/xyne-claw-mcp-service/src/pool.ts: session.owner",
+  "packages/litellm-client/src/index.ts: event.label",
   // A subagent's name is its key, as an agent's slug is; a command is one of the code's or an admin's.
   "apps/xyne-claw-auth/backend/src/lib/agent-tools-apply.ts: name",
   "apps/xyne-claw-auth/backend/src/lib/subagent-resolver.ts: name",
   "apps/xyne-claw-auth/backend/src/lib/local-harness.ts: name",
   "apps/xyne-claw-auth/backend/src/repositories/subagentDefinitionRepository.ts: name",
-  "apps/xyne-claw-auth/backend/src/routes/subagents.ts: name",
+  "apps/xyne-claw-auth/backend/src/routes/subagents.ts: req.params.name",
   "apps/xyne-claw-auth/backend/src/routes/loop-commands.ts: row.name",
   "apps/xyne-claw-auth/backend/src/routes/webhook.ts: command",
   "apps/xyne-claw-auth/backend/src/lib/webhook-commands/signed.ts: command",
@@ -88,7 +126,7 @@ const ALLOWED = new Map([
   ["apps/xyne-claw-auth/backend/src/loop-graph/engine.ts: line", "ids and labels of the loops in the code"],
   ["apps/xyne-claw-auth/backend/src/routes/digital-twin.ts: failMsg", "a fixed text of each route"],
   ["apps/xyne-claw-auth/backend/src/routes/webhook.ts: failureLabel", "a fixed text of each command"],
-  ["apps/xyne-claw-auth/backend/src/surfaces/slack/identity.ts: slackClient(input.botToken).users.info", "Slack's users.info"],
+  ["apps/xyne-claw-auth/backend/src/surfaces/slack/identity.ts: slackClient(input.botToken).users.info(", "Slack's users.info"],
   ["apps/xyne-claw-auth/backend/src/middleware/require-auth.ts: logPrefix", "a fixed text of each caller"],
   ["apps/xyne-claw-auth/backend/src/services/orphan-run-finalizer.ts: logPrefix", "a fixed text of each caller"],
   ["apps/xyne-claw-auth/backend/src/lib/spaces-agent-client.ts: what", "a fixed text of each caller"],
@@ -101,11 +139,11 @@ const ALLOWED = new Map([
   ["apps/xyne-claw-auth/backend/src/services/digitalTwinPipelineEvents.ts: msg", "a fixed text of each write"],
   ["apps/xyne-claw-auth/backend/src/services/entityExtraction/entityLlmClient.ts: problem", "a fixed text with a count"],
   ["apps/xyne-claw/src/attachment-ingest.ts: why", "a fixed text of each check"],
-  ["apps/xyne-claw-mcp-service/src/pool.ts: controller.error", "a stream's controller"],
-  ["packages/xyne-claw-shared/src/mcp/safe-fetch.ts: controller.error", "a stream's controller"],
+  ["apps/xyne-claw-mcp-service/src/pool.ts: controller.error(", "a stream's controller"],
+  ["packages/xyne-claw-shared/src/mcp/safe-fetch.ts: controller.error(", "a stream's controller"],
   ["apps/xyne-claw/src/judge-site.ts: spec.logged(decision)", "a fixed word of each site, or counts"],
   ["apps/xyne-claw/src/llm-call-metrics.ts: metricLine(", "numbers, a provider, a model and a run's id"],
-  ["apps/xyne-claw/src/metrics.ts: parts.join", "a metric's labels, each one word"],
+  ["apps/xyne-claw/src/metrics.ts: parts.join(", "a metric's labels, each one word"],
   ["apps/xyne-claw/src/routes/attachments.ts: m", "a line of the attachment readers, whose calls are log calls"],
   ["apps/xyne-claw/src/routes/run.ts: loopModeLog(", "a loop's fixed text with its round and time left"],
 ]);
@@ -120,7 +158,7 @@ function isLogger(node) {
   node = bare(node);
   if (ts.isCallExpression(node)) {
     const name = ownName(node.expression);
-    return name === "createLogger" || (name === "child" && isLogger(node.expression.expression));
+    return /^(?:create|get\w*)Logger$/.test(name ?? "") || (name === "child" && isLogger(node.expression.expression));
   }
   return LOGGER_NAME.test(ownName(node) ?? "");
 }
@@ -214,7 +252,14 @@ const isIdName = (name) => (ID_NAME.test(name) || ID_OWNED_NAME.test(name) || CO
 /** The code of `file` with its log calls' values printed by src/log-values.ts; `seen` gets what was done. */
 export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
-  const where = path.relative(REPO, file).replaceAll("\\", "/");
+  // A package that is bundled as built is listed by its source.
+  const where = path.relative(REPO, file).replace(/^(packages\/[^/]+)\/dist\/(.*)\.js$/, "$1/src/$2.ts");
+  /** Whether `text` is listed for this file: word for word, or as the call of a key that ends in "(". */
+  const listed = (list, text) => {
+    const key = [`${where}: ${text}`, `${where}: ${/^[^(]*(?:\([^()]*\)[^(]*)?\(/.exec(text)?.[0]}`, `${where}: ${/^[^(]*\(/.exec(text)?.[0]}`].find((k) => list.has(k));
+    if (key) seen.used?.add(key);
+    return !!key;
+  };
   const edits = [];
   const problems = [];
   const before = seen.calls;
@@ -223,9 +268,9 @@ export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
     edits.push([node.getStart(source), `__log.${how}(`], [node.getEnd(), ")"]);
   };
   const stop = (node, why) => {
-    const text = node.getText(source).replace(/\s+/g, " ").slice(0, 80);
-    if ([...ALLOWED.keys()].some((k) => k.startsWith(`${where}: `) && text.startsWith(k.slice(where.length + 2)))) return;
-    problems.push(`${where}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${why}: ${text}`);
+    const text = node.getText(source).replace(/\s+/g, " ");
+    if (listed(ALLOWED, text)) return;
+    problems.push(`${path.relative(REPO, file)}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${why}: ${text.slice(0, 80)}`);
   };
 
   /** One value of a line. */
@@ -243,7 +288,7 @@ export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
       return;
     }
     if (ts.isIdentifier(node) && (node.text === "undefined" || handedOn(node, node.text))) return;
-    if (ALLOWED.has(`${where}: ${node.getText(source)}`)) return;
+    if (listed(ALLOWED, node.getText(source))) return;
     // A const that holds a text of our own: that text, with its values printed.
     const text = ts.isIdentifier(node) ? setTo(node) : undefined;
     if (text && standsIn(node, text)) {
@@ -268,7 +313,7 @@ export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
   const howFor = (node) => {
     const text = bare(node).getText(source);
     if (PATH.test(text) && where.startsWith("apps/")) return "path";
-    return ID_HERE.has(`${where}: ${text}`) || isIdName(nameOf(node)) ? "id" : "value";
+    return listed(ID_HERE, text) || isIdName(nameOf(node)) ? "id" : "value";
   };
   /** The error whose text `node` is, which says more than the text, or `node`. */
   function theError(node) {
@@ -300,9 +345,10 @@ export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
     for (const p of node.properties) {
       if (ts.isPropertyAssignment(p)) value(p.initializer);
       else if (ts.isShorthandPropertyAssignment(p)) {
-        if (ALLOWED.has(`${where}: ${p.name.text}`)) continue;
-        seen.values.push({ where, how: isIdName(p.name.text) ? "id" : "value", name: p.name.text, text: p.name.text });
-        edits.push([p.getStart(source), `${p.name.text}: __log.${ERROR_NAME.test(p.name.text) ? "error" : isIdName(p.name.text) ? "id" : "value"}(`], [p.getEnd(), ")"]);
+        if (listed(ALLOWED, p.name.text)) continue;
+        const how = ERROR_NAME.test(p.name.text) ? "error" : howFor(p.name);
+        seen.values.push({ where, how, name: p.name.text, text: p.name.text });
+        edits.push([p.getStart(source), `${p.name.text}: __log.${how}(`], [p.getEnd(), ")"]);
       } else if (ts.isSpreadAssignment(p)) ts.isConditionalExpression(bare(p.expression)) ? value(p.expression) : put(p.expression, "arg");
       else stop(p, "a field of this form");
     }
@@ -317,6 +363,8 @@ export function printLogValues(code, file, seen = { calls: 0, values: [] }) {
     if (ts.isCallExpression(text) && ownName(text.expression) === "join" && ts.isArrayLiteralExpression(bare(text.expression.expression))) return joined(text, text.expression.expression);
     if (ts.isIdentifier(text) && handedOn(text, text.text)) return;
     if (ERROR_NAME.test(ownName(text) ?? "")) return put(text, "error");
+    // An event's name: `Event.CACHE_HIT`.
+    if (ts.isPropertyAccessExpression(text) && CONSTANT.test(text.name.text)) return put(text, "id");
     stop(node, "a line made elsewhere");
   }
 
@@ -373,21 +421,29 @@ function withImport(out) {
   return `${out.slice(0, start)}${start ? "" : IMPORT}${out.slice(start).replace(start ? "\n" : "", start ? `\n${IMPORT}` : "")}`;
 }
 
-const isOurs = (file) => file.startsWith(`${REPO}/`) && !file.includes("/node_modules/") && !/\.(?:test|testkit)\.tsx?$/.test(file) && file !== HELPERS;
+/** Our sources, and the packages of ours that are bundled as built. */
+const isOurs = (file) =>
+  file.startsWith(`${REPO}/`) && !file.includes("/node_modules/") && file !== HELPERS && (/(?<!\.(?:test|testkit))\.tsx?$/.test(file) || /^packages\/[^/]+\/dist\/.*\.js$/.test(path.relative(REPO, file)));
 const mayLog = /\b(?:console|\w*[lL]og(?:ger|Err)?)\b/;
 
-/** For esbuild; says how many calls each build changed. */
-export function logValuesPlugin() {
+/** What is listed above by file, for the test that each still matches something. */
+export const LISTED = [...ID_HERE, ...ALLOWED.keys()];
+
+/** For esbuild; says how many calls each build changed. `expected`: a build without any fails. */
+export function logValuesPlugin({ expected }) {
   return {
     name: "log-values",
     setup(build) {
       const seen = { calls: 0, values: [] };
-      build.onLoad({ filter: /\.tsx?$/ }, ({ path: file }) => {
+      build.onLoad({ filter: /\.(?:tsx?|js)$/ }, ({ path: file }) => {
         if (!isOurs(file)) return;
         const code = readFileSync(file, "utf8");
-        return mayLog.test(code) ? { contents: printLogValues(code, file, seen), loader: file.endsWith("x") ? "tsx" : "ts" } : undefined;
+        return mayLog.test(code) ? { contents: printLogValues(code, file, seen), loader: /[^.]*$/.exec(file)[0] } : undefined;
       });
-      build.onEnd(() => console.log(`log-values: ${seen.calls} log calls, ${seen.values.length} values`));
+      build.onEnd(() => {
+        console.log(`log-values: ${seen.calls} log calls, ${seen.values.length} values`);
+        return expected && !seen.calls ? { errors: [{ text: "log-values changed no log call" }] } : undefined;
+      });
     },
   };
 }
