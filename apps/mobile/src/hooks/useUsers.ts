@@ -3,6 +3,7 @@ export {
   useUsers,
   useUsersById,
   useUser,
+  useUserLookup,
   useSelf,
   useUserSearch,
 } from '@xyne/shared/hooks';

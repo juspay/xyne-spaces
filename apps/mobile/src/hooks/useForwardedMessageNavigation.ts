@@ -6,22 +6,26 @@ import {
   createChatOpenIntent,
   executeChatOpenIntent,
 } from '@/src/features/chat/navigation/chatOpenIntent';
-import { useUser } from '@/src/hooks/useUsers';
+import { useUserLookup } from '@/src/hooks/useUsers';
 
 /** The server's name for a forwarded call message, whoever started the call. */
 const CALL_AUTHOR_NAME = 'Xyne Call';
+const UNKNOWN_AUTHOR_NAME = 'Unknown User';
 
 /**
  * Who wrote a forwarded message, named by the directory: the name inside the message is whatever
- * its sender put there. That name only stands in for someone the directory doesn't have.
+ * its sender put there. For someone the directory doesn't have, that name is marked as unproven.
  */
 export const useForwardedAuthorName = (
   authorId: string | null | undefined,
   nameInMessage: string | null | undefined,
 ): string => {
-  const author = useUser(authorId ?? '');
+  const { user: author, isResolving } = useUserLookup(authorId ?? '');
   if (nameInMessage === CALL_AUTHOR_NAME) return nameInMessage;
-  return author?.name || nameInMessage || 'Unknown User';
+  if (author?.name) return author.name;
+  if (!nameInMessage || nameInMessage === UNKNOWN_AUTHOR_NAME) return UNKNOWN_AUTHOR_NAME;
+  // The mark goes first, where a long name cannot push it out of sight.
+  return isResolving ? nameInMessage : `Not verified: ${nameInMessage}`;
 };
 
 export const useForwardedMessageNavigation = (): ((
