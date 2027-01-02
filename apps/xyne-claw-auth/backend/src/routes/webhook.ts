@@ -15,6 +15,7 @@ import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
 import { errKind, errMsg } from "../lib/errors.js";
+import { randomIdForLog } from "xyne-claw-shared/log-values";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -502,7 +503,7 @@ async function pendingActionTargetValidation(
         return { error: `conversation ${conversationId} not found — use a real Spaces conversation id, e.g. from the triggering thread` };
       }
       clog.warn(
-        `[webhook/result] approval conversation lookup failed open tool=${String(action["tool"] ?? "")} conversationId=${conversationId} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
+        `[webhook/result] approval conversation lookup failed open tool=${String(action["tool"] ?? "")} conversationId=${randomIdForLog(conversationId)} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
       );
       return { error: null };
     }
@@ -524,7 +525,7 @@ async function pendingActionTargetValidation(
       return { error: `channel ${channelId} is not accessible — add the app to the channel or choose a channel it can access` };
     }
     clog.warn(
-      `[webhook/result] approval channel lookup failed open tool=${String(action["tool"] ?? "")} channelId=${channelId} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
+      `[webhook/result] approval channel lookup failed open tool=${String(action["tool"] ?? "")} channelId=${randomIdForLog(channelId)} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
     );
     return { error: null };
   }
@@ -5172,7 +5173,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // workspace, which agent, which mode) were left implicit. Add them.
     log.error("Failed to send result", {
       error: errMsg(err),
-      stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3).join(" | ") : undefined,
       sessionId,
       agentSlug: ctx?.agentSlug,
       responseMode: ctx?.responseMode,

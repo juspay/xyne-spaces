@@ -353,7 +353,7 @@ export async function checkWebEgress(input: {
   }
   if (!finding) return null;
 
-  log.warn(`BLOCK kind=${kind} site=${site} category="${finding.category}" rule="${finding.rule}"`);
+  log.warn(`BLOCK kind=${kind} site=${site} category=${finding.category.replaceAll(" ", "-")} rule=${finding.rule.replaceAll(" ", "-")}`);
   return input.refusal?.(finding) ?? refusal(kind, finding);
 }
 
@@ -374,7 +374,7 @@ export async function judgeWebEgressOnly(input: {
   const hit = await jevFinding([[texts, input.kind]], input.judge, config, input.kind, "");
   if (hit === "no-answer") return NOT_CHECKED;
   if (!hit) return null;
-  log.warn(`BLOCK kind=${input.kind} category="${hit.category}" rule="${hit.rule}"`);
+  log.warn(`BLOCK kind=${input.kind} category=${hit.category.replaceAll(" ", "-")} rule=${hit.rule.replaceAll(" ", "-")}`);
   return refusal(input.kind, hit);
 }
 
@@ -389,7 +389,7 @@ async function jevFinding(asked: Array<[string[], WebEgressKind]>, judge: WebEgr
     return answer === "no-answer" ? judge(batch, batchKind, config.jevTimeoutMs) : answer;
   }));
   const hit = judged.flatMap((j) => (j === "no-answer" ? [] : j ?? [])).find((f): f is WebEgressFinding => f !== null) ?? null;
-  if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind} site=${site} rule="${hit.rule}"`);
+  if (hit && config.jevMode === "log") log.info(`jev finding not enforced (log mode) kind=${kind} site=${site} rule=${hit.rule.replaceAll(" ", "-")}`);
   if (config.jevMode !== "block") return null;
   if (hit || !judged.includes("no-answer")) return hit;
   log.warn(`jev gave no answer, ${kind === "url" ? "refusing" : "allowing"} kind=${kind} site=${site}`);

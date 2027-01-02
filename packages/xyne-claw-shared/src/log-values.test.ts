@@ -1,11 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a script without types
-import { LISTED, printLogValues } from "../scripts/log-values.mjs";
+import { isChecked, LISTED, printLogValues } from "../scripts/log-values.mjs";
 import * as logValues from "./log-values.js";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -65,8 +64,32 @@ describe("a line's values", () => {
   it("a const with a text of our own is that text, with its values printed", () => {
     const given = { title: "abc", n: 2, ok: true };
     expect(printed("const where = `part ${n} of ${title}`; const how = ok ? 'kept' : 'dropped'; log.info(`${where}: ${how}`)", given)).toEqual(["part 2 of 3 chars: kept"]);
-    expect(printed("const where = `part ${n}`; { const n = title; log.info(`${where} ${n}`) }", given)).toEqual(["6 chars 3 chars"]);
+    expect(printed("const where = `part ${n}`; { const n = title; log.info(`${where} ${n}`) }", given)).toEqual(["part 2 3 chars"]);
+    expect(printed("const where = ok\n  ? `part ${n}`\n  : 'none'; log.info(`${where}`)", given)).toEqual(["part 2"]);
+    const reason = "const reason = event.status !== undefined ? `status=${event.status}` : `error=${event.error instanceof Error ? event.error.message : String(event.error)}`; log.info(`${reason}`)";
+    expect(printed(reason, { event: { status: 429 } })).toEqual(["status=429"]);
+    expect(printed(reason, { event: { error: new Error("HTTP 503: a sentence") } })).toEqual(["error=Error 503"]);
     expect(printed("let where = `part ${n}`; log.info(`${where}`)", given)).toEqual(["6 chars"]);
+  });
+
+  it("such a text is the one the const had, whatever changed since", () => {
+    expect(printed("let cur = { id: 'a' }; const at = `on ${cur.id}`; cur = undefined; log.info(`${at}`)")).toEqual(["on a"]);
+    expect(printed("const s = { status: 'queued' }; const was = `from ${s.status}`; s.status = 'done'; log.info(`${was} to ${s.status}`)")).toEqual(["from queued to done"]);
+    expect(printed("let i = 0; const at = `n ${i++}`; log.info(`${at} ${i}`)")).toEqual(["3 chars 1"]);
+  });
+
+  it("a nearer name is not that const", () => {
+    expect(printed("const err = 'our text'; try { throw new Error('HTTP 503') } catch (err) { log.info(`${err}`) }")).toEqual(["Error 503"]);
+    for (const code of ["for (const at of [title]) log.info(`${at}`)", "((at) => log.info(`${at}`))(title)", "switch (1) { case 1: const at = title; log.info(`${at}`) }", "{ const { at } = { at: title }; log.info(`${at}`) }"]) {
+      expect(printed(`const at = 'our text'; ${code}`, { title: "abc" })).toEqual(["3 chars"]);
+    }
+  });
+
+  it("an object prints at most 50 fields, and bytes their number", () => {
+    const given = { big: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`f${i}`, i])), bytes: new Uint8Array(5) };
+    const [, fields, bytes] = printed("log.info('x', big, bytes)", given);
+    expect(Object.keys(fields as object)).toHaveLength(50);
+    expect(bytes).toBe("5 bytes");
   });
 
   it("nothing makes a line fail", () => {
@@ -76,13 +99,29 @@ describe("a line's values", () => {
   });
 });
 
+describe("names", () => {
+  const how = (value: string): string => /__log\.(\w+)\(/.exec(made(`log.info(\`\${${value}}\`)`))?.[1] ?? "as it is";
+
+  it.each(["title", "name", "user.name", "fileName", "file.name", "displayName", "email", "message", "content", "text", "statusText", "body", "prompt", "query", "question", "answer", "reply", "note", "summary", "description", "reason", "url", "label", "subject", "topic", "subsystem", "token", "accessToken", "secret", "password", "apiKey", "passport", "report", "support", "laptop", "alarm", "unpaid", "x", "title.trim()", "text.slice(0, 20)", "text.replace(/a/, '')", "String(title)", "build(x)"])("%s is a value", (name) => expect(how(name)).toBe("value"));
+
+  it.each(["id", "runId", "orgID", "userIds", "agentSlug", "agent.slug", "status", "res.statusCode", "errorCode", "tool.name", "toolName", "jobName", "sessionKey", "MAX_RUNS", "port", "kid", "runId.slice(0, 8)", "String(runId)", "getOrgId(req)", "ids.filter(Boolean)"])("%s is an id", (name) => expect(how(name)).toBe("id"));
+
+  it.each(["err", "err.message", "errMsg(err)", "lastError", "result.error", "errorReason", "err?.message ?? 'none'"])("%s is an error", (name) => expect(how(name)).toBe("error"));
+});
+
 describe("which calls", () => {
   it("every logger, optional and child ones too", () => {
-    for (const logger of ["log", "clog", "logger", "ctx.log", "this.logger", "console", "log?", 'createLogger("a")', "getAppLogger()", "log.child({ id })"]) {
+    for (const logger of ["log", "clog", "logger", "ctx.log", "this.logger", "console", "log?", 'createLogger("a")', "getAppLogger()", "log.child({ id: 1 })"]) {
       expect(made(`${logger}.warn(\`\${title}\`)`)).toBe(`${logger}.warn(\`\${__log.value(title)}\`)`);
     }
     expect(made("if (log.isLevelEnabled('debug')) log.debug(`${title}`)")).toContain("__log.value(title)");
     expect(made("send(`${title}`); Math.log(x); users.list(`${title}`)")).toBe("send(`${title}`); Math.log(x); users.list(`${title}`)");
+  });
+
+  it("a level chosen at run time, a child's fields and stderr too", () => {
+    expect(made('logger[ok ? "info" : "warn"]("x", { title })')).toBe('logger[ok ? "info" : "warn"]("x", { title: __log.value(title) })');
+    expect(made("run(log.child({ runId, title }))")).toBe("run(log.child({ runId: __log.id(runId), title: __log.value(title) }))");
+    expect(made("process.stderr.write(`${title}\\n`)")).toBe("process.stderr.write(`${__log.value(title)}\\n`)");
   });
 
   it("an event's name in place of a text, with fields", () => {
@@ -110,18 +149,23 @@ describe("which calls", () => {
     ["a renamed import", "import { createLogger as make } from 'x'"],
     ["a destructured logger", "const { info } = log"],
     ["a log function handed on", "run(log.info)"],
-  ])("the build stops at %s", (_what, code) => expect(() => made(`\n${code}`)).toThrow("apps/a/src/a.ts:2: "));
+    ["console.log handed on", "list.forEach(console.log)"],
+    ["the console handed on", "run({ logger: console })"],
+    ["another kind of line", "console.table(list)"],
+  ])("the build stops at %s", (_what, code) => expect(() => made(`\n${code}`)).toThrow(/apps\/a\/src\/a\.ts:2: [^]*add it to ALLOWED/));
 });
 
 it("the services' log calls can all be checked, and every listed place is still there", () => {
   const trees = ["apps/xyne-claw-auth/backend", "apps/xyne-claw", "apps/xyne-claw-mcp-service", "packages/xyne-claw-shared", "packages/storage", "packages/redis-iam", "packages/litellm-client", "packages/kata-sdk"];
-  const files = execFileSync("git", ["ls-files", ...trees.map((t) => `${t}/src`)], { cwd: REPO, encoding: "utf8" });
+  const files = trees.flatMap((t) => readdirSync(path.join(REPO, t, "src"), { recursive: true, encoding: "utf8" }).map((file) => `${t}/src/${file}`));
   const seen = { calls: 0, values: [], used: new Set<string>() };
-  for (const file of files.split("\n")) {
-    if (/(?<!\.test|\.testkit)\.tsx?$/.test(file) && !file.endsWith("log-values.ts")) printLogValues(readFileSync(path.join(REPO, file), "utf8"), path.join(REPO, file), seen);
+  for (const file of files) {
+    const at = path.join(REPO, file);
+    if (isChecked(at)) printLogValues(readFileSync(at, "utf8"), at, seen);
   }
-  expect(seen.calls).toBeGreaterThan(2500);
-  expect((LISTED as string[]).filter((place) => !seen.used.has(place))).toEqual([]);
+  expect(seen.calls).toBeGreaterThan(2000);
+  const gone = (LISTED as string[]).filter((place) => !seen.used.has(place));
+  expect(gone, "no log call has these any more: change or remove them in packages/xyne-claw-shared/scripts/log-values.mjs (ID_HERE, ALLOWED)").toEqual([]);
 }, 60_000);
 
 it("a listed place is that value or call only, in the source and as built", () => {

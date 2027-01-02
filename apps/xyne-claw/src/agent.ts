@@ -13,6 +13,7 @@ import {
   type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { dirname, isAbsolute } from "node:path";
+import { knownForLog } from "xyne-claw-shared/log-values";
 import { createLogger } from "./logger.js";
 import { buildTwinSystemPrompt, TWIN_DELIVER_NUDGE } from "./twin-prompts.js";
 import { installStopAfterDelivery, recoverTwinDeliveryFromText, TWIN_DELIVER_EXTRACT_FIELDS, TWIN_DELIVER_TOOL_NAME, twinDeliveryFromArgs, type TwinDeliverRef } from "./twin-deliver.js";
@@ -2141,6 +2142,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
   // (Ref: pi-coding-agent/dist/core/sdk.js:157 — `allowedToolNames = options.tools`)
   const builtinAllow = localFileToolNames();
   const customToolNames = (customTools ?? []).map((t) => t.name);
+  const ownTools = new Set([...builtinAllow, ...customToolNames]);
   // Proof that the mandatory twin_deliver tool is actually in the pi payload
   // (allowlist + registered customTools) — logged for the Twin mention flow so a
   // "did it even get the tool?" question is answerable from the run logs.
@@ -2898,7 +2900,7 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // Tools can legitimately run for minutes — pause the stall watchdog so a
       // slow tool isn't mistaken for a hung model.
       modelActive = false;
-      log.info(`[agent] Tool call: ${event.toolName} argCount=${Object.keys(event.args ?? {}).length} argKeys=[${Object.keys(event.args ?? {}).join(",")}]`);
+      log.info(`[agent] Tool call: ${knownForLog(event.toolName, ownTools)} argCount=${Object.keys(event.args ?? {}).length} argKeys=[${Object.keys(event.args ?? {}).join(",")}]`);
       inflightCalls.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
       turnParts.tool(event.toolCallId);
       // No args here: the end event carries the sealed ones.
@@ -2939,10 +2941,10 @@ async function runTaskInScope(opts: RunTaskOptions): Promise<RunResult> {
       // Stamp now so the next text_delta gives us a clean TTFT.
       turnStartedAt = Date.now();
       firstDeltaAt = null;
-      log.info(`[agent] Tool done: ${event.toolName}`);
+      log.info(`[agent] Tool done: ${knownForLog(event.toolName, ownTools)}`);
       const started = inflightCalls.get(event.toolCallId);
       if (!started) {
-        log.warn(`[agent] tool_execution_end without matching start: ${event.toolCallId} (${event.toolName}) isError=${event.isError} — push skipped`);
+        log.warn(`[agent] tool_execution_end without matching start: ${event.toolCallId} (${knownForLog(event.toolName, ownTools)}) isError=${event.isError} — push skipped`);
       }
       if (started) {
         // Persist EXACTLY what the model saw — no second, persist-only cut.

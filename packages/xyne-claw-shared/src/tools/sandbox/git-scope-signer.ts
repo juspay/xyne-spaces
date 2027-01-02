@@ -27,6 +27,7 @@
  */
 
 import { readUnverifiedGitScope } from "../../git-scope/token.js";
+import { errorForLog } from "../../log-fields.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("git-scope-signer");
@@ -103,14 +104,14 @@ export interface RunPush {
 export function runPush(sessionId: string, ask: () => Promise<unknown>): RunPush {
   let kept: Promise<PushAnswer> | undefined;
   const asked = async (): Promise<PushAnswer | undefined> => {
-    let why = "unreadable answer";
+    let failure: unknown = "unreadable answer";
     try {
       const answer = readPushAnswer(await ask());
       if (answer) return answer;
     } catch (err) {
-      why = err instanceof Error ? err.message : "error";
+      failure = err;
     }
-    log.warn(`[git-scope] no push answer for session=${sessionId} (${why}): fetch only until it is asked again`);
+    log.warn(`[git-scope] no push answer for session=${sessionId} (${errorForLog(failure)}): fetch only until it is asked again`);
     return undefined;
   };
   return {

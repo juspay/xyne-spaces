@@ -17,6 +17,7 @@ const FIELD_NAME = /^[A-Za-z_][\w.-]{0,40}$/;
 /** Fields that hold an id, where only their names say so: `...ctx`. */
 const ID_FIELD = /(?:^id|Ids?|[sS]lug)$/;
 const MAX_LISTED = 20;
+const MAX_FIELDS = 50;
 
 type Printed = string | number | boolean | null | undefined;
 
@@ -36,6 +37,7 @@ export function value(v: unknown): Printed {
     if (typeof v === "string") return RANDOM_ID.test(v) ? v : `${v.length} chars`;
     if (v instanceof Error) return errorForLog(v);
     if (v instanceof Date) return Number.isNaN(v.getTime()) ? "invalid date" : v.toISOString();
+    if (ArrayBuffer.isView(v)) return `${v.byteLength} bytes`;
     return Array.isArray(v) ? `${v.length} items` : typeof v;
   });
 }
@@ -51,8 +53,15 @@ export function id(v: unknown): Printed {
   });
 }
 
-/** A route's path, without what follows a "?". */
-export const path = (v: unknown): Printed => (typeof v === "string" ? id(v.split("?", 1)[0]) : value(v));
+/** A route's path, without what follows a "?": of a part that isn't a plain word or an id, a file's name for one, the length. */
+export const path = (v: unknown): Printed =>
+  typeof v === "string" ? v.split("?", 1)[0]!.split("/", 20).map((part) => (/^[\w:~-]{0,64}$/.test(part) ? part : `(${part.length} chars)`)).join("/") : value(v);
+
+/** An id that someone else gave, a model for one: as it is when it is a uuid or a cuid, else its length. */
+export const randomIdForLog = (v: unknown): string => String(value(v));
+
+/** A name that a model gave: as it is when it is one of `known`, else its length. */
+export const knownForLog = (name: string, known: { has(name: string): boolean }): string => (known.has(name) ? name : `${name.length} chars`);
 
 /** An error, or an error's text: its name, status and code (errorForLog). */
 export const error = (v: unknown): Printed => (v === null || v === undefined || v === "" ? v : errorForLog(v));
@@ -60,8 +69,15 @@ export const error = (v: unknown): Printed => (v === null || v === undefined || 
 /** What a log call gets after its text: an error, or fields, each printed as a value or an id. */
 export function arg(v: unknown): unknown {
   try {
-    if (v === null || typeof v !== "object" || v instanceof Error || v instanceof Date || Array.isArray(v)) return value(v);
-    return Object.fromEntries(Object.entries(v).map(([name, x], i) => [FIELD_NAME.test(name) ? name : `field${i + 1}`, (ID_FIELD.test(name) ? id : value)(x)]));
+    if (v === null || typeof v !== "object" || v instanceof Error || v instanceof Date || Array.isArray(v) || ArrayBuffer.isView(v)) return value(v);
+    const fields: Record<string, Printed> = {};
+    let n = 0;
+    for (const name in v) {
+      if (!Object.hasOwn(v, name)) continue;
+      if (++n > MAX_FIELDS) break;
+      fields[FIELD_NAME.test(name) ? name : `field${n}`] = (ID_FIELD.test(name) ? id : value)((v as Record<string, unknown>)[name]);
+    }
+    return fields;
   } catch {
     return "unreadable value";
   }

@@ -398,6 +398,7 @@ function ensureChatEventsSubscriber(): void {
 function openChatEventsSubscriber(): void {
   _chatSubscriberReady = true;
   const sub = redisService.getConnection().duplicate();
+  sub.on("error", (err: Error) => log.warn(`[agent-chat] events connection: ${errMsg(err)}`));
   const readEvent = eventReader();
   sub.subscribe(CHAT_EVENTS_CHANNEL).catch((err) => {
     _chatSubscriberReady = false;

@@ -27,7 +27,7 @@ const STATUS =
 
 /** Wording of the model clients, the network and our own services that names a cause; printed as it stands in the message. */
 const KNOWN =
-  /\b(?:E(?:CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|NOTFOUND|PIPE|NOENT|ACCES|NOSPC)|insufficient_quota|quota[_ -]exceeded|exceeded your current quota|usage limit|out of credits|rate[_ ]limit(?:ed|_exceeded|_error)?|overloaded|(?:authentication|permission)_error|invalid[_ ]api[_ ]key|no api key for provider|credit balance is too low|token (?:is |has )?expired|unauthorized|prompt is too long|maximum context length|exceeds the context window|stream ended (?:without finish_reason|before message_stop)|websocket (?:stream )?closed(?: \d{4})?|websocket error|no stream activity|model stopped responding|slot busy|empty completion|fetch failed|socket hang up|connection error|network error|(?:request )?timed out|(?:gateway )?timeout|bad gateway|service unavailable|internal server error|bad request body|terminated|aborted|cancelled by user)\b|^[A-Z][A-Z0-9_]+ not (?:configured|set(?: on claw)?)$/i;
+  /\b(?:E(?:CONNRESET|CONNREFUSED|TIMEDOUT|AI_AGAIN|NOTFOUND|PIPE|NOENT|ACCES|NOSPC)|insufficient_quota|quota[_ -]exceeded|exceeded your current quota|usage limit|out of credits|rate[_ ]limit(?:ed|_exceeded|_error)?|overloaded|(?:authentication|permission)_error|invalid[_ ]api[_ ]key|no api key for provider|credit balance is too low|token (?:is |has )?expired|unauthorized|prompt is too long|maximum context length|exceeds the context window|stream ended (?:without finish_reason|before message_stop)|websocket (?:stream )?closed(?: \d{4})?|websocket error|no stream activity|model stopped responding|slot busy|empty completion|fetch failed|socket hang up|connection error|network error|(?:request )?timed out|(?:gateway )?timeout|bad gateway|service unavailable|internal server error|bad request body|terminated|aborted|cancelled by user|invalid signature|jwt (?:expired|malformed|not active|audience invalid|issuer invalid))\b|^[A-Z][A-Z0-9_]+ not (?:configured|set(?: on claw)?)$/i;
 
 /** The provider's own code in the runtime's answer to a model call (its data-plane.ts), and the class LiteLLM names only in its message. */
 const PROVIDER_CODE = /\bprovider error \d{3} \(([\w.-]{1,64})\)/;
@@ -71,19 +71,24 @@ function messageCode(message: string, own: string | undefined): string | undefin
 /** Frames of Node itself and of installed packages. */
 const NOT_OURS = /\bnode:|\/node_modules\/(?!.*xyne-claw-)/;
 
-/** `at <file>:<line>` of the first frame in a file of ours, else in any, read after the message, which can have several lines. */
+/** `at <file>:<line>:<column>` of the first two frames in files of ours, else of the first in any, read after the message, which can have several lines. */
 function thrownAt({ stack, message }: Error): string | undefined {
   if (!stack?.includes(message)) return undefined;
   let other: string | undefined;
+  const ours: string[] = [];
   for (const line of stack.slice(stack.indexOf(message) + message.length).split("\n", 20)) {
-    const place = line.length < 500 && /^ +at /.test(line) ? /([^/\\()\s]+:\d+):\d+\)?$/.exec(line) : null;
-    if (place && !NOT_OURS.test(line)) return `at ${place[1]}`;
+    const place = line.length < 500 && /^ +at /.test(line) ? /([^/\\()\s]+:\d+:\d+)\)?$/.exec(line) : null;
+    if (place && !NOT_OURS.test(line)) ours.push(place[1]!);
+    if (ours.length === 2) break;
     if (place) other ??= `at ${place[1]}`;
   }
-  return other;
+  return ours.length ? `at ${ours.join(" < ")}` : other;
 }
 
-type ErrorFields = { message?: unknown; code?: unknown; reason?: unknown; type?: unknown; status?: unknown; statusCode?: unknown; httpStatus?: unknown; data?: unknown; error?: unknown; cause?: unknown; $metadata?: { httpStatusCode?: unknown } };
+type ErrorFields = { message?: unknown; code?: unknown; errorCode?: unknown; issues?: unknown; reason?: unknown; type?: unknown; status?: unknown; statusCode?: unknown; httpStatus?: unknown; data?: unknown; error?: unknown; cause?: unknown; $metadata?: { httpStatusCode?: unknown } };
+
+/** The code that Redis's own replies start with: WRONGPASS, READONLY. */
+const redisCode = (err: unknown, message: string): string | undefined => (err instanceof Error && err.name === "ReplyError" ? /^[A-Z]{3,16}(?= )/.exec(message)?.[0] : undefined);
 
 const fieldsOf = (err: unknown): ErrorFields => (typeof err === "object" && err !== null ? err : {});
 
@@ -100,7 +105,7 @@ export function errorForLog(err: unknown): string {
       [fields.status, fields.statusCode, fields.httpStatus, fields.$metadata?.httpStatusCode, fields.code].map(String).find((s) => /^[1-5]\d\d$/.test(s)) ?? STATUS.exec(message)?.[1];
     const cause = fieldsOf(fields.cause);
     // Slack's client keeps Slack's own code in `data.error`, and one for all of them in `code`.
-    const own = firstCode(fieldsOf(fields.data).error, fields.code, fields.reason, cause.code, fieldsOf(cause.cause).code, fields.type);
+    const own = firstCode(fieldsOf(fields.data).error, fields.code, fields.errorCode, redisCode(err, message), fieldsOf(Array.isArray(fields.issues) ? fields.issues[0] : undefined).code, fields.reason, cause.code, fieldsOf(cause.cause).code, fields.type);
     const code = saysCause(own) ? own : messageCode(message, own);
     const name = err instanceof Error ? firstCode(err.name) ?? "Error" : undefined;
     const unknown = status || code ? [] : [`${message.length} chars`, err instanceof Error ? thrownAt(err) : undefined];

@@ -198,6 +198,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
     }
 
     const sub = redis().duplicate();
+    sub.on("error", (err: Error) => log.warn(`[agent-conversation] events connection: ${errMsg(err)}`));
     let ping: NodeJS.Timeout | undefined;
     let open = false;
     const send = (event: string, data: unknown) => {

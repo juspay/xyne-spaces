@@ -82,9 +82,11 @@ function refusedBodyStatus(err: unknown): number | undefined {
   return expose === true && refused && typeof status === "number" ? status : undefined;
 }
 
-export function errorMiddleware(err: unknown, req: Request, res: Response, next: NextFunction): void {
+export function errorMiddleware(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   if (res.headersSent) {
-    next(err);
+    // An answer that had begun ends unfinished, so that its reader sees it failed.
+    log.error(`[unhandled] ${req.method} ${requestPath(req)} while answering: ${errMsg(err)}`);
+    req.socket.destroy();
     return;
   }
   if (err instanceof HttpError) {

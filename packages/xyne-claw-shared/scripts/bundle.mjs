@@ -12,7 +12,7 @@ import { build } from "esbuild";
 import { logValuesPlugin } from "./log-values.mjs";
 
 /** esbuild plugins for every service's code. vitest and `tsx watch` don't go through this build: there, a log line prints its values in full. */
-const plugins = (expected) => [logValuesPlugin({ expected })];
+const plugins = (root) => [logValuesPlugin({ root })];
 
 const shared = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reader = path.join(shared, "src/reader/main.ts");
@@ -40,10 +40,10 @@ export async function bundleService({ root, entries, external = [], splitting = 
     banner: { js: 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url), __bundleDir = import.meta.dirname, __bundleFile = import.meta.filename;' },
     logLevel: "warning",
   };
-  await build({ ...options, entryPoints: { ...entries, "log-check": path.join(shared, "scripts/log-check.ts") }, splitting, external, plugins: plugins(true) });
+  await build({ ...options, entryPoints: { ...entries, "log-check": path.join(shared, "scripts/log-check.ts") }, splitting, external, plugins: plugins(root) });
   checkLog(path.join(outdir, "log-check.mjs"));
   // The process files and web pages are read in: one file, which needs no other.
-  await build({ ...options, entryPoints: { "reader/main": reader }, plugins: plugins(false) });
+  await build({ ...options, entryPoints: { "reader/main": reader }, plugins: plugins() });
   checkReader(path.join(outdir, "reader/main.mjs"));
   for (const [to, from] of Object.entries(files)) cpSync(from, path.join(outdir, to), { recursive: true });
 }

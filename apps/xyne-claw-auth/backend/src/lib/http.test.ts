@@ -103,12 +103,14 @@ describe("errorMiddleware", () => {
     expect(res._status).toBe(500);
     expect(res._json).toEqual({ success: false, error: "Internal server error" });
   });
-  it("delegates to next (does not re-respond) when headers already sent", () => {
+  it("ends the connection (does not re-respond) when headers already sent", () => {
     const res = mockRes();
     (res as { headersSent: boolean }).headersSent = true;
     const next = vi.fn();
-    errorMiddleware(new Error("late"), {} as Request, res, next as NextFunction);
-    expect(next).toHaveBeenCalledOnce();
+    const destroy = vi.fn();
+    errorMiddleware(new Error("late"), { method: "GET", url: "/x", socket: { destroy } } as unknown as Request, res, next as NextFunction);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
     expect(res.json).not.toHaveBeenCalled();
   });
 });

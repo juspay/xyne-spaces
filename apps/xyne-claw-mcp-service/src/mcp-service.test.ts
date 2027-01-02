@@ -360,6 +360,11 @@ describe("xyne-claw-mcp service", () => {
     expect(answer).toEqual({ status: 401, connection: "close" });
   });
 
+  it("answers a body it can't read in its own form", async () => {
+    const headers = { [SERVICE_ASSERTION_HEADER]: assertion({ htu: MCP_SERVICE_PATHS.dispatch }), "content-encoding": "zebra" };
+    expect(await rawPostJson(MCP_SERVICE_PATHS.dispatch, "{}", headers)).toEqual({ status: 415, json: { ok: false, code: "bad-request", error: "the body can't be read" } });
+  });
+
   it("takes a JSON object only", async () => {
     const p = MCP_SERVICE_PATHS.dispatch;
     for (const body of ["{", "[]", "null", '"text"']) {

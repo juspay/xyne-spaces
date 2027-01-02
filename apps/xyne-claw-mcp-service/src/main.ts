@@ -100,14 +100,23 @@ const SHUTDOWN_GRACE_MS = 45_000;
 const CLOSE_LIMIT_MS = 10_000;
 
 let shuttingDown = false;
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
   await finishCalls(server, SHUTDOWN_GRACE_MS);
   await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();
-  process.exit(0);
+  process.exit(exitCode);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
+
+process.on("uncaughtException", (err: Error) => {
+  log.error("[mcp-service] uncaught exception, closing:", err);
+  setTimeout(() => process.exit(1), SHUTDOWN_GRACE_MS + CLOSE_LIMIT_MS).unref();
+  void shutdown("uncaughtException", 1);
+});
+process.on("unhandledRejection", (reason: unknown) => {
+  log.error("[mcp-service] unhandled rejection:", reason);
+});

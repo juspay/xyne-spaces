@@ -29,7 +29,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint src"
+    "lint": "eslint src && vitest run src/log-values.test.ts src/log-fields.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.0",

@@ -71,14 +71,25 @@ it.each(["connect to host:443", "bad JSON at position 503", "500 ms", "failed af
 
 it("an error with neither is its name, its message's length and where it was thrown", () => {
   const err = new Error("a zebra\n    at zebra (/zebra.ts:1:1)");
-  expect(errorForLog(err)).toMatch(/^Error 36 chars at log-fields\.test\.ts:\d+$/);
+  expect(errorForLog(err)).toMatch(/^Error 36 chars at log-fields\.test\.ts:\d+:\d+$/);
   err.stack = `Error: ${err.message}\n    at ${"a (".repeat(200_000)}\n    at native\n    at run (file:///srv/app (1)/run.ts:12:3)`;
-  expect(errorForLog(err)).toBe("Error 36 chars at run.ts:12");
+  expect(errorForLog(err)).toBe("Error 36 chars at run.ts:12:3");
   err.stack = `Error: ${err.message}\n    at parse (node:internal/deps/undici/undici:5959:19)\n    at x (/app/node_modules/zebra/x.js:1:1)\n    at read (/app/src/read.ts:7:3)`;
-  expect(errorForLog(err)).toBe("Error 36 chars at read.ts:7");
+  expect(errorForLog(err)).toBe("Error 36 chars at read.ts:7:3");
+  err.stack = `Error: ${err.message}\n    at a (/app/src/a.ts:1:2)\n    at b (/app/src/b.ts:3:4)\n    at c (/app/src/c.ts:5:6)`;
+  expect(errorForLog(err)).toBe("Error 36 chars at a.ts:1:2 < b.ts:3:4");
   err.stack = `Error: ${err.message}\n    at parse (node:internal/deps/undici/undici:5959:19)`;
-  expect(errorForLog(err)).toBe("Error 36 chars at undici:5959");
+  expect(errorForLog(err)).toBe("Error 36 chars at undici:5959:19");
   expect(errorForLog("a zebra")).toBe("7 chars");
+});
+
+it("the codes of Prisma, Redis, zod and jsonwebtoken", () => {
+  const named = (name: string, message: string, more: object = {}) => errorForLog(Object.assign(new Error(message), { name }, more));
+  expect(named("PrismaClientInitializationError", "Can't reach the zebra", { errorCode: "P1001" })).toBe("PrismaClientInitializationError P1001");
+  expect(named("ReplyError", "WRONGPASS a zebra")).toBe("ReplyError WRONGPASS");
+  expect(named("ZodError", "[a zebra]", { issues: [{ code: "invalid_type", path: ["zebra"] }] })).toBe("ZodError invalid_type");
+  expect(named("JsonWebTokenError", "invalid signature")).toBe("JsonWebTokenError invalid signature");
+  expect(named("JsonWebTokenError", "jwt audience invalid. expected: zebra")).toBe("JsonWebTokenError jwt audience invalid");
 });
 
 it("anything can be thrown", () => {

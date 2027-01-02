@@ -450,5 +450,14 @@ export function createMcpServiceApp(
     await closeEverywhere(res, { restart: serverType ? { serverType } : {} });
   });
 
+  // An error that no route answered: a body over the limit, or a fault of ours.
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    log.error(`[mcp-service] unhandled ${req.method} ${pathForLog(req.path)} (${errorKind(err)})`);
+    if (res.headersSent) return void req.socket.destroy();
+    const status = Number((err as { status?: unknown } | null)?.status);
+    if (status >= 400 && status < 500) return send(res, status, { ok: false, code: "bad-request", error: status === 413 ? "the body is too large" : "the body can't be read" });
+    send(res, 500, { ok: false, code: "tool-error", error: "internal error" });
+  });
+
   return app;
 }
