@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactElement } from 'react';
+import { memo, useState, type CSSProperties, type ReactElement } from 'react';
 import { Accordion } from 'radix-ui';
 import { useDroppable } from '@dnd-kit/core';
 import { useSortable } from '@dnd-kit/sortable';
@@ -23,7 +23,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { cn } from '../../../utils/classNames';
 import Badge from '../../ui/Badge';
-import SortableChannelItem from './SortableChannelItem';
+import SidebarChannelList from './SidebarChannelList';
 import SectionSettingsMenu, { MENU_ROW } from './SectionSettingsMenu';
 import { DEFAULT_FILTER_MODE } from './ChatDirectory.utils';
 import { renderEmoji } from '../../../utils/customEmojiUtils';
@@ -31,7 +31,7 @@ import { renderEmoji } from '../../../utils/customEmojiUtils';
 interface SortableSectionProps {
   section: ChannelSection;
   channels: VisibleChannel[];
-  sections: ChannelSection[];
+  hasSections: boolean;
   unreadCounts: Record<string, number>;
   sectionUnreadCount: number;
   activeChannelId?: string | undefined;
@@ -47,7 +47,7 @@ interface SortableSectionProps {
 const SortableSection = ({
   section,
   channels,
-  sections,
+  hasSections,
   unreadCounts,
   sectionUnreadCount,
   activeChannelId,
@@ -216,16 +216,13 @@ const SortableSection = ({
           {channels.length === 0 ? (
             <div className='px-2 py-1 text-xs'>No channels yet</div>
           ) : (
-            channels.map(channel => (
-              <SortableChannelItem
-                key={channel.id}
-                channel={channel}
-                unreadCount={unreadCounts[channel.id] ?? 0}
-                isActive={activeChannelId === channel.id}
-                sections={sections}
-                onMoveToSection={onMoveChannelToSection}
-              />
-            ))
+            <SidebarChannelList
+              channels={channels}
+              unreadCounts={unreadCounts}
+              activeChannelId={activeChannelId}
+              hasSections={hasSections}
+              onMoveToSection={onMoveChannelToSection}
+            />
           )}
         </div>
       </Accordion.Content>
@@ -233,4 +230,4 @@ const SortableSection = ({
   );
 };
 
-export default SortableSection;
+export default memo(SortableSection);

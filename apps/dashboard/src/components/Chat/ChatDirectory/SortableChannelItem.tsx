@@ -1,6 +1,5 @@
 import { memo, type CSSProperties, type ReactElement } from 'react';
 import { useDraggable } from '@dnd-kit/core';
-import type { ChannelSection } from '@xyne/shared';
 import type { VisibleChannel } from '../../../machines/stateMachine';
 import ChannelItemV2 from './ChannelItemV2';
 
@@ -8,7 +7,7 @@ interface SortableChannelItemProps {
   channel: VisibleChannel;
   unreadCount: number;
   isActive: boolean;
-  sections?: ChannelSection[];
+  hasSections?: boolean;
   onMoveToSection?: (channelId: string, sectionId: string | null) => void;
 }
 
@@ -17,7 +16,7 @@ const SortableChannelItem = memo(
     channel,
     unreadCount,
     isActive,
-    sections,
+    hasSections,
     onMoveToSection,
   }: SortableChannelItemProps): ReactElement => {
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -34,7 +33,7 @@ const SortableChannelItem = memo(
           channel={channel}
           unreadCount={unreadCount}
           isActive={isActive}
-          {...(sections !== undefined && { sections })}
+          {...(hasSections !== undefined && { hasSections })}
           {...(onMoveToSection !== undefined && { onMoveToSection })}
         />
       </div>
