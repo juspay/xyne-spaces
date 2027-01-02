@@ -280,4 +280,11 @@ describe("a body sent without the app's setup (a reply from a closed app)", () =
     expect(mockSaved).not.toHaveBeenCalled();
     expect(sentBody(0)).toEqual({ text: 'plain' });
   });
+
+  it('ends a session without waiting for a setup that may never finish', async () => {
+    mockState = 'pending';
+    await apiPost('/v2/auth/logout', { userId: 'u1' });
+    expect(mockWait).not.toHaveBeenCalled();
+    expect(sentBody(0)).toEqual({ userId: 'u1' });
+  });
 });

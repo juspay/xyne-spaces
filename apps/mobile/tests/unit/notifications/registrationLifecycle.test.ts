@@ -96,19 +96,15 @@ describe('notification registration lifecycle guards', () => {
     );
   });
 
-  it('sends device and workspace scope when unregistering a push binding', () => {
+  it('sends an empty body when unregistering, the only one the server accepts', () => {
     assert.match(
       NOTIFICATION_SERVICES_SOURCE,
-      /unregisterMobilePushToken\([\s\S]*?request: UnregisterMobilePushTokenRequest,/,
+      /'\/notifications\/mobile\/unregister',\n\s*\{\},\n/,
     );
-    assert.match(NOTIFICATION_SERVICES_SOURCE, /const deviceId = request\.deviceId\?\.trim\(\)/);
-    assert.match(NOTIFICATION_SERVICES_SOURCE, /deviceId,\n\s*\.\.\.\(request\.workspaceId/);
-    assert.match(NOTIFICATION_SERVICES_SOURCE, /workspaceId: request\.workspaceId\.trim\(\)/);
-    assert.match(DEVICE_REGISTRY_SOURCE, /unregisterMobilePushToken\(authToken,/);
-    assert.match(DEVICE_REGISTRY_SOURCE, /if \(!deviceId\)[\s\S]*?without a device binding/);
+    assert.match(DEVICE_REGISTRY_SOURCE, /unregisterMobilePushToken\(authToken\)/);
     assert.match(
       DEVICE_REGISTRY_SOURCE,
-      /deviceId,\n\s*\.\.\.\(workspaceId \? \{ workspaceId \} : \{\}\)/,
+      /if \(!getExistingDeviceId\(\)\)[\s\S]*?without a device binding/,
     );
     assert.match(DEVICE_REGISTRY_SOURCE, /DEVICE_UNREGISTER_MAX_ATTEMPTS = 2/);
     assert.match(

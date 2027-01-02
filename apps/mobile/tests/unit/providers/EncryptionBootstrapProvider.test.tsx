@@ -19,6 +19,8 @@ class MockModuleMissingError extends Error {}
 
 const mockReset = jest.fn();
 const mockRevalidate = jest.fn();
+let mockContinue: (() => void) | null = null;
+let mockTurnedOff = false;
 type InitOptions = { cache?: unknown };
 let mockInitOptions: InitOptions | null = null;
 const mockNetInfoListeners: Array<(net: object) => void> = [];
@@ -43,6 +45,12 @@ jest.mock('@xyne/shared/hooks', () => {
 jest.mock('@/src/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { user_id: 'u1', workspaceId: 'ws1' }, token: mockToken }),
 }));
+jest.mock('@/src/components/startup/EncryptionOffScreen', () => ({
+  EncryptionOffScreen: ({ onContinue }: { onContinue: () => void }) => {
+    mockContinue = onContinue;
+    return null;
+  },
+}));
 jest.mock('@/src/services/authSessionLifecycle', () => ({
   getAuthSessionGeneration: () => mockGeneration,
 }));
@@ -55,6 +63,11 @@ jest.mock('@/src/services/encryption/transitKeyStores', () => ({
 }));
 jest.mock('@/src/services/encryption/bootstrapCache', () => ({
   transitBootstrapCache: { name: 'mmkv snapshot cache' },
+  rememberEncryptionOn: jest.fn(),
+  isEncryptionTurnedOff: () => mockTurnedOff,
+  acceptEncryptionOff: () => {
+    mockTurnedOff = false;
+  },
 }));
 jest.mock('@/src/services/encryption/transitPlatform', () => ({
   installMobileTransitPlatform: jest.fn(),
@@ -105,6 +118,8 @@ const KEYRING = { clientPublicKey: 'BPUB' };
 beforeEach(() => {
   mockReset.mockReset();
   mockRevalidate.mockReset();
+  mockTurnedOff = false;
+  mockContinue = null;
   mockInitOptions = null;
   mockNetInfoListeners.length = 0;
   mockGeneration = 1;
@@ -151,6 +166,32 @@ describe('EncryptionBootstrapProvider', () => {
     rerender();
     await act(async () => undefined);
     expect(getActiveKeyring()).toBe(KEYRING);
+  });
+
+  it('holds everything back when encryption was turned off, until the member agrees', async () => {
+    const { getApiEncryptionState } =
+      require('@/src/services/encryption/activeKeyring') as typeof import('@/src/services/encryption/activeKeyring');
+    mockTurnedOff = true;
+    mockState = {
+      keyring: null,
+      isReady: true,
+      error: null,
+      config: { apiClientEncryptionEnabled: false },
+    };
+
+    const view = renderProvider();
+    expect(mockContinue).not.toBeNull();
+    expect(latest).toBeNull(); // The app is not shown.
+    expect(getApiEncryptionState()).toBe('pending');
+
+    // The server's own answer, after the saved one: still held back.
+    mockState = { ...mockState, config: { apiClientEncryptionEnabled: false } };
+    view.rerender();
+    expect(latest).toBeNull();
+
+    await act(async () => mockContinue!());
+    expect(latest?.isReady).toBe(true);
+    expect(getApiEncryptionState()).toBe('off');
   });
 
   it('reports a failed cookie write as a setup error', async () => {

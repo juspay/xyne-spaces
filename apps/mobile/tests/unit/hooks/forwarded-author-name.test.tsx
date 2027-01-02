@@ -5,11 +5,12 @@ import { useForwardedAuthorName } from '@/src/hooks/useForwardedMessageNavigatio
 
 type Person = { name: string };
 let mockDirectory: Record<string, Person>;
+let mockIsResolving = false;
 
 jest.mock('expo-router', () => ({}));
 jest.mock('@/src/features/chat/navigation/chatOpenIntent', () => ({}));
 jest.mock('@/src/hooks/useUsers', () => ({
-  useUser: (id: string): Person | undefined => mockDirectory[id],
+  useUserLookup: (id: string) => ({ user: mockDirectory[id], isResolving: mockIsResolving }),
 }));
 
 const authorName = (id: string | null, nameInMessage: string | null): string =>
@@ -17,16 +18,23 @@ const authorName = (id: string | null, nameInMessage: string | null): string =>
 
 beforeEach(() => {
   mockDirectory = { u1: { name: 'Asha Rao' } };
+  mockIsResolving = false;
 });
 
 it('names the author from the directory, not from the message', () => {
   expect(authorName('u1', 'The Boss')).toBe('Asha Rao');
 });
 
-it('keeps the name in the message for someone the directory does not have', () => {
-  expect(authorName('gone', 'Deleted User')).toBe('Deleted User');
-  expect(authorName(null, 'Old Message')).toBe('Old Message');
+it('marks the name in the message when the directory does not have that person', () => {
+  expect(authorName('gone', 'The Boss')).toBe('Not verified: The Boss');
+  expect(authorName(null, 'The Boss')).toBe('Not verified: The Boss');
   expect(authorName(null, null)).toBe('Unknown User');
+  expect(authorName('gone', 'Unknown User')).toBe('Unknown User');
+});
+
+it('does not mark a name while the directory is still loading', () => {
+  mockIsResolving = true;
+  expect(authorName('u9', 'Ravi Nair')).toBe('Ravi Nair');
 });
 
 it('keeps the name the server gives a call message', () => {

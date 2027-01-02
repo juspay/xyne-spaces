@@ -14,7 +14,14 @@ jest.mock('@/src/services/localStorage', () => ({
   },
 }));
 
-const { transitBootstrapCache, clearTransitBootstrapSnapshot, loadTransitSnapshotForWorkspace } =
+const {
+  transitBootstrapCache,
+  clearTransitBootstrapSnapshot,
+  loadTransitSnapshotForWorkspace,
+  rememberEncryptionOn,
+  isEncryptionTurnedOff,
+  acceptEncryptionOff,
+} =
   require('@/src/services/encryption/bootstrapCache') as typeof import('@/src/services/encryption/bootstrapCache');
 
 const SCOPE = '["ws1","u1"]';
@@ -79,5 +86,27 @@ describe('loadTransitSnapshotForWorkspace', () => {
     expect(loadTransitSnapshotForWorkspace('ws1')).toBeNull();
     clearTransitBootstrapSnapshot();
     expect(loadTransitSnapshotForWorkspace('ws1')).toBeNull();
+  });
+});
+
+describe('encryption turned off by the server', () => {
+  const on = { clientEncryptionEnabled: true, apiClientEncryptionEnabled: true };
+  const off = { clientEncryptionEnabled: false, apiClientEncryptionEnabled: false };
+
+  it('is noticed only in a workspace that had it on, also after sign-out', () => {
+    expect(isEncryptionTurnedOff('ws1', off)).toBe(false);
+    rememberEncryptionOn('ws1', on);
+    rememberEncryptionOn('ws1', off);
+    clearTransitBootstrapSnapshot();
+    expect(isEncryptionTurnedOff('ws1', off)).toBe(true);
+    expect(isEncryptionTurnedOff('ws1', { ...on, apiClientEncryptionEnabled: false })).toBe(true);
+    expect(isEncryptionTurnedOff('ws1', on)).toBe(false);
+    expect(isEncryptionTurnedOff('ws2', off)).toBe(false);
+  });
+
+  it('is not reported again once the member agreed', () => {
+    rememberEncryptionOn('ws1', on);
+    acceptEncryptionOff('ws1');
+    expect(isEncryptionTurnedOff('ws1', off)).toBe(false);
   });
 });
