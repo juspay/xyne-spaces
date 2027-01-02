@@ -6,6 +6,7 @@ import {
   useEncryptionBootstrapInit,
 } from '@xyne/shared/hooks';
 import type { EncryptionBootstrapContextValue } from '@xyne/shared/hooks';
+import { EncryptionOffScreen } from '../components/startup/EncryptionOffScreen';
 import { useAuth } from '../contexts/AuthContext';
 import { getAuthSessionGeneration } from '../services/authSessionLifecycle';
 import {
@@ -13,7 +14,12 @@ import {
   setActiveKeyring,
   setApiEncryptionPending,
 } from '../services/encryption/activeKeyring';
-import { transitBootstrapCache } from '../services/encryption/bootstrapCache';
+import {
+  acceptEncryptionOff,
+  isEncryptionTurnedOff,
+  rememberEncryptionOn,
+  transitBootstrapCache,
+} from '../services/encryption/bootstrapCache';
 import { setSyncProxyTransitKey } from '../services/encryption/syncProxyKeyCookie';
 import {
   TransitKeyModuleMissingError,
@@ -75,13 +81,34 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   const apiEncryption = config?.apiClientEncryptionEnabled === true;
   const configKnown = config !== null;
   const fileChunkSize = config?.fileChunkSize;
+
+  // Turned off after this phone had used it: nothing is sent or synced until the member agrees,
+  // since anyone who controls the server's answer could ask for plaintext this way.
+  const [agreedConfig, setAgreedConfig] = useState<typeof config>(null);
+  const turnedOff = useMemo(
+    () =>
+      workspaceId !== null &&
+      config !== null &&
+      config !== agreedConfig &&
+      isEncryptionTurnedOff(workspaceId, config),
+    [workspaceId, config, agreedConfig],
+  );
+  useEffect(() => {
+    if (workspaceId && config) rememberEncryptionOn(workspaceId, config);
+  }, [workspaceId, config]);
+  const continueWithoutEncryption = (): void => {
+    if (workspaceId) acceptEncryptionOff(workspaceId);
+    setAgreedConfig(config);
+  };
+
   // While mounted, a request body that may need encrypting waits for the keyring instead of
   // going out in plaintext (apiClient); signed out, nothing is set up and bodies go as written.
   useEffect(() => markEncryptionSetupMounted(), []);
   useEffect(() => {
     setActiveKeyring(apiEncryption ? keyring : null, fileChunkSize);
-    // Not known yet, or on: wait for the keyring. Only the server saying off lets bodies go plain.
-    setApiEncryptionPending(!configKnown || apiEncryption);
+    // Not known yet, or on: wait for the keyring. Only the server saying off, with the member's
+    // agreement if it was on before, lets bodies go plain.
+    setApiEncryptionPending(!configKnown || apiEncryption || turnedOff);
     if (keyring) {
       let cancelled = false;
       setSyncProxyTransitKey(keyring.clientPublicKey)
@@ -107,7 +134,7 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
       };
     }
     return (): void => setActiveKeyring(null);
-  }, [keyring, apiEncryption, configKnown, fileChunkSize]);
+  }, [keyring, apiEncryption, configKnown, turnedOff, fileChunkSize]);
 
   // Ready only once the cookie is set: the sync proxy reads the key from it once, when the Zero
   // websocket connects, so a Zero opened before it would get every encrypted field withheld.
@@ -115,10 +142,10 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
   const value: EncryptionBootstrapContextValue = useMemo(
     () => ({
       ...state,
-      isReady: state.isReady && (!keyring || cookieState?.error === null),
+      isReady: state.isReady && !turnedOff && (!keyring || cookieState?.error === null),
       error: state.error ?? cookieState?.error ?? null,
     }),
-    [state, keyring, cookieState],
+    [state, turnedOff, keyring, cookieState],
   );
 
   // A failed setup is kept until reset and Zero stays closed on it, so try again when the app
@@ -188,5 +215,9 @@ export function EncryptionBootstrapProvider({ children }: { children: ReactNode 
     };
   }, [fromSavedSetup, revalidate]);
 
-  return <SharedProvider value={value}>{children}</SharedProvider>;
+  return (
+    <SharedProvider value={value}>
+      {turnedOff ? <EncryptionOffScreen onContinue={continueWithoutEncryption} /> : children}
+    </SharedProvider>
+  );
 }

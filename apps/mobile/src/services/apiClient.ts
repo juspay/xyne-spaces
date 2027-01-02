@@ -50,6 +50,12 @@ type RequestBody = Exclude<MtlsRequestOptions['body'], undefined>;
 /** How long a body that may need encrypting waits for the encryption setup before it fails. */
 const ENCRYPTION_WAIT_MS = 10_000;
 
+/**
+ * Requests that end a session. Their bodies hold at most an account id, and the setup they would
+ * wait for may never finish, which is often why the member is signing out.
+ */
+const SESSION_END_PATHS = new Set(['/v2/auth/logout', '/notifications/mobile/unregister']);
+
 /** A body that may need encrypting could not be: it is not sent, rather than sent in plaintext. */
 export class EncryptionNotReadyError extends Error {
   constructor() {
@@ -101,6 +107,7 @@ async function keyringForBody(
   // nothing to encrypt, so it need not wait.
   const manifest = getClientManifest();
   if (manifest && !findRequestRule(manifest, method, path)) return null;
+  if (SESSION_END_PATHS.has(path)) return null;
   const keyring = await waitForApiEncryption(ENCRYPTION_WAIT_MS);
   if (keyring === 'timeout') throw new EncryptionNotReadyError();
   return keyring;

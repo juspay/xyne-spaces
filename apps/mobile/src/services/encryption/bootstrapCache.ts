@@ -1,4 +1,4 @@
-import type { TransitServerKeys } from '@xyne/shared';
+import type { EncryptionConfig, TransitServerKeys } from '@xyne/shared';
 import type { EncryptionBootstrapCache, EncryptionBootstrapSnapshot } from '@xyne/shared/hooks';
 import { lotusStorage } from '../localStorage';
 
@@ -13,6 +13,56 @@ const SNAPSHOT_KEY = 'transit-bootstrap:v1';
  * without the app's setup: the iOS notification extension (TransitPreview.swift) and savedKeyring.
  */
 const SERVER_KEYS_KEY = 'transit-server-keys:v1';
+
+/**
+ * Which encryption each workspace has had on, kept past sign-out. The server alone says whether
+ * encryption is on, so this is how the app notices that it was turned off (isEncryptionTurnedOff).
+ */
+const seenOnKey = (workspaceId: string): string => `transit-encryption-on:v1:${workspaceId}`;
+
+type EncryptionSwitches = Pick<
+  EncryptionConfig,
+  'clientEncryptionEnabled' | 'apiClientEncryptionEnabled'
+>;
+
+function loadSeenOn(workspaceId: string): Partial<EncryptionSwitches> {
+  try {
+    const raw = lotusStorage.getString(seenOnKey(workspaceId));
+    return raw ? (JSON.parse(raw) as Partial<EncryptionSwitches>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function rememberEncryptionOn(workspaceId: string, config: EncryptionSwitches): void {
+  const seen = loadSeenOn(workspaceId);
+  const client = config.clientEncryptionEnabled || seen.clientEncryptionEnabled === true;
+  const api = config.apiClientEncryptionEnabled || seen.apiClientEncryptionEnabled === true;
+  if (
+    client === (seen.clientEncryptionEnabled === true) &&
+    api === (seen.apiClientEncryptionEnabled === true)
+  ) {
+    return;
+  }
+  lotusStorage.set(
+    seenOnKey(workspaceId),
+    JSON.stringify({ clientEncryptionEnabled: client, apiClientEncryptionEnabled: api }),
+  );
+}
+
+/** Whether `config` turns off an encryption this phone has used, and the member has not agreed. */
+export function isEncryptionTurnedOff(workspaceId: string, config: EncryptionSwitches): boolean {
+  const seen = loadSeenOn(workspaceId);
+  return (
+    (seen.clientEncryptionEnabled === true && !config.clientEncryptionEnabled) ||
+    (seen.apiClientEncryptionEnabled === true && !config.apiClientEncryptionEnabled)
+  );
+}
+
+/** The member chose to go on without it. */
+export function acceptEncryptionOff(workspaceId: string): void {
+  lotusStorage.remove(seenOnKey(workspaceId));
+}
 
 type StoredSnapshot = { scopeKey: string; snapshot: EncryptionBootstrapSnapshot };
 

@@ -4,7 +4,11 @@ import {
   setClientManifestKeyring,
   TransitKeyring,
 } from '@xyne/shared';
-import { loadTransitServerKeys, loadTransitSnapshotForWorkspace } from './bootstrapCache';
+import {
+  isEncryptionTurnedOff,
+  loadTransitServerKeys,
+  loadTransitSnapshotForWorkspace,
+} from './bootstrapCache';
 import { transitKeyStore } from './transitKeyStores';
 import { installMobileTransitPlatform } from './transitPlatform';
 
@@ -26,8 +30,8 @@ export async function savedKeyring(workspaceId: string): Promise<TransitKeyring 
  * own setup is not running (a reply sent from a push while the app is closed):
  * - `off`: the saved setup says API client encryption is off, so the body goes as written;
  * - a keyring: on, with the saved manifest restored for it, so the body is encrypted by its rule;
- * - null: no saved setup this device can use (none for the workspace, or for another key pair),
- *   so the body must not be sent.
+ * - null: no saved setup this device can use (none for the workspace, or for another key pair), or
+ *   one that turns encryption off and the member has not agreed, so the body must not be sent.
  * It registers nothing with the server: the key the setup registered for this session is used.
  */
 export async function savedApiEncryption(
@@ -35,6 +39,7 @@ export async function savedApiEncryption(
 ): Promise<TransitKeyring | 'off' | null> {
   const snapshot = loadTransitSnapshotForWorkspace(workspaceId);
   if (!snapshot) return null;
+  if (isEncryptionTurnedOff(workspaceId, snapshot.config)) return null;
   if (!snapshot.config.apiClientEncryptionEnabled) return 'off';
   if (!snapshot.serverKeys || !snapshot.publicKey) return null;
   installMobileTransitPlatform();
