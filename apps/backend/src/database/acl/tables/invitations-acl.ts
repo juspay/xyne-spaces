@@ -30,6 +30,12 @@ export class InvitationsACL extends BaseQueryACL<
       return {}
     }
 
+    // Org admins approve invites into the org, in whichever workspace they are logged in to
+    // (same as getMutateWhere).
+    if (this.ctx.orgRole === 'ADMIN' || this.ctx.orgRole === 'OWNER') {
+      return { workspaceId: this.ctx.workspaceId }
+    }
+
     // Regular users can only see invitations they created or are invited to
     return {
       OR: [

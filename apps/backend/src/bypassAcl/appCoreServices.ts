@@ -23,7 +23,7 @@ import { notificationWorker } from '@/notification-service/consumers/notificatio
 import type { NotificationJobData, MobilePushJobData } from '@/notification-service/types';
 import { asSystem, asService, inWorkspace, type TableName } from './base';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from './tenantUtils';
-import { ensureSelfDmForUserData, getWorkspaceLandingChannelData } from './authServices';
+import { ensureSelfDmForUserData } from './authServices';
 
 const prisma = DatabaseClient.getInstance();
 // Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
@@ -146,7 +146,10 @@ export function loginToWorkspaceData(args: {
       await userService().ensureUserPresence(workspaceUser.id, workspaceId);
       const selfDmChannelId = await ensureSelfDmForUserData(workspaceUser.id, workspaceId);
 
-      const workspace = await getWorkspaceLandingChannelData(workspaceId);
+      const workspace = await prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { landingChannelId: true },
+      });
 
       // Auth session (xs) + JWT cookies; supersedes any session the callback auto-login issued.
       const login = await completeLogin(req, res, {

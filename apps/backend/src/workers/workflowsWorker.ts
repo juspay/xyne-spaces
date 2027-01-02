@@ -15,7 +15,7 @@
 import type Bull from 'bull';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
-import { executionVisibleInWorkspace, workspaceForExecution, workspaceForWorkflow } from '@/bypassAcl/workflowServices';
+import { executionVisibleInWorkspace, workflowExistsInWorkspace, workspaceForExecution } from '@/bypassAcl/workflowServices';
 import { runExecutionUnderServiceActor, runCronTickUnderServiceActor } from '@/bypassAcl/workflowOperations';
 import {
   WORKFLOWS_JOB_NAME,
@@ -123,19 +123,14 @@ class WorkflowsWorker {
    * the same tenant context as a run — the row it writes is a workflow execution like any
    * other.
    */
-  private async runCronTick({ workflowId, workspaceId: carried }: WorkflowsCronJobData): Promise<void> {
-    // The workflow row's workspace. A tick that carries another one is not for this workflow.
-    const workspaceId = await workspaceForWorkflow(workflowId);
+  private async runCronTick({ workflowId, workspaceId }: WorkflowsCronJobData): Promise<void> {
     if (!workspaceId) {
-      logger.info(
-        `[WORKFLOWS-WORKER] cron tick for unknown workflow ${workflowId} — skipping`,
-      );
+      logger.warn(`[WORKFLOWS-WORKER] cron tick for workflow ${workflowId} carries no workspace — skipping`);
       return;
     }
-    if (carried && carried !== workspaceId) {
-      logger.warn(
-        `[WORKFLOWS-WORKER] cron tick for workflow ${workflowId} carries workspace ${carried}, the workflow is in ${workspaceId} — skipping`,
-      );
+    // A tick that carries another workspace than its workflow's is not for this workflow.
+    if (!(await workflowExistsInWorkspace(workflowId, workspaceId))) {
+      logger.warn(`[WORKFLOWS-WORKER] cron tick for workflow ${workflowId}: not found in workspace ${workspaceId} — skipping`);
       return;
     }
 

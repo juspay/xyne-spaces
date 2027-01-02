@@ -1,6 +1,6 @@
 import type Bull from 'bull';
 import { db } from '@/database/client';
-import { asService, asSystem } from './base';
+import { asService } from './base';
 import { forEachWorkspace } from './tenantUtils';
 
 /**
@@ -48,13 +48,20 @@ export async function addJobInEveryWorkspace(
 
 /**
  * The workspace of each of these users (users are per workspace), for a sweep that queues per-user work
- * from each user's workspace. Read as system, as the sweep runs in no workspace; only id and workspaceId
- * are read. A user with no row is left out.
+ * from each user's workspace. Looked up one workspace at a time. A user with no row is left out. A workspace
+ * that fails throws: skipped, its users would look like users with no row, and the sweep drops their work.
  */
 export async function findWorkspacesOfUsers(userIds: string[]): Promise<Map<string, string>> {
   if (userIds.length === 0) return new Map();
-  const rows = await asSystem(['User'], "job fan-out: which workspace each user is in, to queue their work from it (workspaceId only)", async () =>
-    await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true, workspaceId: true } }),
+  const perWorkspace = await forEachWorkspace(
+    ['User'],
+    'job fan-out: which of these users are in the workspace, to queue their work from it',
+    'job-fan-out',
+    async (workspaceId) => {
+      const users = await db.user.findMany({ where: { id: { in: userIds } }, select: { id: true } });
+      return users.map((user): [string, string] => [user.id, workspaceId]);
+    },
+    'throw',
   );
-  return new Map(rows.flatMap((row) => (row.workspaceId ? [[row.id, row.workspaceId] as [string, string]] : [])));
+  return new Map(perWorkspace.flat());
 }

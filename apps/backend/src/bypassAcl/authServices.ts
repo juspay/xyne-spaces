@@ -7,7 +7,7 @@ import { UserStatus, UserType, type OrgRole, type WorkspaceRole } from '@xyne/sh
 import { toEnterpriseOrgRole } from '@/utils/enterpriseOrgRole';
 import { escapeLike } from '@/utils/sameEmail';
 import { isLegacyProviderUserId } from './transactions/legacyIdentityMigration';
-import { asSystem, asService } from './base';
+import { asSystem, asService, inWorkspace } from './base';
 
 // Built on first use: services/userService().ts imports bypassAcl modules that import this one, so a
 // module-level instance would run before the UserService class is defined.
@@ -40,23 +40,6 @@ export function ensureSelfDmForUserData(userId: string, workspaceId: string): Pr
   );
 }
 
-/**
- * Relocated from controllers/authV2Controller.ts's repeated post-login
- * `this.prisma.workspace.findUnique({ select: { landingChannelId } })` lookup. Same no-context
- * reasoning; the actor is inert (a workspace-only lookup, not user-specific), so this runs as
- * system rather than a service actor.
- */
-export function getWorkspaceLandingChannelData(workspaceId: string): Promise<{ landingChannelId: string | null } | null> {
-  return asSystem(
-    ['Workspace'],
-    'post-login landing-channel lookup: runs on the request that is itself creating the session, no ambient tenant context exists yet',
-    async () => await prisma.workspace.findUnique({
-      where: { id: workspaceId },
-      select: { landingChannelId: true },
-    }),
-  );
-}
-
 /** The `users` row a refresh re-mints a JWT for: the org member's identity in one workspace. */
 export interface RefreshTargetUser {
   id: string;
@@ -72,13 +55,14 @@ export interface RefreshTargetUser {
 /**
  * `/auth/refresh-session` runs with no ambient tenant context (the only credential is the
  * `xs` cookie, already resolved to an org member by authSessionService.validateRefresh), so
- * the workspace-user lookup is keyed off that verified orgMemberId and runs as system.
+ * the workspace-user lookup is keyed off that verified orgMemberId and runs in that workspace.
  * Returns null when the member has no user in the workspace; the caller checks status/leftAt.
  */
 export function getRefreshTargetUserData(orgMemberId: string, workspaceId: string): Promise<RefreshTargetUser | null> {
-  return asSystem(
+  return inWorkspace(
     ['User'],
     'refresh-session: workspace-user lookup keyed off the xs-verified orgMemberId; no ambient tenant context on a public auth route',
+    { userId: 'refresh-session', workspaceId, auditUserId: null },
     async () => await prisma.user.findFirst({
       where: { orgMemberId, workspaceId },
       select: { id: true, email: true, name: true, picture: true, workspaceId: true, orgMemberId: true, status: true, leftAt: true },
@@ -106,9 +90,11 @@ export function switchWorkspaceData(
   currentUserEmail: string,
   workspaceId: string,
 ): Promise<SwitchWorkspaceData | null> {
-  return asSystem(
+  return inWorkspace(
     ['User', 'Channel', 'ChannelParticipant', 'Workspace'],
     'switch-workspace: acts on target workspace, keyed off caller-verified email only',
+    // The TARGET workspace, never the caller's current one.
+    { userId: 'switch-workspace', workspaceId, auditUserId: null },
     async () => {
       const targetUser = await userService().findUserByEmail(currentUserEmail, workspaceId);
       if (!targetUser) return null;

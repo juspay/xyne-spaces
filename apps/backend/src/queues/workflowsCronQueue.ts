@@ -20,7 +20,7 @@ export const WORKFLOWS_CRON_JOB_NAME = 'cron-tick';
 
 export interface WorkflowsCronJobData {
   workflowId: string;
-  /** The workflow's workspace, set when the schedule is registered. Absent on older repeatables: the worker then looks it up. */
+  /** The workflow's workspace, set when the schedule is registered. A tick without it is skipped. */
   workspaceId?: string;
 }
 

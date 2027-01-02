@@ -60,6 +60,8 @@ export interface QueueTicketParams {
   userGroupId: string;
   source: AutoAssignSource;
   sourceChannelId?: string | null;
+  /** The ticket's workspace; default: the current one. Kept with a failed write, as its retry runs outside the caller's workspace. */
+  workspaceId?: string;
 }
 
 export interface AutoAssignContext {
@@ -221,10 +223,10 @@ export async function retryFailedAutoAssignEnqueues(): Promise<void> {
 
 export async function queueTicketForAutoAssign(params: QueueTicketParams): Promise<string | null> {
   const { ticketId, userGroupId, source, sourceChannelId } = params;
+  const workspaceId = params.workspaceId ?? currentWorkspaceId() ?? undefined;
   try {
-    const ticket = await readTicketForQueue(ticketId);
-    const workspaceId = ticket?.workspaceId ?? currentWorkspaceId();
     if (!workspaceId) throw new Error(`no workspace for ticket ${ticketId}`);
+    const ticket = await readTicketForQueue(ticketId, workspaceId);
     await writeQueueEntry(
       userGroupId,
       workspaceId,
@@ -237,7 +239,7 @@ export async function queueTicketForAutoAssign(params: QueueTicketParams): Promi
     return workspaceId;
   } catch (error) {
     logger.error(`${TAG} Failed to queue ticket ${ticketId} for group ${userGroupId}; retrying in-process:`, error);
-    failedEnqueues.set(`${userGroupId}:${ticketId}`, params);
+    failedEnqueues.set(`${userGroupId}:${ticketId}`, { ...params, workspaceId });
     if (!retryTimer) {
       retryTimer = setInterval(() => {
         retryFailedAutoAssignEnqueues().catch(retryError =>

@@ -90,17 +90,18 @@ export async function handleWorkflowClawCallback(
 }
 
 /**
- * The run's workspace and creator. Read as the run's creator (their table ACLs) when the callback
- * URL carries them; else (cron/event runs have no creator, older callbacks carry neither, or the
- * creator can no longer act) the cross-workspace lookup.
+ * The run's workspace and creator, read in the workspace the callback URL carries (none: not found).
+ * Read as the run's creator (their table ACLs) when there is one who can still act; else (cron and
+ * event runs have no creator) for the workspace.
  */
 async function findExecution(
   executionId: string,
   workspaceId: string | undefined,
   userId: string | undefined,
 ): Promise<{ workspaceId: string; createdBy: string | null } | null> {
-  const identity = workspaceId && userId ? await getUserIdentityData(userId, workspaceId) : null;
-  if (!identity) return findWorkflowExecutionForCallback(executionId);
+  if (!workspaceId) return null;
+  const identity = userId ? await getUserIdentityData(userId, workspaceId) : null;
+  if (!identity) return findWorkflowExecutionForCallback(executionId, workspaceId);
   return runInRequestContext(identityRequest(identity), () =>
     db.workflowExecution.findUnique({
       where: { id: executionId, workflowType: WORKFLOWS_TYPE },

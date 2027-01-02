@@ -230,6 +230,7 @@ export class InvitationService {
         entityId: params.entityId,
         entityType: params.entityType,
         channelId: params.channelId,
+        inviteEmailSentAt: new Date(),
       },
       include: {
         workspace: {
@@ -244,6 +245,44 @@ export class InvitationService {
     logger.info(`[InvitationService] Created invitation with id=${invitation.id}`);
 
     return invitation;
+  }
+
+  /**
+   * Pending approvals plus approved invites whose email never went out, for the org, in the caller's
+   * current workspace: plain reads, so InvitationsACL and UsersACL scope both to that workspace.
+   */
+  async listPendingApprovals(orgId: string) {
+    const invitations = await this.prisma.invitation.findMany({
+      where: {
+        orgId,
+        acceptedAt: null,
+        AND: [
+          { OR: [{ expiredAt: null }, { expiredAt: { gt: new Date() } }] },
+          { OR: [{ isOrgApproved: false }, { isOrgApproved: true, inviteEmailSentAt: null }] },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        invitedBy: true,
+        invitedAt: true,
+        createdAt: true,
+        isOrgApproved: true,
+        inviteEmailSentAt: true,
+        workspace: { select: { name: true } },
+      },
+    });
+
+    const inviterIds = Array.from(new Set(invitations.map(i => i.invitedBy)));
+    const inviters = inviterIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: inviterIds } },
+          select: { id: true, name: true, email: true },
+        })
+      : [];
+    return { invitations, inviterById: new Map(inviters.map(u => [u.id, u])) };
   }
 
   /**

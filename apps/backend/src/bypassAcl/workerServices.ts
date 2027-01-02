@@ -22,7 +22,7 @@ import {
   parseTicketEtaManagement,
 } from '@xyne/shared';
 import { joinTextTemplate, type UnreadableString } from '@xyne/spec';
-import { asService, asSystem, inWorkspace } from '@/bypassAcl/base';
+import { asService, inWorkspace } from '@/bypassAcl/base';
 import { catchUpEmailSource, refetchEmailSource, syncSocialMediaSources } from '@/bypassAcl/emailFetchServices';
 import { skipIndexDelete } from '@/bypassAcl/indexDeleteServices';
 import { forEachWorkspace, resolveWorkspaceIdFromModel } from '@/bypassAcl/tenantUtils';
@@ -2826,15 +2826,13 @@ export async function processVespaFileJob(job: Bull.Job<VespaJob>): Promise<any>
 		// A file in a person's Brain goes to the brain's schemas, never to `file` (brain-ingest-flow.md):
 		// brain files stay out of KB search, and out of the indexing orchestrator's file path.
 		if (schema === fileSchema && app === SubApp.COLLECTIONS) {
-			// A job that names no workspace (the KB upload routes queue them so) runs unscoped, and the ACL layer refuses its
-			// reads: find the file system-wide, then handle a Brain file in its own workspace.
-			const brainFile = job.data.workspaceId
-				? await brainFileForJob(docId)
-				: await asSystem(['CollectionItem', 'Collection'], 'vespa file worker: whether a job that names no workspace is for a Brain file', () => brainFileForJob(docId));
-			if (brainFile && !job.data.workspaceId) {
-				job.data.workspaceId = brainFile.loc.root.workspaceId;
-				return processVespaFileJobInWorkspace(brainFile.loc.root.workspaceId, job);
+			// vespaQueue.addJob puts the workspace on the job. One without it is refused: whether it is a Brain file can't
+			// be read, and it must not be indexed as an ordinary file.
+			if (!job.data.workspaceId) {
+				await job.discard();
+				throw new Error(`Vespa file job for ${schema}/${docId} names no workspace`);
 			}
+			const brainFile = await brainFileForJob(docId);
 			if (brainFile) {
 				if (!config.vespa.brainIngestEnabled) {
 					// Brain ingest is off: the file stays stored, unindexed, and must not show as pending forever.

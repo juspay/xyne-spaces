@@ -33,8 +33,8 @@ export class BullSchedulerAdapter implements SchedulerAdapter {
    * its pending tick and that tick's data, so it is replaced, after checking that the new tick may be queued.
    */
   async schedule(workflowId: string, cronExpression: string, timezone?: string, workspaceId?: string): Promise<void> {
-    // The tick carries its workspace: the one passed, else the caller's context. Without either, the worker falls
-    // back to looking it up.
+    // The tick carries its workspace: the one passed, else the caller's context. A tick without
+    // either is skipped by the worker.
     const scopeWorkspaceId = workspaceId ?? currentWorkspaceId();
 
     const queue = workflowsCronQueue.getQueue();
