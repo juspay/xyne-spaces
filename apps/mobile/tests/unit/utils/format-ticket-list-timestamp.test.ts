@@ -24,10 +24,9 @@ describe('formatTicketListTimestamp', () => {
     assert.equal(formatTicketListTimestamp(yesterday.getTime()), 'Yesterday');
   });
 
-  it('formats an older date in the current year as "d MMM" (no year)', () => {
-    // Jan 2 of the current year — same year, not today/yesterday for normal run dates.
-    const thisYear = new Date(new Date().getFullYear(), 0, 2, 9, 0, 0);
-    assert.equal(formatTicketListTimestamp(thisYear.getTime()), '2 Jan');
+  it('formats an older date in the current year as "d MMM" (no year)', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 9, 1) });
+    assert.equal(formatTicketListTimestamp(new Date(2026, 0, 2, 9).getTime()), '2 Jan');
   });
 
   it('formats a date from a previous year as "d MMM yyyy"', () => {

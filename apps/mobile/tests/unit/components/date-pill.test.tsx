@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 
@@ -36,7 +36,13 @@ describe('formatDatePill', () => {
 });
 
 describe('formatChatDateLabel', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('preserves complete date parts for both existing surfaces', () => {
+    // The year is left out only for a date of the current year.
+    jest.useFakeTimers({ now: new Date(2026, 9, 1) });
     const date = new Date(2026, 8, 13, 12, 0, 0);
 
     expect(
