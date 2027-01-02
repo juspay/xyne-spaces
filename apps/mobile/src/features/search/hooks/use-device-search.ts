@@ -59,15 +59,21 @@ const selectStatuses = (state: {
  * state; with no query, all of them. The indexes hold names only, so a message arriving (an
  * unread count changing) never rebuilds them; unread, starred and closed are
  * looked up for the rows returned.
+ *
+ * People and channels have a query each, as searching every person takes tens of
+ * milliseconds: null leaves that one out.
  */
-export function useDeviceSearch(query: string): DeviceResults {
+export function useDeviceSearch(
+  peopleQuery: string | null,
+  channelsQuery: string | null,
+): DeviceResults {
   const allChannels = useAllChannels();
   const visibleChannels = useSelector(stateMachineActor, selectVisibleChannels);
   const statuses = useSelector(stateMachineActor, selectStatuses);
   useHydrateWorkspaceChannels(true);
 
-  const people = usePeopleSearch(query, LIMIT);
-  const groupDms = useGroupDmsSearch(query);
+  const people = usePeopleSearch(peopleQuery, LIMIT);
+  const groupDms = useGroupDmsSearch(peopleQuery);
 
   const channelIndex = useMemo(() => {
     const byId = new Map<string, IndexedChannel>();
@@ -104,7 +110,8 @@ export function useDeviceSearch(query: string): DeviceResults {
   );
 
   const channels = useMemo((): readonly DeviceChannel[] => {
-    const trimmed = query.trim().replace(/^#/, '');
+    if (channelsQuery === null) return [];
+    const trimmed = channelsQuery.trim().replace(/^#/, '');
     const open = (channel: IndexedChannel): boolean => {
       const status = statusById.get(channel.id);
       return !status?.isDeleted && !status?.isClosed;
@@ -130,7 +137,7 @@ export function useDeviceSearch(query: string): DeviceResults {
       .filter(open)
       .slice(0, LIMIT)
       .map(withStatus);
-  }, [channelIndex, query, statusById]);
+  }, [channelIndex, channelsQuery, statusById]);
 
   return { people, groupDms, channels };
 }

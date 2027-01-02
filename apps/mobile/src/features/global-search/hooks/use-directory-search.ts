@@ -240,7 +240,7 @@ function tokenRank(names: readonly string[], token: string): number | null {
   return best;
 }
 
-export function useGroupDmsSearch(query: string): readonly SearchGroupDmItem[] {
+export function useGroupDmsSearch(query: string | null): readonly SearchGroupDmItem[] {
   const { user } = useAuth();
   const currentUserId = user?.user_id ?? '';
   const users = useUsers();
@@ -280,6 +280,7 @@ export function useGroupDmsSearch(query: string): readonly SearchGroupDmItem[] {
   }, [currentUserId, statuses, users, visibleChannels]);
 
   return useMemo(() => {
+    if (query === null) return [];
     const normalized = query.trim().toLowerCase();
     if (!normalized) return starredFirst(groupDms, GROUP_DMS_LIMIT).map(toGroupDmItem);
 

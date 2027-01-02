@@ -140,7 +140,7 @@ function usePeople(query: string, limit: number): FilterPerson[] {
 }
 
 function useChannels(query: string, limit: number): FilterChannel[] {
-  const { channels } = useDeviceSearch(query);
+  const { channels } = useDeviceSearch(null, query);
   return useMemo(
     () =>
       channels

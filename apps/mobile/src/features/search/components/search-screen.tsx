@@ -68,7 +68,9 @@ export function SearchScreen(): ReactElement {
   const chromeHeight = useSearchChromeHeight() + (showChips ? FILTER_CHIPS_HEIGHT : 0);
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
-  const results = useDeviceSearch(deferredQuery);
+  const peopleQuery = useShownQuery(deferredQuery, tab === 'people');
+  const channelsQuery = useShownQuery(deferredQuery, tab === 'channels');
+  const results = useDeviceSearch(peopleQuery, channelsQuery);
   // Only the tab on screen asks the server; the others keep their last page cached.
   const messages = useServerSearch('messages', deferredQuery, filters, tab === 'messages');
   const files = useServerSearch('files', deferredQuery, filters, tab === 'files');
@@ -95,7 +97,7 @@ export function SearchScreen(): ReactElement {
         <TabPane opened={opened.has('channels')} shown={tab === 'channels'}>
           <DeviceResultsList
             results={results}
-            query={deferredQuery}
+            query={channelsQuery ?? ''}
             mode='channels'
             contentTop={chromeHeight}
             navigation={navigation}
@@ -104,7 +106,7 @@ export function SearchScreen(): ReactElement {
         <TabPane opened={opened.has('people')} shown={tab === 'people'}>
           <DeviceResultsList
             results={results}
-            query={deferredQuery}
+            query={peopleQuery ?? ''}
             mode='people'
             contentTop={chromeHeight}
             navigation={navigation}
@@ -145,6 +147,13 @@ export function SearchScreen(): ReactElement {
 }
 
 function noop(): void {}
+
+/** `query` while its tab shows. Off screen, the last one it showed, or null before its first visit. */
+function useShownQuery(query: string, shown: boolean): string | null {
+  const [kept, setKept] = useState<string | null>(null);
+  if (shown && query !== kept) setKept(query);
+  return shown ? query : kept;
+}
 
 /**
  * One tab's content, over the others. A hidden one is see-through and out of
