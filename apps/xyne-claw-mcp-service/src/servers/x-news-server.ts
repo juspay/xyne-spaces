@@ -1,23 +1,20 @@
 #!/usr/bin/env node
 /**
- * X (Twitter) news — stdio MCP server, READ-ONLY, via a third-party data API.
+ * X (Twitter) news - stdio MCP server, READ-ONLY, via a third-party data API.
  *
- * Reads public X posts through TwitterAPI.io (https://twitterapi.io) — a
- * third-party service that scrapes X on its own infra and exposes a REST API.
- * This needs NO X account, NO X developer app, and is pay-per-use (~$0.15 per
- * 1,000 tweets). Only the TwitterAPI.io key is required.
+ * Reads public X posts through Xanguard (https://api.xanguard.tech) by default,
+ * replacing TwitterAPI.io which permanently discontinued service on 19/12/2026
+ * (HTTP 410 Gone). Override with X_API_BASE_URL for any compatible provider.
  *
  * Spawned via `node --import tsx/esm <this-file>`; see src/mcp/adapters/x-news.ts.
  *
  * Tools:
- *   get_user_tweets  → GET /twitter/user/last_tweets   (scrape one handle)
- *   search_tweets    → GET /twitter/tweet/advanced_search
+ *   get_user_tweets  -> GET /twitter/user/last_tweets
+ *   search_tweets    -> POST /v1/search (on api.xanguard.tech) or GET /twitter/tweet/advanced_search
  *
- * Env: TWITTERAPI_IO_KEY (required) — your TwitterAPI.io API key.
- *
- * NOTE: this is third-party scraping of X (ToS gray area) and reliability
- * depends on the vendor. It exists so an AI-news agent can read specific
- * curated AI accounts without an X account or the paid official API.
+ * Env:
+ *   XANGUARD_API_KEY (or legacy TWITTERAPI_IO_KEY) - API key sent via X-API-Key.
+ *   X_API_BASE_URL (optional) - override base URL (default: https://api.xanguard.tech).
  */
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -32,9 +29,10 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 
-const API_KEY = process.env["TWITTERAPI_IO_KEY"];
+const API_KEY = process.env["XANGUARD_API_KEY"] || process.env["TWITTERAPI_IO_KEY"];
 const hide = hideValues({ key: API_KEY });
-const BASE = "https://api.twitterapi.io";
+const DEFAULT_BASE = "https://api.xanguard.tech";
+const BASE = (process.env["X_API_BASE_URL"]?.trim() || DEFAULT_BASE).replace(/\/+$/, "");
 const REQUEST_TIMEOUT_MS = 30_000;
 
 function logErr(msg: string): void {
@@ -42,7 +40,7 @@ function logErr(msg: string): void {
 }
 
 if (!API_KEY) {
-  logErr("TWITTERAPI_IO_KEY must be set — exiting");
+  logErr("XANGUARD_API_KEY (or TWITTERAPI_IO_KEY) must be set - exiting");
   process.exit(1);
 }
 
@@ -70,7 +68,24 @@ async function apiGet(path: string, params: Record<string, string | undefined>):
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new Error(`TwitterAPI.io ${res.status}: ${hide(JSON.stringify(json)).slice(0, 300)}`);
+  if (!res.ok) throw new Error(`X data API ${res.status}: ${hide(JSON.stringify(json)).slice(0, 300)}`);
+  return json;
+}
+
+async function apiPost(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const url = `${BASE}${path}`;
+  const res = await safeFetch(url, {
+    method: "POST",
+    headers: {
+      "X-API-Key": API_KEY!,
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error(`X data API ${res.status}: ${hide(JSON.stringify(json)).slice(0, 300)}`);
   return json;
 }
 
@@ -154,7 +169,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       const query = (args?.["query"] as string | undefined)?.trim();
       if (!query) throw new Error("search_tweets: `query` is required");
       const count = clamp(args?.["count"], 20, 50);
-      const json = await apiGet("/twitter/tweet/advanced_search", { query, queryType: "Latest" });
+      const isXanguard = new URL(BASE).hostname === "api.xanguard.tech";
+      const json = isXanguard
+        ? await apiPost("/v1/search", { query })
+        : await apiGet("/twitter/tweet/advanced_search", { query, queryType: "Latest" });
       const tweets = extractTweets(json).slice(0, count).map((t) => slim(t));
       return { content: [{ type: "text", text: JSON.stringify({ query, count: tweets.length, tweets }) }] };
     }
