@@ -189,7 +189,7 @@ describe("run-control", () => {
   it("openRunStream closes the run's row when the runtime refuses or can't be reached", async () => {
     m.prepareRun.mockResolvedValue(prepared());
     m.fetchClawRunWithRetry.mockResolvedValue(new Response("busy", { status: 503 }));
-    await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, error: "busy", raw: true });
+    await expect(openRunStream({ task: "hi" })).resolves.toEqual({ ok: false, status: 503, code: "runtime-refused", error: "busy", raw: true });
     expect(m.failRunStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "s1" }), "busy");
     expect(m.persistUserMessage).not.toHaveBeenCalled();
     expect(m.cancelDataPlaneRun).toHaveBeenCalledExactlyOnceWith("s1");

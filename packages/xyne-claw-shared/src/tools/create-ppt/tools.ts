@@ -15,6 +15,7 @@ import { PPTX_DESIGNER_SYSTEM_PROMPT } from "./prompt.js";
 
 import { createLogger } from "../../logger.js";
 import { errorForLog } from "../../log-fields.js";
+import { matchForLog } from "../../log-values.js";
 import { publicFetch, serviceFetch } from "../../mcp/outbound.js";
 import { readCapped } from "../../mcp/safe-fetch.js";
 const log = createLogger("tools");
@@ -600,7 +601,7 @@ async function renderPptBuffer(pptConfig: {
       } catch (objErr) {
         skipped++;
         log.warn(
-          `[ppt] slide ${si + 1} obj ${oi + 1} (type="${String(obj["type"])}") failed — skipping: ${
+          `[ppt] slide ${si + 1} obj ${oi + 1} (type=${matchForLog(String(obj["type"]), /^(?:text|shape|rect|rectangle|image|chart|table|notes)$/)}) failed — skipping: ${
             errorForLog(objErr)
           }`,
         );

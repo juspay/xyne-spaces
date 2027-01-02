@@ -11,6 +11,7 @@
  * Logs stay under the "webhook" component so existing log queries keep matching.
  */
 
+import { replyForLog } from "xyne-claw-shared/log-fields";
 import { CONFIG } from "../config.js";
 import { prisma } from "../db.js";
 import { errMsg } from "../lib/errors.js";
@@ -200,7 +201,7 @@ async function sendTwinReplyDraft(
       signal: AbortSignal.timeout(30_000),
     });
     if (!resp.ok) {
-      clog.error(`[webhook/result] Twin reply-draft create failed: ${resp.status} — staying silent, session ${sessionId}`);
+      clog.error(`[webhook/result] Twin reply-draft create failed: ${resp.status} ${replyForLog(await resp.text().catch(() => ""))} — staying silent, session ${sessionId}`);
       await deleteSession(sessionId);
       return;
     }

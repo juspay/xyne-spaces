@@ -1,3 +1,4 @@
+import { errorForLog, mimeForLog } from "xyne-claw-shared/log-fields";
 import { sanitizeAgentHandoff } from "./multi-agent-chat.js";
 import { AGENT_RUN_USER, isAgentRunUser } from "./agent-owned-run.js";
 import { randomUUID } from "crypto";
@@ -219,8 +220,8 @@ function normalizeRecordingRefs(value: unknown): RunRecordingRef[] | null {
     const reject = (why: string) => log.warn(`[recordings] skipping ref ${attachmentId || "<no-id>"}: ${why}`);
     if (!attachmentId || !/^[A-Za-z0-9_-]{8,160}$/.test(attachmentId)) { reject("bad attachmentId"); continue; }
     if (!fileName || fileName.length > 255 || /[/\\]/.test(fileName)) { reject("bad fileName"); continue; }
-    if (!mimeType.startsWith("video/")) { reject(`non-video mimeType "${mimeType}"`); continue; }
-    if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > RECORDING_MAX_BYTES) { reject(`bad fileSize ${row["fileSize"]}`); continue; }
+    if (!mimeType.startsWith("video/")) { reject(`no video: ${mimeForLog(mimeType)}`); continue; }
+    if (!Number.isSafeInteger(fileSize) || fileSize <= 0 || fileSize > RECORDING_MAX_BYTES) { reject("bad fileSize"); continue; }
     refs.push({ attachmentId, fileName, mimeType, fileSize });
   }
   return refs;
@@ -247,7 +248,7 @@ function triggerSourceForEventType(eventType: unknown, requested: unknown): Agen
 
 async function resolveUserId(
   body: Record<string, unknown>,
-): Promise<{ userId: string; userName: string; userEmail: string; orgId?: string } | { error: string }> {
+): Promise<{ userId: string; userName: string; userEmail: string; orgId?: string } | { code: string; error: string }> {
   const { userId, userName, gatewayType, externalUserId } = body as {
     userId?: string;
     userName?: string;
@@ -289,10 +290,10 @@ async function resolveUserId(
   if (gatewayType && externalUserId) {
     const gateway = await prisma.gateway.findUnique({ where: { type: gatewayType } });
     if (!gateway) {
-      return { error: `Unknown gateway type: ${gatewayType}` };
+      return { code: "unknown-gateway", error: `Unknown gateway type: ${gatewayType}` };
     }
     if (!gateway.enabled) {
-      return { error: `Gateway '${gatewayType}' is disabled` };
+      return { code: "gateway-disabled", error: `Gateway '${gatewayType}' is disabled` };
     }
 
     const identity = await prisma.gatewayIdentity.findFirst({
@@ -301,7 +302,7 @@ async function resolveUserId(
     });
 
     if (!identity) {
-      return { error: `No linked Xyne Spaces account for ${gatewayType} user '${externalUserId}'` };
+      return { code: "no-linked-account", error: `No linked Xyne Spaces account for ${gatewayType} user '${externalUserId}'` };
     }
 
     return {
@@ -312,7 +313,7 @@ async function resolveUserId(
     };
   }
 
-  return { error: "Either userId or (gatewayType + externalUserId) is required" };
+  return { code: "user-required", error: "Either userId or (gatewayType + externalUserId) is required" };
 }
 
 // ── Resolve agent config ──
@@ -363,7 +364,7 @@ async function resolveAgent(
         files?: Array<{ relativePath: string; content: string; contentType?: string | null }>;
       }[];
     }
-  | { error: string }
+  | { code: string; error: string }
 > {
   // Find by slug, or fall back to default agent. Include the skill's
   // sibling files (SkillFile rows) so directory-style skills get
@@ -371,11 +372,11 @@ async function resolveAgent(
   const includeSkills = { skills: { include: { skill: { include: { files: true } } } } };
   if (agentSlug && !orgId) {
     log.error(`[run] orgId is required for agentSlug lookup agentSlug=${agentSlug}`);
-    return { error: `Agent '${agentSlug}' not found` };
+    return { code: "agent-not-found", error: `Agent '${agentSlug}' not found` };
   }
   if (!agentSlug && !orgId) {
     log.error("[run] orgId is required; refusing global default-agent lookup agentSlug=default orgId=none");
-    return { error: "orgId is required" };
+    return { code: "org-required", error: "orgId is required" };
   }
   const agent = agentSlug
     ? await prisma.agent.findUnique({
@@ -385,10 +386,10 @@ async function resolveAgent(
     : await prisma.agent.findFirst({ where: { orgId: orgId!, isDefault: true }, include: includeSkills });
 
   if (!agent) {
-    return { error: agentSlug ? `Agent '${agentSlug}' not found` : "No default agent configured" };
+    return { code: agentSlug ? "agent-not-found" : "no-default-agent", error: agentSlug ? `Agent '${agentSlug}' not found` : "No default agent configured" };
   }
   if (!agent.enabled) {
-    return { error: `Agent '${agent.slug}' is disabled` };
+    return { code: "agent-disabled", error: `Agent '${agent.slug}' is disabled` };
   }
 
   // Skills via junction table — forward slug/name/description/content so the
@@ -461,7 +462,7 @@ export interface StartRunInput {
 
 export type StartRunResult =
   | { ok: true; sessionId: string; task: string; queued?: boolean; queuePosition?: number }
-  | { ok: false; status: number; code?: string; error: string };
+  | { ok: false; status: number; /** The refusal's, for the log. */ code?: string; error: string };
 
 export interface PreparedRun {
   /** Its row was already there, written by an earlier start of the same session. */
@@ -500,7 +501,7 @@ export interface PreparedRun {
 
 export type PrepareRunResult =
   | { ok: true; prepared: PreparedRun }
-  | { ok: false; status: number; code?: string; error: string };
+  | { ok: false; status: number; /** The refusal's, for the log. */ code?: string; error: string };
 
 /** The run's AgentRun row; a detached run's metadata also keeps its SDLC context. */
 function runRow(prepared: PreparedRun, sessionId: string): RunRowInput {
@@ -583,6 +584,15 @@ export async function persistUserMessage(prepared: PreparedRun): Promise<void> {
 }
 
 export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult> {
+  const preparation = await prepare(input);
+  if (!preparation.ok) {
+    const { sessionId, agentSlug, conversationId } = input.body;
+    log.warn(`[run] refused session=${sessionId || "none"} agent=${agentSlug || "none"} conv=${conversationId || "none"} status=${preparation.status}: ${preparation.code ?? errorForLog(preparation.error)}`);
+  }
+  return preparation;
+}
+
+async function prepare(input: StartRunInput): Promise<PrepareRunResult> {
   const body = input.body;
   {
     const { task: bodyTask, context, conversationId, piSessionConversationId, agentSlug, callbackUrl, callbackSecret, channelId, deliverTo, projectId, projectName, cwd, eventType, triggerSource, slackDelivery, traceId, provider, providerOrder, providerOverride, subagentProviders, subagentProviderMode, providerConfigs, progressUrl, attachments, recordingRefs, contextFiles, skills: bodySkills, attachedContext, ticketIds, canvasIds, callIds, idempotencyKey: requestedIdempotencyKey, isRegenerate, detached, fastMode, resumedFromHandoff, optimizations, generateFollowUpSuggestions } = body as {
@@ -668,27 +678,27 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const sealedTask = sealedTurn?.sealedTask;
     const taskCommand = sealedTurn ? sealedTurn.command : input.taskCommand;
     if (!sealedTask && (!bodyTask || typeof bodyTask !== "string" || bodyTask.trim().length === 0)) {
-      return { ok: false, status: 400, error: "task is required and must be a non-empty string" };
+      return { ok: false, status: 400, code: "task-required", error: "task is required and must be a non-empty string" };
     }
     const task = sealedTask ? "" : (bodyTask as string);
     if (callbackUrl !== undefined && typeof callbackUrl !== "string") {
-      return { ok: false, status: 400, error: "callbackUrl must be a string" };
+      return { ok: false, status: 400, code: "bad-callback-url", error: "callbackUrl must be a string" };
     }
     const normalizedRecordingRefs = normalizeRecordingRefs(recordingRefs);
     if (normalizedRecordingRefs === null) {
-      return { ok: false, status: 400, error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
+      return { ok: false, status: 400, code: "bad-recording-refs", error: "recordingRefs must contain at most four valid video references, each no larger than 1 GB" };
     }
     if (callbackUrl && !isInternalCallbackOrigin(callbackUrl) && !isAllowedExternalCallbackUrl(callbackUrl)) {
-      return { ok: false, status: 400, error: "callbackUrl is not an allowed target: use an https URL" };
+      return { ok: false, status: 400, code: "callback-url-not-allowed", error: "callbackUrl is not an allowed target: use an https URL" };
     }
     if (progressUrl !== undefined && typeof progressUrl !== "string") {
-      return { ok: false, status: 400, error: "progressUrl must be a string" };
+      return { ok: false, status: 400, code: "bad-progress-url", error: "progressUrl must be a string" };
     }
     if (progressUrl && !isInternalCallbackOrigin(progressUrl) && !isAllowedExternalCallbackUrl(progressUrl)) {
-      return { ok: false, status: 400, error: "progressUrl is not an allowed target: use an https URL" };
+      return { ok: false, status: 400, code: "progress-url-not-allowed", error: "progressUrl is not an allowed target: use an https URL" };
     }
     if (callbackSecret !== undefined && (typeof callbackSecret !== "string" || callbackSecret.length > 256)) {
-      return { ok: false, status: 400, error: "callbackSecret must be a string of at most 256 characters" };
+      return { ok: false, status: 400, code: "bad-callback-secret", error: "callbackSecret must be a string of at most 256 characters" };
     }
 
     // Resolve identity. Browser and access-token auth pin x-user-id server-side;
@@ -706,7 +716,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       const resolvedBodyUserId = await resolveClawUserIdForSpacesIdentity(bodyUserId).catch(() => undefined);
       if (!resolvedBodyUserId || resolvedBodyUserId !== authenticatedUserId) {
         log.warn(`[run] userId pin mismatch: session=${authenticatedUserId} body=${bodyUserId}`);
-        return { ok: false, status: 403, error: "Body userId does not match authenticated session" };
+        return { ok: false, status: 403, code: "user-mismatch", error: "Body userId does not match authenticated session" };
       }
     }
 
@@ -718,11 +728,11 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // /automation), never by a caller naming the agent as its user.
     const agentOwned = isAgentRunUser(identityBody["userId"] as string | undefined);
     if (agentOwned && !input.isInternalRun) {
-      return { ok: false, status: 403, error: "an agent-owned run can only be started by claw-auth" };
+      return { ok: false, status: 403, code: "agent-run-not-internal", error: "an agent-owned run can only be started by claw-auth" };
     }
     const resolved = await resolveUserId(identityBody);
     if ("error" in resolved) {
-      return { ok: false, status: 400, error: resolved.error };
+      return { ok: false, status: 400, ...resolved };
     }
 
     const headerOrgId = input.headerOrgId;
@@ -733,14 +743,14 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       log.error(
         `[run] orgId is required for agentSlug lookup agentSlug=${agentSlug} userId=${resolved.userId}`,
       );
-      return { ok: false, status: 400, error: "orgId is required" };
+      return { ok: false, status: 400, code: "org-required", error: "orgId is required" };
     }
 
     // Resolve agent (only if explicitly requested). Org comes from auth/user DB,
     // never from request body.
     const agent = await resolveAgent(agentSlug, runtimeOrgId);
     if ("error" in agent) {
-      return { ok: false, status: 400, error: agent.error };
+      return { ok: false, status: 400, ...agent };
     }
 
     // Invocation whitelist — the universal chokepoint for CLI / service-token /
@@ -751,7 +761,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     // (Spaces automations: an admin-approved workflow).
     if (!isAgentRunUser(resolved.userId) && !isAgentInvocableBy(agent.config as Record<string, unknown> | null, resolved.userId)) {
       log.warn(`[run] invocation denied (not whitelisted) agentSlug=${agentSlug} userId=${resolved.userId}`);
-      return { ok: false, status: 403, error: `agent "${agentSlug}" is restricted — you don't have access to it` };
+      return { ok: false, status: 403, code: "agent-restricted", error: `agent "${agentSlug}" is restricted — you don't have access to it` };
     }
 
     // Per-run provider/model pin. Validate up-front (clean 400) — once the SSE
@@ -760,7 +770,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
     const runOverride =
       providerOverride?.provider && OVERRIDABLE.has(providerOverride.provider) ? providerOverride : undefined;
     if (providerOverride?.provider && !runOverride) {
-      return { ok: false, status: 400, error: `Unknown provider override "${providerOverride.provider}"` };
+      return { ok: false, status: 400, code: "unknown-provider", error: `Unknown provider override "${providerOverride.provider}"` };
     }
     // Personal-cred providers (copilot/claude/codex) require the USER's own key.
     // "litellm" is exempt: it rides the AGENT's shared LiteLLM credential (admin-
@@ -785,6 +795,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
           return {
             ok: false,
             status: 400,
+            code: "no-provider-credentials",
             error:
               `No ${runOverride.provider} credentials for this user, and "${agentSlug}" has none configured either ` +
               `— connect it in Settings, or add it to the agent's providers`,
@@ -1128,7 +1139,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         );
       } catch (error) {
         log.error(`[run] Failed to bind recording references to session ${sessionId}:`, error);
-        return { ok: false, status: 503, error: "Could not initialize recording transfer" };
+        return { ok: false, status: 503, code: "recordings-not-kept", error: "Could not initialize recording transfer" };
       }
     }
     if (runToolLimit) {
@@ -1137,7 +1148,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       } catch (error) {
         // Without the note claw-auth's MCP gate would list the agent's whole palette: refuse.
         log.error(`[run] Failed to note the tool limit of run ${sessionId}; refusing it:`, error);
-        return { ok: false, status: 503, error: "Could not limit the run's tools" };
+        return { ok: false, status: 503, code: "tool-limit-not-kept", error: "Could not limit the run's tools" };
       }
     }
     if (sdlcAgentRunContext) {
@@ -1187,7 +1198,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         log.error(
           `[run] resolveAgentProviderConfigs failed for agent=${agentSlug || "assistant"}: ${provErr instanceof Error ? provErr.stack || provErr.message : String(provErr)}`,
         );
-        return { ok: false, status: 502, error: "provider config resolution failed" };
+        return { ok: false, status: 502, code: "provider-config-failed", error: "provider config resolution failed" };
       }
     }
 
@@ -1341,12 +1352,12 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
         return { ok: false, status: 403, error: RUN_APPROVAL_REQUIRED };
       }
       if (/\/v1\/runs\/start 403: (no-delegation|delegation-expired)/.test(errMsg(err))) {
-        return { ok: false, status: 403, error: JOB_APPROVAL_ENDED };
+        return { ok: false, status: 403, code: "job-approval-ended", error: JOB_APPROVAL_ENDED };
       }
       if (/\/v1\/runs\/start 403: own-run-note/.test(errMsg(err))) {
-        return { ok: false, status: 403, error: OWN_RUN_NOTE_REFUSED };
+        return { ok: false, status: 403, code: "own-run-note", error: OWN_RUN_NOTE_REFUSED };
       }
-      return { ok: false, status: 503, error: "Could not start the run" };
+      return { ok: false, status: 503, code: "data-plane-start-failed", error: "Could not start the run" };
     }
     // Rows hold the run's marker, never its text: a caller's rows get it before the run is
     // dispatched, and a run whose rows weren't written doesn't run.
@@ -1357,7 +1368,7 @@ export async function prepareRun(input: StartRunInput): Promise<PrepareRunResult
       } catch (err) {
         log.error(`[run] task not recorded session=${sessionId}: ${errMsg(err)}`);
         await cancelDataPlaneRun(sessionId);
-        return { ok: false, status: 500, error: "Could not start the run" };
+        return { ok: false, status: 500, code: "task-not-recorded", error: "Could not start the run" };
       }
     }
 
@@ -1679,8 +1690,8 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
     prepared = preparation.prepared;
     started = await startPrepared(prepared);
   } catch (err) {
-    log.error("[run] Error starting the run:", err);
-    started = { ok: false, status: 502, error: "Failed to reach agent service" };
+    log.error(`[run] Error starting the run session=${prepared?.sessionId ?? input.body["sessionId"] ?? "none"}:`, err);
+    started = { ok: false, status: 502, code: "start-failed", error: "Failed to reach agent service" };
   }
   // Spaces' note has one live run at a time: this one would hold back its retry.
   if (!started.ok && prepared && isAgentRunUser(input.body["userId"] as string | undefined)) await cancelDataPlaneRun(prepared.sessionId);
@@ -1689,7 +1700,7 @@ export async function startRun(input: StartRunInput): Promise<StartRunResult> {
 
 async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
   // Before the run can call back: a desk canvas's row binds the canvas (acl/policies/runtime.ts canvasRun).
-  if (!(await persistRunStart(prepared))) return { ok: false, status: 503, error: "try again" };
+  if (!(await persistRunStart(prepared))) return { ok: false, status: 503, code: "run-not-recorded", error: "try again" };
 
   let dispatched: Awaited<ReturnType<typeof dispatchRun>>;
   try {
@@ -1701,7 +1712,7 @@ async function startPrepared(prepared: PreparedRun): Promise<StartRunResult> {
   if (!dispatched.success || !dispatched.sessionId) {
     const error = dispatched.error ?? "Failed to reach agent service";
     await failRunStart(prepared, error);
-    return { ok: false, status: dispatched.status, error };
+    return { ok: false, status: dispatched.status, code: "dispatch-refused", error };
   }
   if (!prepared.detached) await persistUserMessage(prepared);
   return {

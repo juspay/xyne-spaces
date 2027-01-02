@@ -1,5 +1,6 @@
 import { createLogger } from "../logger.js";
 import { errMsg } from "../lib/errors.js";
+import { randomIdForLog } from "xyne-claw-shared/log-values";
 import { appFetch, spacesFetch, SpacesApiError, type SpacesAuthContext } from "xyne-claw-shared/mcp/xyne-spaces-client";
 import { channelInfo, listChannels } from "xyne-claw-shared/mcp/spaces-api/channels";
 import { getConversationMeta, listConversationEmails } from "xyne-claw-shared/mcp/spaces-api/conversations";
@@ -155,7 +156,7 @@ async function validateTargetConversationId(
       if (/Spaces API 404/i.test(msg) || (/conversation not found/i.test(msg) && /\b404\b/.test(msg))) {
         return `conversation ${conversationId} not found — use a real Spaces conversation id, e.g. from the triggering thread`;
       }
-      log.warn(`[validator] ${serverType}/${tool} conversation lookup failed open conversationId=${conversationId}:`, msg);
+      log.warn(`[validator] ${serverType}/${tool} conversation lookup failed open conversationId=${randomIdForLog(conversationId)}:`, msg);
       return null;
     }
   }
@@ -207,7 +208,7 @@ async function validateTargetConversationId(
     return await validateChannelAppAccess(channelId, auth);
   } catch (err) {
     const msg = errMsg(err);
-    log.warn(`[validator] ${serverType}/${tool} channel lookup failed open channelId=${channelId}:`, msg);
+    log.warn(`[validator] ${serverType}/${tool} channel lookup failed open channelId=${randomIdForLog(channelId)}:`, msg);
     return null;
   }
 }

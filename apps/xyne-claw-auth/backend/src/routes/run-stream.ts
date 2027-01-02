@@ -228,6 +228,7 @@ function ensureStreamEventsSubscriber(): void {
 function openStreamEventsSubscriber(): void {
   _streamSubReady = true;
   const sub = redisService.getConnection().duplicate();
+  sub.on("error", (err: Error) => log.warn(`[run-stream] events connection: ${errMsg(err)}`));
   const readEvent = eventReader();
   sub.subscribe(STREAM_EVENTS_CHANNEL).catch((err) => {
     _streamSubReady = false;

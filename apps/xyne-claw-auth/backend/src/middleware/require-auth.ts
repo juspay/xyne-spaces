@@ -435,7 +435,7 @@ export async function delegatedPerson(req: Request): Promise<{ spacesUserId: str
   const raw = headerValue(req, DELEGATION_HEADER);
   const delegation = raw ? await verifiedDelegation(req, raw) : "missing";
   if (typeof delegation !== "string") return delegation;
-  log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${req.originalUrl ?? req.url}`);
+  log.warn(`[require-auth] delegation token rejected (${delegation}) ${req.method} ${requestPath(req)}`);
   return delegation === "unavailable" ? "unavailable" : "rejected";
 }
 

@@ -124,8 +124,8 @@ async function asRunUser<T>(body: Record<string, unknown>, who: RunFor, fn: () =
 
 export type RunStream =
   | { ok: true; sessionId: string; task: string; stream: ReadableStream<Uint8Array> }
-  /** `raw`: `error` is the runtime's own reply, for the log; else a refusal's text. */
-  | { ok: false; status: number; error: string; raw?: boolean };
+  /** `code`: the reason in short, for the log. `raw`: `error` is the runtime's own reply, for the log; else a refusal's text. */
+  | { ok: false; status: number; code?: string; error: string; raw?: boolean };
 
 /**
  * Start a run and return the runtime's event stream. The run is recorded before
@@ -139,20 +139,20 @@ export async function openRunStream(body: Record<string, unknown>, who: RunFor =
 
 async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): Promise<RunStream> {
   const preparation = await prepareRun(inputFor(body, who, true));
-  if (!preparation.ok) return { ok: false, status: preparation.status, error: preparation.error };
+  if (!preparation.ok) return preparation;
   const prepared = preparation.prepared;
   const { sessionId, sessionToken, forwardBody, conversationId, agentSlug, eventType, callbackUrl } = prepared;
   // A run reported as not started is over at the data plane too, also when the runtime may have
   // taken it before the connection was lost. It ends before the caller can retry (Spaces' note has
   // one live run at a time).
-  const notStarted = async (status: number, error: string, raw = false): Promise<RunStream> => {
+  const notStarted = async (status: number, code: string, error: string, raw = false): Promise<RunStream> => {
     await cancelDataPlaneRun(sessionId);
-    return { ok: false, status, error, ...(raw ? { raw } : {}) };
+    return { ok: false, status, code, error, ...(raw ? { raw } : {}) };
   };
 
   // Cancelled while it was prepared: it gets no row, and the runtime never hears of it.
-  if (who.signal?.aborted) return notStarted(502, "Cancelled before it started");
-  if (!(await persistRunStart(prepared))) return notStarted(503, "try again");
+  if (who.signal?.aborted) return notStarted(502, "cancelled", "Cancelled before it started");
+  if (!(await persistRunStart(prepared))) return notStarted(503, "run-not-recorded", "try again");
 
   let clawRes: globalThis.Response;
   try {
@@ -168,13 +168,13 @@ async function openRunStreamAsUser(body: Record<string, unknown>, who: RunFor): 
   } catch (err) {
     log.error(`[run-control] claw unreachable (sessionId=${sessionId}): ${errMsg(err)}`);
     await failRunStart(prepared, err);
-    return notStarted(502, "Failed to reach agent service");
+    return notStarted(502, "runtime-unreachable", "Failed to reach agent service");
   }
   if (!clawRes.ok || !clawRes.body) {
     const errText = await clawRes.text().catch(() => "");
-    log.error(`[run-control] claw SSE returned ${clawRes.status}: ${replyForLog(errText)}`);
+    log.error(`[run-control] claw SSE returned ${clawRes.status} (sessionId=${sessionId}): ${replyForLog(errText)}`);
     await failRunStart(prepared, errText || `HTTP ${clawRes.status}`);
-    return notStarted(clawRes.status || 502, errText || "Failed to reach agent service", !!errText);
+    return notStarted(clawRes.status || 502, "runtime-refused", errText || "Failed to reach agent service", !!errText);
   }
 
   await persistUserMessage(prepared);

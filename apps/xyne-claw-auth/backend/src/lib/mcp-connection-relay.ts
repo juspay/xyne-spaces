@@ -66,7 +66,9 @@ export class NoConnectionError extends Error {
 }
 
 /** The write now resolves to another connection than the one it was queued on. */
-export class ConnectionChangedError extends NoConnectionError {}
+export class ConnectionChangedError extends NoConnectionError {
+  override name = "ConnectionChangedError";
+}
 
 /** A stored connection's write needs the person's proof (their device signature), and none came. */
 export class DeviceSignatureRequiredError extends Error {

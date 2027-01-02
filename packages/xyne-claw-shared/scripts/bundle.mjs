@@ -9,9 +9,10 @@ import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { logValuesPlugin } from "./log-values.mjs";
 
-/** esbuild plugins for every service's code. vitest and `tsx watch` don't go through this build, so what a plugin changes is only in the images. */
-const plugins = [];
+/** esbuild plugins for every service's code. vitest and `tsx watch` don't go through this build: there, a log line prints its values in full. */
+const plugins = (root) => [logValuesPlugin({ root })];
 
 const shared = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const reader = path.join(shared, "src/reader/main.ts");
@@ -38,11 +39,11 @@ export async function bundleService({ root, entries, external = [], splitting = 
     // CommonJS dependencies inside an ESM bundle still call require(), and read files next to them.
     banner: { js: 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url), __bundleDir = import.meta.dirname, __bundleFile = import.meta.filename;' },
     logLevel: "warning",
-    plugins,
   };
-  await build({ ...options, entryPoints: entries, splitting, external });
+  await build({ ...options, entryPoints: { ...entries, "log-check": path.join(shared, "scripts/log-check.ts") }, splitting, external, plugins: plugins(root) });
+  checkLog(path.join(outdir, "log-check.mjs"));
   // The process files and web pages are read in: one file, which needs no other.
-  await build({ ...options, entryPoints: { "reader/main": reader } });
+  await build({ ...options, entryPoints: { "reader/main": reader }, plugins: plugins() });
   checkReader(path.join(outdir, "reader/main.mjs"));
   for (const [to, from] of Object.entries(files)) cpSync(from, path.join(outdir, to), { recursive: true });
 }
@@ -58,4 +59,13 @@ function checkReader(file) {
   if (page.status !== 0 || page.stdout !== "text 7\none twomarkdown 11\none **two**") {
     throw new Error(`the bundled reader doesn't run: ${page.status} ${page.stderr} ${page.stdout}`);
   }
+}
+
+/** Writes one line with the bundle's logger: a file's name has to come out as its length, an id as it is. */
+function checkLog(file) {
+  const line = spawnSync(process.execPath, [file, "a made-up name", "run-1"], { env: {}, encoding: "utf8" });
+  if (!line.stdout.includes("read 14 chars for run-1") || line.stdout.includes("made-up")) {
+    throw new Error(`the bundle's log lines don't print as they should: ${line.status} ${line.stderr} ${line.stdout}`);
+  }
+  rmSync(file);
 }

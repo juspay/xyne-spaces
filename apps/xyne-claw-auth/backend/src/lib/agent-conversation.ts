@@ -198,6 +198,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
     }
 
     const sub = redis().duplicate();
+    sub.on("error", (err: Error) => log.warn(`[agent-conversation] events connection: ${errMsg(err)}`));
     let ping: NodeJS.Timeout | undefined;
     let open = false;
     const send = (event: string, data: unknown) => {
@@ -266,7 +267,7 @@ export async function handleAgentConversationTurn(req: Request, res: Response): 
         { userId: AGENT_RUN_USER, signal: abort.signal, spacesAgent: clawRunAgent },
       );
       if (!opened.ok) {
-        log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${errorForLog(opened.error)}`);
+        log.warn(`[agent-conversation] run refused session=${sessionId} status=${opened.status}: ${opened.code ?? errorForLog(opened.error)}`);
         res.status(opened.status >= 500 ? 503 : opened.status).json({ error: "the agent could not start this turn" });
         return;
       }

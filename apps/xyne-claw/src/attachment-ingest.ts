@@ -58,7 +58,7 @@ export async function hydrateAttachmentRefs(
     }
     const buf = await gcsDownloadObject(a.gcsRef);
     if (!buf) {
-      leaveOut(`could not be fetched from object storage (${a.gcsRef})`);
+      leaveOut("could not be fetched from object storage");
       continue;
     }
     hydratedBytes += buf.length;

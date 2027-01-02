@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+const warn = vi.hoisted(() => vi.fn());
 vi.mock("../logger.js", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }),
+  createLogger: () => ({ error: vi.fn(), warn, info: vi.fn() }),
 }));
 
 vi.mock("../config.js", () => ({
@@ -35,8 +36,14 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "task-required",
       error: "task is required and must be a non-empty string",
     });
+  });
+
+  it("logs a refused start with its ids and its code", async () => {
+    await startRun(input({ userId: "u1", sessionId: "chat:s1/2", agentSlug: "helper" }));
+    expect(warn).toHaveBeenLastCalledWith("[run] refused session=chat:s1/2 agent=helper conv=none status=400: task-required");
   });
 
   it("returns ok:false with today's 400 for a blank task", async () => {
@@ -54,6 +61,7 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "bad-callback-url",
       error: "callbackUrl must be a string",
     });
   });
@@ -66,6 +74,7 @@ describe("startRun validation failures", () => {
     expect(result).toEqual({
       ok: false,
       status: 400,
+      code: "bad-recording-refs",
       error:
         "recordingRefs must contain at most four valid video references, each no larger than 1 GB",
     });

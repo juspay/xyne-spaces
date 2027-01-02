@@ -2,7 +2,7 @@
 process.env.SERVICE_NAME ||= "xyne-claw";
 
 import { DATA_DIR_IS_EXPLICIT, PATHS, SERVER } from "./config.js";
-import { createApp } from "./app.js";
+import { answerError, createApp } from "./app.js";
 import { initStore } from "./store.js";
 import { runRouter, getActiveRunCount, cancelActiveRunsForDrain, describeActiveRuns, requestActiveRunHandoffs } from "./routes/run.js";
 import { curatorRouter } from "./routes/curator.js";
@@ -105,6 +105,7 @@ app.use(attachmentsRouter);
 app.use(litellmModelsRouter);
 // Disabled: claw-auth's workflow sandbox route is off (its http/routes.ts).
 // app.use(workflowSandboxRouter);
+app.use(answerError);
 
 const server = app.listen(SERVER.port, () => {
   log.info(`[xyne-claw] Server listening on port ${SERVER.port}`);

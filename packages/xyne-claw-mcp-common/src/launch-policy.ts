@@ -275,6 +275,9 @@ export function blockedEnvKey(key: string): boolean {
 }
 const MAX_FILE_BYTES = 64 * 1024;
 
+/** What a refusal below says without the launch's own values, for the log. A new sentence needs its words here. */
+export const LAUNCH_REFUSAL = /invalid URL|only https?|internal (?:host|address)|cannot resolve|bad name|too large|not (?:be set|a plain host|installed|allowed)|expected(?= (?:-y|\[|exactly|stdio))|missing package|unknown server|only over TLS|has one(?= @)|must ask for TLS|may not set|starts with mongodb|control characters/;
+
 /** null when the launch may run, otherwise the reason it may not. */
 export function checkLaunch(spec: LaunchSpec, policy: LaunchPolicy): string | null {
   if (spec.transport === "http") return checkHttp(spec.url, policy);

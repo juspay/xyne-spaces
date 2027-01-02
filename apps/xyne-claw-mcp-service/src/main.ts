@@ -15,7 +15,7 @@
  *                               as its service account (the server's ACL policy limits it to those keys),
  *                               over TLS checked against REDIS_TLS_CA (base64 PEM)
  *   MCP_MAX_SESSIONS            how many stdio MCP servers may run at once (default 32)
- *   LOG_LEVEL                   "debug" also logs what MCP servers write to stderr and their errors' text
+ *   LOG_LEVEL                   "debug" also logs that MCP servers write to stderr: the lengths, and known error codes
  *   MCP_NPM_DIR / MCP_PY_DIR    installed npm / Python MCP servers
  *   XYNE_CLAW_AUTH_URL          claw-auth, for the Spaces tools' attachment ingest relay
  *                               (default http://localhost:3003)
@@ -38,6 +38,7 @@ import { poolCloseAll } from "./pool.js";
 import { checkChildSandbox, readerSandboxFailure, sandboxedReader } from "./child-sandbox.js";
 import { childBaseEnv } from "./child-env.js";
 import { sharedStateFromEnv } from "./shared-state.js";
+import { matchForLog } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-service");
 
@@ -82,7 +83,7 @@ const port = numberSetting("CLAW_MCP_PORT", 3010, 0);
 checkChildSandbox(childBaseEnv());
 // So does each file and web page read here, without the network: where that can't start, they are refused.
 const noReader = readerSandboxFailure();
-if (noReader) log.error(`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${noReader}`);
+if (noReader) log.error(`[mcp-service] files and web pages can't be read here, no sandbox for them starts: ${matchForLog(noReader, /No permissions to create new namespace|Creating new namespace failed|setting up uid map|mount proc|RTM_NEW(?:ADDR|LINK)|NETLINK_ROUTE|ENOENT|EACCES|ETIMEDOUT|exit (?:\d+|null)/)}`);
 setUpReader({ sandbox: sandboxedReader, unavailable: noReader !== undefined });
 
 const server = createMcpServiceApp(verifier, undefined, undefined, shared).listen(port, () => {
@@ -99,14 +100,23 @@ const SHUTDOWN_GRACE_MS = 45_000;
 const CLOSE_LIMIT_MS = 10_000;
 
 let shuttingDown = false;
-async function shutdown(signal: string): Promise<void> {
+async function shutdown(signal: string, exitCode = 0): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   log.info(`[mcp-service] ${signal}: finishing calls, then closing sessions`);
   await finishCalls(server, SHUTDOWN_GRACE_MS);
   await within(poolCloseAll(), CLOSE_LIMIT_MS);
   shared.stop();
-  process.exit(0);
+  process.exit(exitCode);
 }
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
+
+process.on("uncaughtException", (err: Error) => {
+  log.error("[mcp-service] uncaught exception, closing:", err);
+  setTimeout(() => process.exit(1), SHUTDOWN_GRACE_MS + CLOSE_LIMIT_MS).unref();
+  void shutdown("uncaughtException", 1);
+});
+process.on("unhandledRejection", (reason: unknown) => {
+  log.error("[mcp-service] unhandled rejection:", reason);
+});

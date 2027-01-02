@@ -5,7 +5,7 @@
  * POST /webhook/result — callback from xyne-claw, sends result to mentioned user's DM with approve/decline
  */
 
-import { errorForLog } from "xyne-claw-shared/log-fields";
+import { errorForLog, mimeForLog } from "xyne-claw-shared/log-fields";
 import { resolveWorkspaceOrg, spacesWorkspaceFacts, type SpacesWorkspaceFacts } from "../lib/spaces-mapping.js";
 import { UploadBudget } from "../lib/run-files.js";
 import { answerWithFiles, MAX_CALLBACK_BYTES, MAX_OPENED_BYTES, openFiles, type RunAttachment } from "../lib/delivered-files.js";
@@ -15,6 +15,7 @@ import { agentAppId, findAgentInstall } from "../lib/spaces-agent-client.js";
 import { handleAgentConversationCancel, handleAgentConversationProgress, handleAgentConversationTurn } from "../lib/agent-conversation.js";
 import { Router, type Request, type Response } from "express";
 import { errKind, errMsg } from "../lib/errors.js";
+import { randomIdForLog } from "xyne-claw-shared/log-values";
 import {
   deliveredDesignCommand,
   recordDeliveredArtifacts,
@@ -502,7 +503,7 @@ async function pendingActionTargetValidation(
         return { error: `conversation ${conversationId} not found — use a real Spaces conversation id, e.g. from the triggering thread` };
       }
       clog.warn(
-        `[webhook/result] approval conversation lookup failed open tool=${String(action["tool"] ?? "")} conversationId=${conversationId} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
+        `[webhook/result] approval conversation lookup failed open tool=${String(action["tool"] ?? "")} conversationId=${randomIdForLog(conversationId)} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
       );
       return { error: null };
     }
@@ -524,7 +525,7 @@ async function pendingActionTargetValidation(
       return { error: `channel ${channelId} is not accessible — add the app to the channel or choose a channel it can access` };
     }
     clog.warn(
-      `[webhook/result] approval channel lookup failed open tool=${String(action["tool"] ?? "")} channelId=${channelId} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
+      `[webhook/result] approval channel lookup failed open tool=${String(action["tool"] ?? "")} channelId=${randomIdForLog(channelId)} userId=${ctx.senderId} spacesAppId=${ctx.spacesAppId} status=${status ?? "n/a"} err=${(errMsg(err)).slice(0, 240)}`,
     );
     return { error: null };
   }
@@ -1187,7 +1188,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
       for (const att of payload.attachments) {
         if (!isAllowedAttachment(att)) {
           log.warn(
-            `Skipping attachment ${att.attachmentId} (${att.mimeType}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
+            `Skipping attachment ${att.attachmentId} (${mimeForLog(att.mimeType)}) — not in the inbound attachment allow-list. Update INBOUND_ATTACHMENT_FAMILIES in xyne-claw-shared/src/attachment-types.ts.`,
           );
           continue;
         }
@@ -1277,7 +1278,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
                 });
               }
               log.info(
-                `Downloaded attachment ${att.attachmentId} (${att.mimeType}, ${buffer.length} bytes) via ${src.label}`,
+                `Downloaded attachment ${att.attachmentId} (${mimeForLog(att.mimeType)}, ${buffer.length} bytes) via ${src.label}`,
               );
               downloaded = true;
               break;
@@ -1523,7 +1524,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
               ...(started.queued ? { queued: true } : {}),
               ...(typeof started.queuePosition === "number" ? { queuePosition: started.queuePosition } : {}),
             }
-          : { success: false, error: started.error, status: started.status };
+          : { success: false, error: started.error, status: started.status, ...(started.code ? { code: started.code } : {}) };
       }
     } catch (err) {
       await releaseTwinSlots();
@@ -1662,7 +1663,7 @@ async function handleWebhook(req: Request, res: Response, clawUserToken?: string
         spacesUserId: payload.userId,
         context: sessionContext,
       });
-      log.warn(`Dispatch refused for agent=${agent.slug} conv=${payload.conversationId}: ${errorForLog(refusal)}`);
+      log.warn(`Dispatch refused for agent=${agent.slug} conv=${payload.conversationId} status=${body.status}: ${body.code ?? errorForLog(refusal)}`);
     }
     }; // end dispatchRunForTarget
 
@@ -2737,7 +2738,7 @@ async function handleAutomationWebhookAs(
     runResult.ok ? { success: true, sessionId: runResult.sessionId } : { success: false, error: runResult.error },
   );
   clog.info(
-    `[webhook] AUTODBG ${sessionId}: run start responded status=${status} bodyLen=${text.length} reply=${runResult.ok ? "ok" : errorForLog(runResult.error)}`,
+    `[webhook] AUTODBG ${sessionId}: run start responded status=${status} bodyLen=${text.length} reply=${runResult.ok ? "ok" : (runResult.code ?? errorForLog(runResult.error))}`,
   );
   if (status < 200 || status >= 300) {
     await releaseAutomationSlot();
@@ -4523,7 +4524,7 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
 
     log.warn("Empty result — notifying user", {
       ...(payload.emptyReason ? { emptyReason: payload.emptyReason } : {}),
-      ...(payload.emptyReasonDetail ? { emptyReasonDetail: payload.emptyReasonDetail } : {}),
+      ...(payload.emptyReasonDetail ? { emptyReasonDetail: errorForLog(payload.emptyReasonDetail) } : {}),
     });
     try {
       const token = ctx.bot;
@@ -5172,7 +5173,6 @@ export async function handleRunResult(stored: RunResultPayload, payload: RunResu
     // workspace, which agent, which mode) were left implicit. Add them.
     log.error("Failed to send result", {
       error: errMsg(err),
-      stack: err instanceof Error ? err.stack?.split("\n").slice(0, 3).join(" | ") : undefined,
       sessionId,
       agentSlug: ctx?.agentSlug,
       responseMode: ctx?.responseMode,

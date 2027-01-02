@@ -16,7 +16,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { errMsg } from "xyne-claw-shared/mcp/errors";
 import { createLogger } from "xyne-claw-shared";
 import { SERVICE_ASSERTION_HEADER, type AssertionError, type AssertionVerifier, type CheckedAssertion } from "./auth.js";
-import { checkLaunch, checkLaunchAddresses, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
+import { checkLaunch, checkLaunchAddresses, LAUNCH_REFUSAL, policyFromEnv, type LaunchPolicy } from "xyne-claw-mcp-common/launch-policy";
 import {
   poolCallTool,
   poolEvict,
@@ -24,10 +24,9 @@ import {
   poolRestart,
   poolStats,
   personOf,
-  type PoolTarget,
 } from "./pool.js";
 import { PoolBusyError } from "./places.js";
-import { localSharedState, type CloseMessage, type SharedState } from "./shared-state.js";
+import { localSharedState, type CloseMessage, type SharedState, redisError } from "./shared-state.js";
 import { shapeCallResult, ToolResultError, withExtraCitations } from "xyne-claw-shared/mcp/shape";
 import { callBitbucketThrottled } from "./bitbucket-throttle.js";
 import { hideValues, parseJson, type Hide } from "./hide-values.js";
@@ -54,6 +53,7 @@ import {
   type SpacesCallRecord,
   type SpacesDispatchReply,
 } from "xyne-claw-shared/mcp/protocol";
+import { matchForLog } from "xyne-claw-shared/log-values";
 
 const log = createLogger("mcp-service");
 
@@ -208,12 +208,15 @@ function upstreamCitation(serverType: string, tool: string, args: Record<string,
   return null;
 }
 
-/** An error for the log: its type and codes. Its text may hold what the connection's tools read, and goes to the caller. */
+/** An error for the log: its type and codes, not one from its text, which may hold what the connection's tools read. */
 function errorKind(err: unknown): string {
   if (!(err instanceof Error)) return "error";
   const codes = [err, err.cause].map((e) => (e as { code?: unknown } | undefined)?.code).filter((code) => typeof code === "string" || typeof code === "number");
   return [err.name, ...codes].join(" ");
 }
+
+/** Our own routes by name; another path is a caller's text. */
+const pathForLog = (path: string) => (Object.values<string>(MCP_SERVICE_PATHS).includes(path) ? path : "another path");
 
 /** `hide` takes the connection's credential values out of the error: a server or a client can repeat them. */
 function handleError(res: Response, err: unknown, label: string, hide: Hide): void {
@@ -228,7 +231,6 @@ function handleError(res: Response, err: unknown, label: string, hide: Hide): vo
   }
   const error = hide(errMsg(err));
   log.warn(`[mcp-service] ${label} failed (${errorKind(err)})`);
-  log.debug(`[mcp-service] ${label}: ${error}`);
   send(res, 502, { ok: false, code: "tool-error", error });
 }
 
@@ -241,7 +243,7 @@ async function launchRefused(res: Response, req: Request, target: SessionTarget,
   const refused = check(target.launch, policy) ?? (await checkLaunchAddresses(target.launch, policy));
   if (!refused) return false;
   const reason = hide(refused);
-  log.warn(`[mcp-service] refused launch for ${target.serverType} from ${(req as RawRequest).caller ?? "?"}: ${reason}`);
+  log.warn(`[mcp-service] refused launch for ${target.serverType} from ${(req as RawRequest).caller}: ${matchForLog(refused, /^[\w-]+/)} ${matchForLog(refused, LAUNCH_REFUSAL)}`);
   send(res, 403, { ok: false, code: "launch-not-allowed", error: `launch not allowed: ${reason}` });
   return true;
 }
@@ -266,7 +268,7 @@ export function createMcpServiceApp(
 
   const refuse = (req: Request, res: Response, error: AssertionError): void => {
     if (error === "unavailable") return send(res, 503, { ok: false, code: "unavailable", error: "Service authentication unavailable" });
-    log.warn(`[mcp-service] rejected ${req.method} ${req.path} (${error})`);
+    log.warn(`[mcp-service] rejected ${req.method} ${pathForLog(req.path)} (${error})`);
     send(res, 401, { ok: false, code: "unauthorized", error: "Unauthorized" });
   };
 
@@ -276,7 +278,7 @@ export function createMcpServiceApp(
     // The connection closes with the refusal: its body stays unread.
     if (typeof assertion === "string") return refuse(req, res.set("connection", "close"), assertion);
     if (!CALLER_ROUTES[assertion.caller]?.has(req.path)) {
-      log.warn(`[mcp-service] ${assertion.caller} may not call ${req.method} ${req.path}`);
+      log.warn(`[mcp-service] ${assertion.caller} may not call ${req.method} ${pathForLog(req.path)}`);
       return send(res.set("connection", "close"), 403, { ok: false, code: "unauthorized", error: "Not allowed for this caller" });
     }
     (req as RawRequest).assertion = assertion;
@@ -365,7 +367,7 @@ export function createMcpServiceApp(
         try {
           send(res, 200, { ok: true, result: { tools: listSpacesTools(serverType, launch) } });
         } catch (err) {
-          handleError(res, err, `list ${serverType}`, hide);
+          handleError(res, err, `list:${serverType}`, hide);
         }
         return;
       }
@@ -392,13 +394,13 @@ export function createMcpServiceApp(
       }
       return;
     }
-    const target: PoolTarget = { ...session, fingerprint: launchFingerprint(launch), launch, hide };
+    const target: SessionTarget = { ...session, fingerprint: launchFingerprint(launch), launch };
     if (await launchRefused(res, req, target, policy, check, hide)) return;
     if (action === "list") {
       try {
         send(res, 200, { ok: true, result: { tools: await poolListTools(target, caller, gone.signal) } });
       } catch (err) {
-        handleError(res, err, `list ${target.serverType}`, hide);
+        handleError(res, err, `list:${target.serverType}`, hide);
       }
       return;
     }
@@ -419,7 +421,7 @@ export function createMcpServiceApp(
         send(res, 502, { ok: false, code: "tool-error", error: hide(err.message) });
         return;
       }
-      handleError(res, err, `dispatch ${target.serverType}/${tool}`, hide);
+      handleError(res, err, `dispatch:${target.serverType}/${tool}`, hide);
     }
   });
 
@@ -429,7 +431,7 @@ export function createMcpServiceApp(
     try {
       await shared.announceClose(message);
     } catch (err) {
-      log.error(`[mcp-service] other pods not told to close sessions: ${errMsg(err)}`);
+      log.error(`[mcp-service] other pods not told to close sessions: ${redisError(err)}`);
       return send(res, 503, { ok: false, code: "unavailable", error: "sessions closed on one pod only" });
     }
     send(res, 200, { ok: true, result: { closed } });
@@ -446,6 +448,15 @@ export function createMcpServiceApp(
     const body = req.body as RestartRequest;
     const serverType = typeof body.serverType === "string" && body.serverType ? body.serverType : undefined;
     await closeEverywhere(res, { restart: serverType ? { serverType } : {} });
+  });
+
+  // An error that no route answered: a body over the limit, or a fault of ours.
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    log.error(`[mcp-service] unhandled ${req.method} ${pathForLog(req.path)} (${errorKind(err)})`);
+    if (res.headersSent) return void req.socket.destroy();
+    const status = Number((err as { status?: unknown } | null)?.status);
+    if (status >= 400 && status < 500) return send(res, status, { ok: false, code: "bad-request", error: status === 413 ? "the body is too large" : "the body can't be read" });
+    send(res, 500, { ok: false, code: "tool-error", error: "internal error" });
   });
 
   return app;

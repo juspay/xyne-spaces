@@ -92,6 +92,8 @@ export async function uploadSlackFiles(
     } catch (error) {
       // Per-file isolation: one bad attachment must not sink the rest.
       log.warn("[slack-delivery] Slack file upload failed", {
+        channelId: input.channelId,
+        ...(input.threadTs ? { threadTs: input.threadTs } : {}),
         file: input.attachments.indexOf(attachment),
         error: errorForLog(error),
       });

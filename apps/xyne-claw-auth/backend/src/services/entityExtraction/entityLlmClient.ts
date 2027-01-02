@@ -11,6 +11,7 @@
  * a json_schema response format actively corrupts its output.
  */
 
+import { errorForLog, replyForLog } from "xyne-claw-shared/log-fields";
 import { CONFIG } from "../../config.js";
 import { createLogger, createTraceId } from "../../logger.js";
 import {
@@ -51,12 +52,12 @@ async function completeViaClaw(messages: ChatMessage[], purpose?: string): Promi
 
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`claw entity-llm ${res.status} (${body.length} chars)`);
+    throw new Error(`claw entity-llm ${res.status}: ${replyForLog(body)}`);
   }
 
   const data = (await res.json()) as { success?: boolean; content?: unknown; error?: unknown };
   if (!data.success || typeof data.content !== "string") {
-    throw new Error(`claw entity-llm returned no content (error of ${typeof data.error === "string" ? data.error.length : 0} chars)`);
+    throw new Error(`claw entity-llm returned no content: ${errorForLog(data.error ?? "unknown")}`);
   }
   return data.content;
 }

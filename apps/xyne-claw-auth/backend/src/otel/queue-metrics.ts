@@ -2,6 +2,7 @@ import { metrics } from "@opentelemetry/api";
 import { QueueBase } from "bullmq";
 import type { Redis } from "ioredis";
 import { CONFIG } from "../config.js";
+import { errorForLog } from "xyne-claw-shared/log-fields";
 import { errMsg } from "../lib/errors.js";
 import { createLogger } from "../logger.js";
 
@@ -124,7 +125,7 @@ export function registerQueueMetrics(): void {
           for (const state of STATES) result.observe(jobs, sample[state], { queue: sample.queue, state });
           result.observe(oldestWaiting, sample.oldestWaitingSeconds, { queue: sample.queue });
         }
-        if (failures.length > 0) log.warn(`[otel] queue metrics: could not read some queues: ${failures.map((f) => `${f.queue} (${f.message})`).join(", ")}`);
+        if (failures.length > 0) log.warn(`[otel] queue metrics: could not read some queues: ${failures.map((f) => `${f.queue} (${errorForLog(f.message)})`).join(", ")}`);
         result.observe(sampleFailed, failures.length > 0 ? 1 : 0);
       } catch (err) {
         result.observe(sampleFailed, 1);

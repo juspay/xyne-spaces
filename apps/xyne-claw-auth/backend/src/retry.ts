@@ -1,3 +1,4 @@
+import { errMsg } from "./lib/errors.js";
 import { createLogger } from "./logger.js";
 
 const log = createLogger("retry");
@@ -66,7 +67,7 @@ export async function withRetry<T>(fn: () => Promise<T>, label: string): Promise
       const delayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
       log.warn(
         `[retry] ${label} failed on a connection error (attempt ${attempt}, retrying in ${delayMs}ms): ${
-          (err as { message?: string })?.message ?? "unknown error"
+          errMsg(err)
         }`,
       );
       await sleep(delayMs);
@@ -83,11 +84,10 @@ export async function retryForever<T>(fn: () => Promise<T>, label: string): Prom
       return await fn();
     } catch (err) {
       const delayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
-      const message = (err as { message?: string })?.message ?? "unknown error";
       if (attempt % 10 === 0) {
-        log.error(`[retry] ${label} still failing after ${attempt} attempts: ${message}`);
+        log.error(`[retry] ${label} still failing after ${attempt} attempts: ${errMsg(err)}`);
       } else {
-        log.warn(`[retry] ${label} failed, retrying in ${delayMs}ms: ${message}`);
+        log.warn(`[retry] ${label} failed, retrying in ${delayMs}ms: ${errMsg(err)}`);
       }
       await sleep(delayMs);
     }

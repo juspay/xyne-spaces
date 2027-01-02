@@ -22,6 +22,12 @@ const QUIET_REQUEST_PATHS: readonly string[] = (
   .map((entry) => entry.trim())
   .filter((entry) => entry.length > 0);
 
+/** An id from a header, for every line of the request: one that hasn't the shape of an id is left out. */
+function headerId(req: Request, name: string): string | undefined {
+  const given = req.headers[name];
+  return typeof given === "string" && /^[\w.:-]{1,64}$/.test(given) ? given : undefined;
+}
+
 function isQuietPath(url: string): boolean {
   return QUIET_REQUEST_PATHS.some((quiet) => url.includes(quiet));
 }
@@ -34,11 +40,11 @@ function isQuietPath(url: string): boolean {
  */
 export function requestLogger(req: Request, res: Response, next: NextFunction): void {
   const context: LogContext = {
-    requestId: (req.headers["x-request-id"] as string) || randomUUID().slice(0, 8),
+    requestId: headerId(req, "x-request-id") ?? randomUUID().slice(0, 8),
   };
-  const traceId = req.headers["x-trace-id"] as string | undefined;
+  const traceId = headerId(req, "x-trace-id");
   if (traceId) context.traceId = traceId;
-  const sessionId = req.headers["x-session-id"] as string | undefined;
+  const sessionId = headerId(req, "x-session-id");
   if (sessionId) context.sessionId = sessionId;
 
   loggerContext.run(context, () => {
@@ -49,7 +55,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
       component: "http",
       event: "request_start",
       method: req.method,
-      url,
+      url: requestPath(req),
       ip: req.ip,
     });
 
@@ -58,7 +64,7 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
         component: "http",
         event: "request_end",
         method: req.method,
-        url,
+        url: requestPath(req),
         statusCode: res.statusCode,
         durationMs: Date.now() - startedAt,
       });

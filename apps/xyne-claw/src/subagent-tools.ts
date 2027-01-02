@@ -68,6 +68,7 @@ import { track, type ChildTaskRegistry } from "./child-tasks.js";
 import crypto from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 
+import { knownForLog } from "xyne-claw-shared/log-values";
 import { createLogger } from "./logger.js";
 import { clawAuthHeaders } from "./run-credentials.js";
 import { callbackFetch } from "./safe-fetch.js";
@@ -1075,6 +1076,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
         // customTools too. Listing only the 5 built-ins would silently
         // drop every MCP tool the subagent needs.
         const subagentCustomNames = (tools ?? []).map((t) => t.name);
+        const ownTools = new Set([READ_SKILL, ...SAVED_RESULT_TOOL_NAMES, ...subagentCustomNames]);
         const { session } = await createAgentSession({
           model,
           // Per-subagent reasoning override (def.thinkingLevel) wins over the
@@ -1089,7 +1091,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           // the cross-session-read rationale. Critical here too: childWorkingDir
           // falls back to process.cwd() (the container root), so without gating
           // a subagent's read/grep could walk the whole container.
-          tools: [READ_SKILL, ...SAVED_RESULT_TOOL_NAMES, ...subagentCustomNames],
+          tools: [...ownTools],
           cwd: childWorkingDir,
           sessionManager: childSessionManager,
           authStorage,
@@ -1173,7 +1175,7 @@ function makeSubagentTool(def: SubagentDefinition, tools: ToolDefinition[], skil
           if (event.type === "tool_execution_start") {
             turnStartedAt = null;
             firstDeltaAt = null;
-            log.info(`[${def.name}] Tool: ${event.toolName}`);
+            log.info(`[${def.name}] Tool: ${knownForLog(event.toolName, ownTools)}`);
             childInflight.set(event.toolCallId, { toolName: event.toolName, args: event.args, startedAt: Date.now() });
             // No args here: the end event carries the sealed ones.
             pushDebugEvent("tool_execution_start", { toolName: event.toolName, args: {} }, event.toolCallId);

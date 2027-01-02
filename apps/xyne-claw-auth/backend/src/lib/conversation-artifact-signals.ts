@@ -1,3 +1,4 @@
+import { randomIdForLog } from "xyne-claw-shared/log-values";
 import type { ToolArtifact } from "xyne-claw-shared";
 import { createLogger } from "./../logger.js";
 import {
@@ -35,7 +36,7 @@ async function safeRecord(
   try {
     const recorded = await recordConversationArtifact(input);
     if (!recorded) {
-      log.warn(`${label} ingestion skipped: no row written (conversationId=${input.conversationId} refId=${input.refId})`);
+      log.warn(`${label} ingestion skipped: no row written (conversationId=${input.conversationId} refId=${randomIdForLog(input.refId)})`);
       return false;
     }
     return true;

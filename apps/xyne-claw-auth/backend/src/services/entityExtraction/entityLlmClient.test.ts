@@ -35,13 +35,14 @@ describe("entityLlm.completeJson", () => {
     expect(m.sent[1]).toContain(reason);
   });
 
-  it("gives a refused call as its status and size", async () => {
+  it.each([["LiteLLM error: 429", "429"], ["LITELLM_API_KEY not set on claw", "LITELLM_API_KEY not set on claw"], ["Falcon failed", "41 chars"]])("gives a refused call as its status and the code it names: %s", async (failed, code) => {
     m.status = 502;
-    await expect(ask()).rejects.toThrow(/^claw entity-llm 502 \(\d+ chars\)$/);
+    m.failed = failed;
+    await expect(ask()).rejects.toThrow(new Error(`claw entity-llm 502: ${code}`));
   });
 
-  it("gives an answer without content as its size", async () => {
-    m.failed = "Falcon";
-    await expect(ask()).rejects.toThrow("claw entity-llm returned no content (error of 6 chars)");
+  it("gives an answer without content as the code it names", async () => {
+    m.failed = "Falcon has no route";
+    await expect(ask()).rejects.toThrow("claw entity-llm returned no content: 19 chars");
   });
 });

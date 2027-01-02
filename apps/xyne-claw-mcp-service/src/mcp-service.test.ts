@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { logger } from "xyne-claw-shared";
+import { recordLog } from "xyne-claw-shared/log-lines.testkit";
 import type { SharedState } from "./shared-state.js";
 
 // Spaces rounds are stubbed per test; everything else in the module is real.
@@ -359,6 +360,11 @@ describe("xyne-claw-mcp service", () => {
     expect(answer).toEqual({ status: 401, connection: "close" });
   });
 
+  it("answers a body it can't read in its own form", async () => {
+    const headers = { [SERVICE_ASSERTION_HEADER]: assertion({ htu: MCP_SERVICE_PATHS.dispatch }), "content-encoding": "zebra" };
+    expect(await rawPostJson(MCP_SERVICE_PATHS.dispatch, "{}", headers)).toEqual({ status: 415, json: { ok: false, code: "bad-request", error: "the body can't be read" } });
+  });
+
   it("takes a JSON object only", async () => {
     const p = MCP_SERVICE_PATHS.dispatch;
     for (const body of ["{", "[]", "null", '"text"']) {
@@ -367,11 +373,7 @@ describe("xyne-claw-mcp service", () => {
   });
 
   it("leaves the credential's value out of an error, and what a server wrote out of the log", async () => {
-    const written: string[] = [];
-    const { level } = logger;
-    // Where the logger's console transport writes.
-    const { _stdout, _stderr } = console as unknown as Record<"_stdout" | "_stderr", NodeJS.WriteStream>;
-    const spies = [_stdout, _stderr].map((s) => vi.spyOn(s, "write").mockImplementation((chunk) => (written.push(String(chunk)), true)));
+    const { lines: written, stop } = recordLog();
     try {
       const token = randomUUID();
       const d = MCP_SERVICE_PATHS.dispatch;
@@ -384,19 +386,23 @@ describe("xyne-claw-mcp service", () => {
       const httpTemplate = { url: "https://1.1.1.1/mcp", fallbackUrl: "", headers: { "x-key": "a\n{{token}}" } };
       const listed = await run({ serverType: "acme", httpTemplate }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" });
       expect(listed).toMatchObject({ code: "tool-error", error: expect.stringMatching(/\[hidden\].*invalid header value/s) });
+      // A launch the policy refuses: the reason, without the host.
+      const inside = { url: "https://10.1.2.3/mcp", fallbackUrl: "", headers: {} };
+      expect(await run({ serverType: "acme", httpTemplate: inside }, { session: { key: "u40:acme", serverType: "acme", fingerprint: "" }, action: "list", tool: "" })).toMatchObject({ code: "launch-not-allowed" });
+      expect(written.join("")).toContain("refused launch for acme from xyne-claw-data-plane: http internal-host");
+      expect(written.join("")).not.toContain("10.1.2.3");
       // What its process writes.
       const noisy = () => run({ serverType: "echo-noisy" }, { session: { key: "u40:noisy", serverType: "echo-noisy", fingerprint: "" } });
       await noisy();
-      expect(written.join("")).toContain("list acme failed (TypeError");
-      expect(written.join("")).toContain("dispatch echo-noisy/echo failed");
+      expect(written.join("")).toContain("list:acme failed (TypeError");
+      expect(written.join("")).toContain("dispatch:echo-noisy/echo failed");
       expect(written.join("")).not.toMatch(/stderr|invalid header value/);
       logger.level = "debug";
       await noisy();
       await vi.waitFor(() => expect(written.join("")).toContain("stderr"));
       expect(written.join("")).not.toContain(token);
     } finally {
-      logger.level = level;
-      for (const s of spies) s.mockRestore();
+      stop();
     }
   });
 

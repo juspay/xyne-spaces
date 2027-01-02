@@ -21,14 +21,14 @@ export { SpacesApiError, isFlowSchemaRejection };
 
 const log = createLogger("spaces-client");
 
-export async function withSpaces5xxRetry<T>(label: string, fn: () => Promise<T>): Promise<T> {
+export async function withSpaces5xxRetry<T>(path: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {
     const msg = errMsg(err);
     const status = /^Spaces app API (\d{3})/.exec(msg)?.[1];
     if (!status || Number(status) < 500) throw err;
-    log.warn(`[spaces-retry] ${label} got ${status} — retrying once after 2s`);
+    log.warn(`[spaces-retry] POST ${path} got ${status} — retrying once after 2s`);
     await new Promise((r) => setTimeout(r, 2000));
     return await fn();
   }
@@ -50,7 +50,7 @@ export async function spacesAppFetchGet(path: string, bot: BotRef): Promise<unkn
 export async function spacesAppFetch(path: string, body: Record<string, unknown>, bot: BotRef): Promise<unknown> {
   const url = spacesBotUrl(path);
 
-  return withSpaces5xxRetry(`POST ${path}`, async () => {
+  return withSpaces5xxRetry(path, async () => {
     const res = await internalFetch(url, {
       method: "POST",
       headers: {
