@@ -18,13 +18,6 @@ interface UnregisterMobilePushTokenResponse {
   success: boolean;
 }
 
-export interface UnregisterMobilePushTokenRequest {
-  /** Stable per-install identifier used to revoke only this device binding. */
-  deviceId: string;
-  /** Optional workspace scope when the backend stores bindings per workspace. */
-  workspaceId?: string;
-}
-
 export async function registerMobilePushToken(
   authToken: string,
   request: RegisterMobilePushTokenRequest,
@@ -50,15 +43,11 @@ export async function registerMobilePushToken(
   console.log('[NotificationServices] Token registered successfully');
 }
 
-export async function unregisterMobilePushToken(
-  authToken: string,
-  request: UnregisterMobilePushTokenRequest,
-): Promise<void> {
-  const deviceId = request.deviceId?.trim();
-  if (!deviceId) {
-    throw new Error('A device-scoped identifier is required to unregister push notifications.');
-  }
-
+/**
+ * Stops pushes to this phone. The server knows the phone by the session and the `x-device-id`
+ * header, and refuses a request with anything in its body.
+ */
+export async function unregisterMobilePushToken(authToken: string): Promise<void> {
   // Logout must use the current session directly. Resolving headers first can
   // trigger a refresh after the caller has already started ending the session.
   const headers = authToken.trim()
@@ -67,10 +56,7 @@ export async function unregisterMobilePushToken(
 
   await apiPost<UnregisterMobilePushTokenResponse>(
     '/notifications/mobile/unregister',
-    {
-      deviceId,
-      ...(request.workspaceId?.trim() ? { workspaceId: request.workspaceId.trim() } : {}),
-    },
+    {},
     {
       headers,
     },

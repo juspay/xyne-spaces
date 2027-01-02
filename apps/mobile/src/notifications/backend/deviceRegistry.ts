@@ -18,7 +18,6 @@ import {
   getAuthSessionGeneration,
   isAuthScopeCurrent,
 } from '@/src/services/authSessionLifecycle';
-import { getActiveWorkspaceId } from '@/src/utils/activeWorkspace';
 
 // Remembers the token we last registered this session so identical calls are
 // skipped (avoids spamming the backend on every refresh/re-init).
@@ -120,8 +119,6 @@ export function resetDeviceRegistrationState(): void {
 
 async function unregisterDeviceAttempt(
   authToken: string,
-  deviceId: string,
-  workspaceId?: string,
   timeoutMs = DEVICE_UNREGISTER_TIMEOUT_MS,
 ): Promise<void> {
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -133,13 +130,7 @@ async function unregisterDeviceAttempt(
   });
 
   try {
-    await Promise.race([
-      unregisterMobilePushToken(authToken, {
-        deviceId,
-        ...(workspaceId ? { workspaceId } : {}),
-      }),
-      timeout,
-    ]);
+    await Promise.race([unregisterMobilePushToken(authToken), timeout]);
   } finally {
     if (timeoutHandle) clearTimeout(timeoutHandle);
   }
@@ -170,11 +161,9 @@ export async function unregisterDeviceWithBackend(authToken: string): Promise<vo
   const isCurrent = (): boolean => isAuthScopeCurrent(generation, operation);
   try {
     if (authToken.trim() && isCurrent()) {
-      const deviceId = getExistingDeviceId();
-      if (!deviceId) {
+      if (!getExistingDeviceId()) {
         throw new Error('Cannot unregister push notifications without a device binding.');
       }
-      const workspaceId = getActiveWorkspaceId() ?? undefined;
       const deadline = Date.now() + DEVICE_UNREGISTER_TIMEOUT_MS;
       let lastError: unknown;
       for (let attempt = 0; attempt < DEVICE_UNREGISTER_MAX_ATTEMPTS; attempt += 1) {
@@ -184,8 +173,6 @@ export async function unregisterDeviceWithBackend(authToken: string): Promise<vo
         try {
           await unregisterDeviceAttempt(
             authToken,
-            deviceId,
-            workspaceId,
             Math.min(remainingMs, DEVICE_UNREGISTER_TIMEOUT_MS),
           );
           return;
