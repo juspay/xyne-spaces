@@ -68,7 +68,7 @@ export type SaveWhiteboardAttachmentInput = z.infer<typeof SaveWhiteboardAttachm
 
 // ── Calls admin panel ──────────────────────────────────────────────────────
 
-/** Comma-separated query value (`?status=ACTIVE,IN_PROGRESS`) → array; blank → undefined. */
+/** Comma-separated value (`status: 'ACTIVE,IN_PROGRESS'`) → array; blank → undefined. */
 const csvQueryList = <T extends z.ZodTypeAny>(item: T) =>
   z.preprocess(
     (value) => {
@@ -95,10 +95,7 @@ export const CallAdminListCallsQuerySchema = z.object({
   status: csvQueryList(z.nativeEnum(CallStatus)),
   type: csvQueryList(z.nativeEnum(CallType)),
   summaryStatus: csvQueryList(z.enum(['pending', 'ready', 'failed'])),
-  hasTranscript: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
+  hasTranscript: z.boolean().optional(),
 });
 
 export const CallAdminListSeriesQuerySchema = z.object({

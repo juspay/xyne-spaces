@@ -122,12 +122,12 @@ export class CallAdminController {
     }
   }
 
-  /** GET /api/calls/admin/calls */
+  /** POST /api/calls/admin/calls */
   listCalls = controller(api.calls.admin.listCalls, async (input) => {
     try {
       const actor = await this.resolveActor(input.user);
 
-      const query = CallAdminListCallsQuerySchema.parse(input.query);
+      const query = CallAdminListCallsQuerySchema.parse(input.body);
       if (query.scope === 'all' && actor.scope !== 'ORG') {
         throw new ContractError(403, { success: false, error: 'Scribe admin access is required to see every call' });
       }
@@ -148,12 +148,12 @@ export class CallAdminController {
     }
   });
 
-  /** GET /api/calls/admin/series */
+  /** POST /api/calls/admin/series */
   listSeries = controller(api.calls.admin.listSeries, async (input) => {
     try {
       const actor = await this.resolveActor(input.user);
 
-      const query = CallAdminListSeriesQuerySchema.parse(input.query);
+      const query = CallAdminListSeriesQuerySchema.parse(input.body);
       if (query.scope === 'all' && actor.scope !== 'ORG') {
         throw new ContractError(403, { success: false, error: 'Scribe admin access is required to see every series' });
       }
