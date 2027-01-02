@@ -552,7 +552,7 @@ export const COMPOSE_BUILDERS: ComposeBuilders = {
         name: joinMailText(attachment.name),
         contentType: attachment.contentType,
         ...(attachment.cid !== undefined && { cid: attachment.cid }),
-        content: 'base64' in attachment.content ? { base64: attachment.content.base64 } : { text: joinMailText(attachment.content.text) },
+        content: 'base64' in attachment.content ? { base64: text(attachment.content.base64) } : { text: joinMailText(attachment.content.text) },
       })),
       boundaryKey: inputs.boundaryKey,
       messageId: inputs.messageId,

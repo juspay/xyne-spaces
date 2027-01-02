@@ -482,7 +482,7 @@ async function uploadScreened<R extends { path: string }>(
   }
 
   const { body, verdict } = screenArchiveContent(screened, originalName);
-  const [uploadOutcome, verdictOutcome] = await Promise.allSettled([upload(body), verdict]);
+  const [uploadOutcome, verdictOutcome] = await Promise.allSettled([upload(body).catch(err => { body.destroy(); throw err; }), verdict]);
   if (verdictOutcome.status === 'rejected') {
     if (uploadOutcome.status === 'fulfilled') {
       await storageService.deleteFile(uploadOutcome.value.path).catch((err) => {
@@ -1012,6 +1012,14 @@ const createUploadStreamConfig = (fileSizeBytes: number, maxFiles: number, rowId
 
 const uploadStreamConfig = createUploadStreamConfig(MAX_FILE_SIZE_BYTES, MAX_FILE_FIELDS, 'server');
 const draftUploadStreamConfig = createUploadStreamConfig(MAX_FILE_SIZE_BYTES, MAX_FILE_FIELDS, 'client');
+
+/** Streams files of any type to storage: a file the filter drops would be missing from the email. */
+export const emailAttachmentStream = (limits: multer.Options['limits']) =>
+  multer({
+    storage: inRequestContext(makeStreamingStorage('server')),
+    fileFilter: withArrivalIndex((_req, _file, cb) => cb(null, true)),
+    limits,
+  });
 
 const AUTOMATION_TEMPLATE_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 const automationTemplateUploadConfig = createUploadStreamConfig(

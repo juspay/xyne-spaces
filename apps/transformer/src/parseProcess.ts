@@ -11,6 +11,8 @@ import type { FileToParse, ParseReply, ParseSetup } from './fileParser.js';
 const MAX_BRAIN_FILE_BYTES = 5 * 1024 * 1024;
 /** `x-extract-profile: text` chunks a file as plain text whatever its type (transcripts, canvases). */
 const TEXT_PROFILE = 'text';
+/** `x-extract-profile: bytes` answers the whole file as one base64 chunk (a mail's attachment). */
+const BYTES_PROFILE = 'bytes';
 /** Text kept per file, in characters: several thousand pages. The rest of a longer file is not indexed. */
 const MAX_TEXT_CHARS = 10_000_000;
 
@@ -28,6 +30,7 @@ function withinTextLimit(result: ProcessingResult): ProcessingResult {
 }
 
 async function parse({ bytes, fileName, mimeType, profile }: FileToParse): Promise<unknown> {
+  if (profile === BYTES_PROFILE) return { chunks: [Buffer.from(bytes).toString('base64')], processingMethod: BYTES_PROFILE };
   // A Brain file (brain-thing, brain-event, brain-source, brain-task): its index data, all written text in
   // `chunks` for the encryption service to seal, the rest checked (@xyne/transform utils/brain/answer.ts).
   if (isBrainExtractProfile(profile)) {

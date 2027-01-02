@@ -764,7 +764,7 @@ export const callInvitationIcsTemplate = declareComposeTemplate({
 /**
  * A whole mail message as Gmail's `raw` (base64url of the RFC 5322 text, buildMailMime), so the
  * request body is `{ raw: <this> }`: one sealed value the egress gateway opens whole. Binary
- * attachments travel as plain base64 inputs; text attachments (an invite's ICS) as mail text.
+ * attachments travel as base64 inputs, sealed for a file stored encrypted; text attachments (an invite's ICS) as mail text.
  */
 export const mailMimeTemplate = declareComposeTemplate({
   name: 'mailMime',
@@ -784,7 +784,7 @@ export const mailMimeTemplate = declareComposeTemplate({
           name: mailTextSchema,
           contentType: z.string(),
           cid: z.string().optional(),
-          content: z.union([z.object({ base64: z.string() }), z.object({ text: mailTextSchema })]),
+          content: z.union([z.object({ base64: z.union([z.string(), unreadableString()]) }), z.object({ text: mailTextSchema })]),
         }),
       )
       .optional(),

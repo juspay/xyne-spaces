@@ -300,6 +300,14 @@ export async function sealedFileChunks(value: UnreadableString, workspaceId: str
   return getEncryptionProvider().sealFileChunks({ workspaceId, chunkSize, sourceValue: heldValue(value).value as string });
 }
 
+/** The reverse of sealedFileChunks: a storage `container` as one sealed base64 value, and the file's own size. */
+export async function sealedFileValue(container: Buffer, workspaceId: string): Promise<{ base64: UnreadableString; size: number }> {
+  const { chunks, size, processingMethod } = await getEncryptionProvider().extractFile({ workspaceId, bytes: container, fileName: '', mimeType: '', profile: 'bytes' });
+  // A transformer from before this profile answers the file's text instead.
+  if (processingMethod !== 'bytes') throw new Error('The transformer cannot return a whole file');
+  return { base64: UnreadableString.make(chunks[0]), size };
+}
+
 /** A keyed canvas after an edit in sealed `markdown`: its new sealed content, and the encrypted update of its live `doc`. */
 export function composeCanvasMarkdownEdit(input: { workspaceId: string; canvasId: string; markdown: UnreadableString; doc: string }) {
   const { markdown, doc, ...canvas } = input;

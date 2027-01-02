@@ -6,7 +6,7 @@
  * Provider-agnostic: dispatches each request to a strategy based on the
  * channel's connected source.
  *   • Zoho            → posts to Zoho's `/api/v1/uploads`, returns Zoho-native ids.
- *   • Microsoft/Google → uploads to GCS via the shared storage service and
+ *   • Any other desk  → streams to GCS via the shared storage service and
  *                        stages a `MessageAttachment` row; returns the row id.
  *
  * (Filename kept as `zohoUploadController` for route-import stability.)
@@ -26,6 +26,7 @@ import { ConversationRepository } from '@/database/repositories/conversationRepo
 import { ChannelParticipantRepository } from '@/database/repositories/channelParticipantRepository';
 import { decrypt } from '@/services/encryptionService';
 import { uploadFiles } from '@/services/fileUploadService';
+import { emailAttachmentStream } from '@/middleware/upload';
 import { repositories } from '@/database/repositories';
 import { config } from '@/config/env';
 import { logger } from '@/utils/logger';
@@ -46,6 +47,8 @@ const upload = multer({
     files: MAX_ATTACHMENT_FILES,
   },
 });
+
+const streamUpload = emailAttachmentStream({ fileSize: MAX_ATTACHMENT_FILE_SIZE_BYTES, files: MAX_ATTACHMENT_FILES });
 
 // Translate Multer's limit errors into actionable 400s the frontend can toast.
 const handleAttachmentUploadErrors = (
@@ -71,14 +74,16 @@ const handleAttachmentUploadErrors = (
 };
 
 /** The email upload routes' upload step: up to 10 `files`, 25MB each, limit errors as 400s. */
-const emailAttachmentUpload: RequestHandler = (req, res, next) =>
-  upload.array('files', MAX_ATTACHMENT_FILES)(req, res, err =>
-    handleAttachmentUploadErrors(err, req, res, next),
-  );
+const emailAttachmentUpload: RequestHandler = (req, res, next) => {
+  zohoUploadController.canStream(req).then(stream =>
+    (stream ? streamUpload : upload).array('files', MAX_ATTACHMENT_FILES)(req, res, err =>
+      handleAttachmentUploadErrors(err, req, res, next),
+    ),
+  ).catch(next);
+};
 
 interface UploadContext {
   files: Express.Multer.File[];
-  externalSource: DbExternalSource;
   conversationId?: string;
   channelId: string;
   userId: string;
@@ -90,23 +95,11 @@ interface UploadOutcome {
   failures: Array<{ filename: string; error: string }>;
 }
 
-type Uploader = (ctx: UploadContext) => Promise<UploadOutcome>;
-
 export class ZohoUploadController {
   private channelExternalSourceResolver = new ChannelExternalSourceResolver();
   private channelRepo = new ChannelRepository();
   private conversationRepo = new ConversationRepository();
   private channelParticipantRepo = new ChannelParticipantRepository();
-
-  // Strategy table — one entry per supported source type. Adding a provider
-  // = registering a new uploader here.
-  private readonly uploaders: Record<string, Uploader> = {
-    [ExternalSourcePlatform.ZOHO]: this.uploadToZoho.bind(this),
-    [ExternalSourcePlatform.MICROSOFT]: this.uploadToGcsAndStage.bind(this),
-    [ExternalSourcePlatform.GOOGLE]: this.uploadToGcsAndStage.bind(this),
-    [ExternalSourcePlatform.SLACK_DESK]: this.uploadToGcsAndStage.bind(this),
-    [ExternalSourcePlatform.APP_DESK]: this.uploadToGcsAndStage.bind(this),
-  };
 
   uploadAttachments = controller(api.email.uploadAttachments, { upload: emailAttachmentUpload }, async (input) => {
     try {
@@ -140,17 +133,8 @@ export class ZohoUploadController {
         throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
-      const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
-      if (!externalSource) throw new ContractError(404, { error: 'External source not found' });
-
-      const uploader = this.uploaders[externalSource.sourceType];
-      if (!uploader) {
-        throw new ContractError(400, { error: `Unsupported source type: ${externalSource.sourceType}` });
-      }
-
-      const { ids: attachmentIds, failures } = await uploader({
+      const { ids: attachmentIds, failures } = await this.upload({
         files,
-        externalSource,
         conversationId,
         channelId: channel.id,
         userId,
@@ -198,17 +182,8 @@ export class ZohoUploadController {
         throw new ContractError(403, { error: 'Not a member of this channel' });
       }
 
-      const externalSource = await this.channelExternalSourceResolver.resolveForChannel(channel.id);
-      if (!externalSource) throw new ContractError(404, { error: 'External source not found' });
-
-      const uploader = this.uploaders[externalSource.sourceType];
-      if (!uploader) {
-        throw new ContractError(400, { error: `Unsupported source type: ${externalSource.sourceType}` });
-      }
-
-      const { ids: attachmentIds, failures } = await uploader({
+      const { ids: attachmentIds, failures } = await this.upload({
         files,
-        externalSource,
         channelId: channel.id,
         userId,
         workspaceId: channel.workspaceId,
@@ -229,10 +204,26 @@ export class ZohoUploadController {
     }
   });
 
+  /** Not for Zoho, which needs the bytes, nor a non-member, whom the handler refuses before anything is stored. */
+  async canStream(req: Request): Promise<boolean> {
+    const channelId = req.params.channelId ?? (await this.conversationRepo.findById(req.params.conversationId))?.channelId;
+    if (!channelId || !req.user || !(await this.channelParticipantRepo.isParticipant(channelId, req.user.id))) return false;
+    const mailbox = await this.channelExternalSourceResolver.resolveForChannel(channelId);
+    return mailbox?.sourceType !== ExternalSourcePlatform.ZOHO;
+  }
+
+  /** Only a Zoho mailbox takes the files itself; no other desk needs a connected source to stage them. */
+  private async upload(ctx: UploadContext): Promise<UploadOutcome> {
+    const mailbox = await this.channelExternalSourceResolver.resolveForChannel(ctx.channelId);
+    return mailbox?.sourceType === ExternalSourcePlatform.ZOHO
+      ? this.uploadToZoho(ctx, mailbox)
+      : this.uploadToGcsAndStage(ctx);
+  }
+
   // ─── Zoho strategy (unchanged behavior) ────────────────────────────────────
 
-  private async uploadToZoho(ctx: UploadContext): Promise<UploadOutcome> {
-    const credentials = JSON.parse(decrypt(ctx.externalSource.credentials));
+  private async uploadToZoho(ctx: UploadContext, mailbox: DbExternalSource): Promise<UploadOutcome> {
+    const credentials = JSON.parse(decrypt(mailbox.credentials));
 
     let accessToken: string;
     let orgId: string;
@@ -240,7 +231,7 @@ export class ZohoUploadController {
     if (credentials.refreshToken && credentials.clientId && credentials.clientSecret) {
       // OAuth-refresh-token credential format.
       const { ZohoService } = await import('@/services/zohoService');
-      const zohoService = new ZohoService(credentials, ctx.externalSource.id);
+      const zohoService = new ZohoService(credentials, mailbox.id);
       accessToken = await zohoService.getAccessToken(
         'Desk.tickets.CREATE Desk.basic.CREATE',
       );
@@ -308,7 +299,7 @@ export class ZohoUploadController {
     }
   }
 
-  // ─── GCS strategy (Microsoft / Google) ─────────────────────────────────────
+  // ─── GCS strategy (every other desk) ─────────────────────────────────────
 
   // Uploads to GCS and stages a MessageAttachment row with a sentinel
   // entityId. The reply-send path resolves these by id, fetches the bytes

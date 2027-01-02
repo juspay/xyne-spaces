@@ -8,6 +8,7 @@ import { repositories } from '@/database/repositories';
 import { composeSafe } from '@/services/encryption/unreadableBuilder';
 import { answerFact, gatewayAnswerFacts } from '@/services/callAi/gatewayLlm';
 import { DatabaseClient } from '@/database/client';
+import { ContractError } from '@/framework/api';
 import { ConversationRepository } from '@/database/repositories/conversationRepository';
 import { EmailRepository } from '@/database/repositories/emailRepository';
 import { decrypt } from '@/services/encryptionService';
@@ -47,6 +48,12 @@ export class SlackDeskService {
     // 1. Fetch conversation and thread info
     const conversation = await this.conversationRepo.findById(conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${conversationId}`);
+
+    // Only the sender's own files, still pending for this conversation, may be sent.
+    const requested = new Set(attachmentIds);
+    const rows = await repositories.messageAttachments.findByIds([...requested]);
+    const allowed = rows.filter(r => r.uploadedByUserId === userId && r.entityId === `pending-email:${conversationId}`);
+    if (allowed.length !== requested.size) throw new ContractError(403, { error: 'Unauthorized attachment access' });
 
     const emails = await this.emailRepo.findByConversationId(conversationId);
     if (emails.length === 0) throw new Error(`No emails in conversation ${conversationId}`);

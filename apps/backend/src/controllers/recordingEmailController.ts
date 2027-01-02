@@ -49,7 +49,7 @@ interface RecordingEmailSender {
 }
 
 /** A keyed canvas goes out as a canvasRef token; the egress proxy puts its Markdown in. */
-type EmailAttachment = OutgoingAttachment & { canvasRef?: CanvasRef; canvasRefNonce?: string };
+type EmailAttachment = Omit<OutgoingAttachment, 'content'> & { content: Buffer | string | { text: MailText }; canvasRef?: CanvasRef; canvasRefNonce?: string };
 
 /** A refusal, answered as `{ error }` with its status. */
 export class RecordingEmailError extends Error {
@@ -673,7 +673,7 @@ export class RecordingEmailController {
       to: string[];
       cc: string[];
       fromEmailAddress: string;
-      attachments: OutgoingAttachment[];
+      attachments: EmailAttachment[];
     }
   ): Promise<{ messageId?: string; threadId?: string }> {
     const provider =

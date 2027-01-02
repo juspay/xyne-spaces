@@ -10,6 +10,10 @@ import { safeWebhookFetch } from '@/utils/ssrfGuard';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import { UploadedFileResult } from '@/services/fileUploadService';
+import { SafeStorageService } from '@/services/storage/safeStorageService';
+import { sealedFileValue } from '@/services/encryption/unreadableBuilder';
+import type { MailAttachmentContent } from '@/services/email/unreadableMail';
+import { AttachmentUploadError } from '@/integrations/core/baseMailReplySender';
 
 export interface ExternalAttachment {
   fileName: string;
@@ -476,7 +480,7 @@ export class ExternalAttachmentService {
       /** A staged row's name is sealed (MessageAttachment.originalFilename); it goes into the mail as it is. */
       name: string | UnreadableString;
       contentType: string;
-      content: Buffer | string;
+      content: MailAttachmentContent;
       attachmentId?: string;
     }>;
     stagedRowIds: string[];
@@ -486,7 +490,7 @@ export class ExternalAttachmentService {
     let stagedAttachments: Array<{
       name: UnreadableString;
       contentType: string;
-      content: Buffer;
+      content: MailAttachmentContent;
       attachmentId: string;
     }> = [];
 
@@ -496,7 +500,11 @@ export class ExternalAttachmentService {
         ids.map(async id => {
           const row = await repositories.messageAttachments.findById(id);
           if (!row) return null;
-          const content = await storageService.getFileBuffer(row.url);
+          // A file stored encrypted is not readable here: it goes into the mail as one sealed value.
+          const content =
+            storageService instanceof SafeStorageService && (await storageService.encryptedLayout(row.url))
+              ? await sealedFileValue(await storageService.getStoredBuffer(row.url), row.workspaceId)
+              : await storageService.getFileBuffer(row.url);
           return {
             row,
             attachment: {
@@ -523,6 +531,8 @@ export class ExternalAttachmentService {
         stagedRowIds.push(result.value.row.id);
         return [result.value.attachment];
       });
+      const missing = ids.length - stagedRowIds.length;
+      if (missing > 0) throw new AttachmentUploadError(Array(missing).fill({ name: 'attachment', reason: 'could not be read' }));
     }
 
     // Staged rows dedupe by id; caller files (plain names) by name + type.

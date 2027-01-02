@@ -28,8 +28,8 @@ export type MailPart =
 /** Text that goes into a mail: plain, one sealed value, or parts joined where the mail is built. */
 export type MailText = string | UnreadableString | readonly MailPart[];
 
-/** An attachment's bytes, or a text (UTF-8) that may hold sealed parts. */
-export type MailAttachmentContent = Buffer | string | { text: MailText };
+/** An attachment's bytes, a text (UTF-8) that may hold sealed parts, or a whole file sealed as base64 (sealedFileValue). */
+export type MailAttachmentContent = Buffer | string | { text: MailText } | { base64: UnreadableString; size: number };
 
 export interface MailAttachment {
   name: MailText;
@@ -112,13 +112,14 @@ export function mailTextLabel(text: MailText, fallback = 'attachment'): string {
 }
 
 function isTextContent(content: MailAttachmentContent): content is { text: MailText } {
-  return typeof content === 'object' && !Buffer.isBuffer(content);
+  return typeof content === 'object' && 'text' in content;
 }
 
 /** The bytes of a content without sealed parts. */
 export function plainContentBytes(content: MailAttachmentContent): Buffer | null {
   if (Buffer.isBuffer(content)) return content;
   if (typeof content === 'string') return Buffer.from(content, 'utf8');
+  if ('base64' in content) return null;
   const text = plainMailText(content.text);
   return text === null ? null : Buffer.from(text, 'utf8');
 }
@@ -127,7 +128,7 @@ export function plainContentBytes(content: MailAttachmentContent): Buffer | null
 export function attachmentByteLength(content: MailAttachmentContent): number {
   const bytes = plainContentBytes(content);
   if (bytes) return bytes.length;
-  if (!isTextContent(content)) return 0;
+  if (!isTextContent(content)) return typeof content === 'object' && 'base64' in content ? content.size : 0;
   return concatMailText(content.text).reduce((sum, part) => sum + (typeof part === 'string' ? Buffer.byteLength(part, 'utf8') : 0), 0);
 }
 
@@ -137,7 +138,7 @@ function hasUnreadablePart(message: MailMessage): boolean {
     isUnreadableMailText(message.html) ||
     isUnreadableMailText(message.text) ||
     (message.attachments ?? []).some(
-      (a) => isUnreadableMailText(a.name) || (isTextContent(a.content) && isUnreadableMailText(a.content.text)),
+      (a) => isUnreadableMailText(a.name) || plainContentBytes(a.content) === null,
     )
   );
 }
@@ -194,7 +195,7 @@ export async function buildGmailRaw(message: MailMessage, workspaceId?: string):
       ...(a.cid && { cid: a.cid }),
       content: isTextContent(a.content)
         ? { text: mailTextParts(a.content.text) }
-        : { base64: (plainContentBytes(a.content) ?? Buffer.alloc(0)).toString('base64') },
+        : { base64: plainContentBytes(a.content)?.toString('base64') ?? (a.content as { base64: UnreadableString }).base64 },
     })),
     ...random,
   };

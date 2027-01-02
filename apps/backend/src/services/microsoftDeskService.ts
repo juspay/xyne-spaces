@@ -746,7 +746,7 @@ export class MicrosoftDeskService {
     const contentBytes =
       buffer?.toString('base64') ??
       (typeof att.content === 'object' && !Buffer.isBuffer(att.content)
-        ? await graphMailField(att.content.text, workspaceId, 'base64')
+        ? 'base64' in att.content ? att.content.base64 : await graphMailField(att.content.text, workspaceId, 'base64')
         : '');
     const res = await graphJsonRequest({
       url: `${config.microsoftGraph.baseUrl}/me/messages/${draftId}/attachments`,
@@ -1194,7 +1194,7 @@ export class MicrosoftDeskService {
               contentBytes:
                 bytes?.toString('base64') ??
                 (typeof a.content === 'object' && !Buffer.isBuffer(a.content)
-                  ? await graphMailField(a.content.text, workspaceId, 'base64')
+                  ? 'base64' in a.content ? a.content.base64 : await graphMailField(a.content.text, workspaceId, 'base64')
                   : ''),
               ...(a.isInline && { isInline: true }),
               ...(a.cid && { contentId: a.cid }),
