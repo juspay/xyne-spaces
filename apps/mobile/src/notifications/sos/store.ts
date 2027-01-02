@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { deleteKeys, getJson, getString, setJson } from '@/src/services/localStorage';
 
+import { MAX_SOS_ALERTS } from './constants';
 import type { SosAlert } from './types';
 
 type SosAlertState = {
@@ -119,7 +120,8 @@ export function addSosAlert(alert: SosAlert): SosAlert | null {
   const ownedAlert = { ...alert, ownerUserId: userId };
   state = {
     ...state,
-    alerts: [...state.alerts, ownedAlert],
+    // Past the limit the oldest goes, so a new emergency is never the one left out.
+    alerts: [...state.alerts, ownedAlert].slice(-MAX_SOS_ALERTS),
   };
   writePersistedAlerts();
   emit();

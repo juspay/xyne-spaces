@@ -10,6 +10,7 @@ import { getString } from '@/src/services/localStorage';
 import { websocketService } from '@/src/services/websocketService';
 
 import { dismissSosAlert } from './actionsApi';
+import { MAX_SOS_ALERTS } from './constants';
 import { extractSosAlertFromTrayData } from './parser';
 import {
   acknowledgeSosAlertInStore,
@@ -31,6 +32,8 @@ async function recoverDisplayedSosAlerts(expectedUserId: string | null): Promise
     const displayed = await notifee.getDisplayedNotifications();
     if (expectedUserId !== getStoredUserId()) return;
     for (const { notification } of displayed) {
+      // A banner left out by the limit comes back once there is room, not in place of a newer one.
+      if (getSosAlertSnapshot().alerts.length >= MAX_SOS_ALERTS) return;
       const alert = extractSosAlertFromTrayData(
         notification?.data as Record<string, unknown> | undefined,
       );
@@ -146,12 +149,17 @@ export function SosAlertHost(): ReactElement {
 
   const onAcknowledge = useCallback(async (alert: SosAlert): Promise<void> => {
     await dismissSosAlert(alert);
+    await recoverDisplayedSosAlerts(getStoredUserId());
   }, []);
 
   const onAcknowledgeActive = useCallback(() => {
     if (!activeAlert) return;
     void onAcknowledge(activeAlert);
   }, [activeAlert, onAcknowledge]);
+
+  const onAcknowledgeAll = useCallback(() => {
+    void Promise.all(alerts.map(onAcknowledge));
+  }, [alerts, onAcknowledge]);
 
   return (
     <Modal
@@ -230,6 +238,19 @@ export function SosAlertHost(): ReactElement {
             >
               <Text style={styles.primaryText}>Acknowledge</Text>
             </Pressable>
+
+            {alerts.length > 1 ? (
+              <Pressable
+                accessibilityRole='button'
+                accessibilityLabel={`Acknowledge all ${alerts.length} SOS alerts`}
+                onPress={onAcknowledgeAll}
+                style={({ pressed }) => [styles.secondaryButton, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Text style={[styles.secondaryText, { color: foregroundColor }]}>
+                  Acknowledge all ({alerts.length})
+                </Text>
+              </Pressable>
+            ) : null}
 
             <Text style={[styles.footerHint, { color: mutedColor }]}>
               Acknowledge to stop the alert and dismiss the notification.
@@ -330,6 +351,16 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: 0.2,
+  },
+  secondaryButton: {
+    minHeight: 48,
+    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   footerHint: {
     marginTop: 12,
