@@ -319,7 +319,7 @@ export function useDraftAttachments() {
         const thumbnailsData = processedAttachments
           .map(a =>
             a.thumbnailUri
-              ? { uri: a.thumbnailUri, name: `${a.originalFilename}_thumb.jpg`, type: 'image/jpeg' }
+              ? { uri: a.thumbnailUri, name: 'thumbnail.jpg', type: 'image/jpeg' }
               : null,
           )
           .filter((t): t is { uri: string; name: string; type: string } => t !== null);
