@@ -344,6 +344,9 @@ export function ParticipantsDrawer({
           {(response === InvitationResponse.DECLINED || response === 'DECLINED') && (
             <Text style={s.statusDeclined}>Declined</Text>
           )}
+          {response === InvitationResponse.REJECTED && (
+            <Text style={s.statusDeclined}>Request declined</Text>
+          )}
         </View>
 
         {/* Mute button (host only, non-self attendees) */}

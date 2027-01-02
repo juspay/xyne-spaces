@@ -3418,6 +3418,7 @@ model CallParticipant {
   isExternal   Boolean             @default(false)  // True for external lobby users
   ringStatus   String?             // CALLING | RINGING | BUSY — ring delivery state, only meaningful while response = INVITED
   ringNotification String?         // DISABLED stops a scheduled call ringing this participant when it starts; null rings
+  removedBy    String?             // Host who removed them; null = not removed. Set and cleared with metadata.removedByHost
 
   // Relations
   call Call @relation(fields: [callId], references: [id])

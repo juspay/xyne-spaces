@@ -105,6 +105,12 @@ const RegenerateSummarySchema = z.object({
   modelType: z.enum(['fast', 'thinking']).optional(),
 });
 
+/** The host removed them, or their request to join was turned down: someone in the call has to let them in. */
+function needsAdmission(response: string | null, metadata: CallParticipantMetadata | null): boolean {
+  if (response === InvitationResponse.REJECTED) return true;
+  return metadata?.removedByHost === true && response !== InvitationResponse.ACCEPTED;
+}
+
 export class CallController {
   private async cancelOtherActiveJoinRequests(
     userId: string,
@@ -490,7 +496,7 @@ export class CallController {
             return { success: true, pending: true };
           }
 
-          if (participant && pMeta?.removedByHost && participant.response !== InvitationResponse.ACCEPTED) {
+          if (participant && needsAdmission(participant.response, pMeta)) {
             const requestedAt = new Date();
             await this.cancelOtherActiveJoinRequests(userId, existingCall.id, requestedAt);
             await db.callParticipant.update({
@@ -503,7 +509,7 @@ export class CallController {
               },
             });
             queueCallVespaFeed(existingCall.id, { source: CallVespaFeedSource.CallControllerInitiateCallRemovedUserExistingRoom });
-            logger.info(`[${existingCall.externalId}] removed user initiated existing call, set REQUESTED | user_id=${userId}, correlation_id=${correlationId}`);
+            logger.info(`[${existingCall.externalId}] removed or rejected user initiated existing call, set REQUESTED | user_id=${userId}, correlation_id=${correlationId}`);
             return { success: true, pending: true };
           }
 
@@ -512,7 +518,7 @@ export class CallController {
             delete restMeta.removedByHost;
             await db.callParticipant.update({
               where: { id: participant.id },
-              data: { metadata: restMeta as Prisma.InputJsonValue },
+              data: { metadata: restMeta as Prisma.InputJsonValue, removedBy: null },
             });
             queueCallVespaFeed(existingCall.id, { source: CallVespaFeedSource.CallControllerInitiateCallClearRemovedByHostExistingRoom });
           }
@@ -961,7 +967,7 @@ export class CallController {
         }
       }
 
-      // Removed users re-enter through the admit queue.
+      // Removed users, and those whose request was turned down, re-enter through the admit queue.
       if (call) {
         const participant = await repositories.calls.findParticipant(call.id, user.id);
         const pMeta = (participant?.metadata as CallParticipantMetadata | null) ?? null;
@@ -971,7 +977,7 @@ export class CallController {
           return { success: true, pending: true };
         }
 
-        if (participant && pMeta?.removedByHost && participant.response !== InvitationResponse.ACCEPTED) {
+        if (participant && needsAdmission(participant.response, pMeta)) {
           const requestedAt = new Date();
           await this.cancelOtherActiveJoinRequests(user.id, call.id, requestedAt);
           await db.callParticipant.update({
@@ -984,7 +990,7 @@ export class CallController {
             },
           });
           queueCallVespaFeed(call.id, { source: CallVespaFeedSource.CallControllerJoinCallRemovedUserReknock });
-          logger.info(`[CallController] removed user re-knocked, set REQUESTED | callId=${callId}, userId=${user.id}`);
+          logger.info(`[CallController] removed or rejected user re-knocked, set REQUESTED | callId=${callId}, userId=${user.id}`);
           return { success: true, pending: true };
         }
 
@@ -993,7 +999,7 @@ export class CallController {
           delete restMeta.removedByHost;
           await db.callParticipant.update({
             where: { id: participant.id },
-            data: { metadata: restMeta as Prisma.InputJsonValue },
+            data: { metadata: restMeta as Prisma.InputJsonValue, removedBy: null },
           });
           queueCallVespaFeed(call.id, { source: CallVespaFeedSource.CallControllerJoinCallClearRemovedByHost });
         }

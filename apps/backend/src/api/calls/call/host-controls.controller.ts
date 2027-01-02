@@ -215,6 +215,7 @@ export const removeCallParticipant = controller(
       const participant = await repositories.calls.markParticipantRemovedByHost({
         callId: call.id,
         participantUserId,
+        removedBy: userId,
         removedAt: new Date(),
       });
 

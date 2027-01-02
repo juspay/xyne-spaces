@@ -12,6 +12,7 @@ const formatTime = (ms: number): string =>
 
 function attendance(participant: RosterParticipant): string {
   if (participant.joinedAtMs === null) {
+    if (participant.response === 'REJECTED') return 'Request declined';
     return participant.response === 'DECLINED' ? 'Declined' : "Invited · didn't join";
   }
   const joined = `Joined ${formatTime(participant.joinedAtMs)}`;

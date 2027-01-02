@@ -331,7 +331,10 @@ export enum InvitationResponse {
   INVITED = 'INVITED',
   REQUESTED = 'REQUESTED',
   ACCEPTED = 'ACCEPTED',
+  /** The invited person said no. */
   DECLINED = 'DECLINED',
+  /** Someone in the call turned down their request to join. */
+  REJECTED = 'REJECTED',
   LEFT = 'LEFT',
   MISSED = 'MISSED',
 }

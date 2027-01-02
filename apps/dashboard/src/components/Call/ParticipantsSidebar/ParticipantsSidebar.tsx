@@ -247,6 +247,8 @@ function ParticipantItem({
     'No answer'
   ) : response === InvitationResponse.DECLINED ? (
     <span className='text-red-500'>Declined</span>
+  ) : response === InvitationResponse.REJECTED ? (
+    <span className='text-red-500'>Request declined</span>
   ) : response === InvitationResponse.REQUESTED ? (
     <span className='text-orange-500'>Requesting to join</span>
   ) : isHostRow ? (

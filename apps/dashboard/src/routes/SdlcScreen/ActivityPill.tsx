@@ -34,7 +34,11 @@ const PART_OF_CALL: ReadonlySet<string> = new Set<string>([
  * mark and filter. A request to join doesn't count: nobody asked.
  */
 export function wasInvitedToCall(mine: { response?: string | null } | undefined): boolean {
-  return mine !== undefined && mine.response !== InvitationResponse.REQUESTED;
+  return (
+    mine !== undefined &&
+    mine.response !== InvitationResponse.REQUESTED &&
+    mine.response !== InvitationResponse.REJECTED
+  );
 }
 
 /**

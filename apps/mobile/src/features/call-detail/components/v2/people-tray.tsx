@@ -21,7 +21,10 @@ const clockOf = (ms: number): string => {
 
 /** When someone was on the call: "14:02 – 14:31", or "from 14:02" if they never left. */
 function attendance(person: RosterParticipant): string | null {
-  if (person.joinedAtMs === null) return person.response === 'DECLINED' ? 'Declined' : null;
+  if (person.joinedAtMs === null) {
+    if (person.response === 'REJECTED') return 'Request declined';
+    return person.response === 'DECLINED' ? 'Declined' : null;
+  }
   return person.leftAtMs !== null
     ? `${clockOf(person.joinedAtMs)} – ${clockOf(person.leftAtMs)}`
     : `from ${clockOf(person.joinedAtMs)}`;

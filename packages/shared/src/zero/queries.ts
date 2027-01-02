@@ -5055,12 +5055,15 @@ export const queries = defineQueries({
         );
       }
       if (args.invitedOnly) {
-        // Part of it: asked, or let in. A request to join still waiting doesn't count.
+        // Part of it: asked, or let in. A request to join, waiting or turned down, doesn't count.
         query = query.whereExists('participants', participant =>
           participant
             .where('userId', ctx.userID)
             .where(({ or, cmp }) =>
-              or(cmp('response', 'IS', null), cmp('response', '!=', InvitationResponse.REQUESTED)),
+              or(
+                cmp('response', 'IS', null),
+                cmp('response', 'NOT IN', [InvitationResponse.REQUESTED, InvitationResponse.REJECTED]),
+              ),
             ),
         );
       }

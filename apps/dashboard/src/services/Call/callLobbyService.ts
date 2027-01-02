@@ -33,6 +33,7 @@ export interface LobbyStatusResponse {
     | InvitationResponse.REQUESTED
     | InvitationResponse.ACCEPTED
     | InvitationResponse.DECLINED
+    | InvitationResponse.REJECTED
     | InvitationResponse.LEFT;
   /** Set instead of `response` once the call is over */
   status?: 'ended';

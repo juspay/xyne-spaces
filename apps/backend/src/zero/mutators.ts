@@ -5512,9 +5512,13 @@ export function createMutators(
         async ({ tx, args: { callId, participantId } }) => {
           const call = await tx.run(zql.calls.where('id', callId).one());
           if (!call) throw new Error('Call not found');
+          const participant = await tx.run(zql.call_participants.where('id', participantId).one());
+          if (participant && participant.callId !== call.id) throw new Error('Participant not found in this call');
+          // Already answered, by someone else in the call or by a cancel.
+          if (participant?.response !== InvitationResponse.REQUESTED) return;
           await tx.mutate.call_participants.update({
             id: participantId,
-            response: InvitationResponse.DECLINED,
+            response: InvitationResponse.REJECTED,
             respondedAt: Date.now(),
           });
         }
@@ -5572,7 +5576,7 @@ export function createMutators(
             ) {
               return;
             }
-            // Otherwise reset to REQUESTED (for DECLINED or LEFT)
+            // Otherwise reset to REQUESTED (for DECLINED, REJECTED or LEFT)
             await tx.mutate.call_participants.update({
               id: existingParticipant.id,
               response: InvitationResponse.REQUESTED,
