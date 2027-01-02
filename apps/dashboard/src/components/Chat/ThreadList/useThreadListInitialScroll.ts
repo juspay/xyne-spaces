@@ -3,6 +3,10 @@ import type { Location } from 'react-router-dom';
 import { queries } from '../../../zero/queries';
 import type { QueryResultType } from '@rocicorp/zero';
 import { extractOriginFromHash, extractMessageIdFromHash } from '../ChatList/ChatListUtils';
+import { threadMessageElementId, type RevealAlign } from './threadMessageReveal';
+
+const MAX_INITIAL_SCROLL_FRAMES = 40;
+const SETTLED_FRAMES = 2;
 
 export type ThreadScrollIntent =
   | { type: 'hash'; messageId: string }
@@ -115,6 +119,7 @@ export type UseThreadListInitialScrollArgs = {
   hasAppliedInitialScrollRef: MutableRefObject<boolean>;
   setIsNearBottom: (value: boolean) => void;
   matchedMessageId?: string | null;
+  revealMessage?: (messageId: string, align: RevealAlign) => boolean;
 };
 
 export function useThreadListInitialScroll({
@@ -131,6 +136,7 @@ export function useThreadListInitialScroll({
   hasAppliedInitialScrollRef,
   setIsNearBottom,
   matchedMessageId,
+  revealMessage,
 }: UseThreadListInitialScrollArgs): void {
   const scrollIntent = useMemo(
     () =>
@@ -164,16 +170,63 @@ export function useThreadListInitialScroll({
 
   const threadMessagesRef = useRef(threadMessages);
   threadMessagesRef.current = threadMessages;
+  const revealMessageRef = useRef(revealMessage);
+  revealMessageRef.current = revealMessage;
 
   useEffect(() => {
     if (!scrollReady || hasAppliedInitialScrollRef.current) {
-      return;
+      return undefined;
     }
 
     if (scrollIntent.type === 'noop') {
       hasAppliedInitialScrollRef.current = true;
-      return;
+      return undefined;
     }
+
+    let hasRevealed = false;
+    let alignedRow: Element | null = null;
+    let alignedOffset = 0;
+    let settledFrames = 0;
+
+    const findRow = (container: HTMLDivElement, messageId: string): Element | null => {
+      const row = container.querySelector(
+        `[id="${threadMessageElementId(conversationId, messageId)}"]`,
+      );
+      if (!row && !hasRevealed) {
+        hasRevealed = true;
+        revealMessageRef.current?.(messageId, 'start');
+      }
+      return row;
+    };
+
+    const offsetIn = (container: HTMLDivElement, row: Element): number =>
+      row.getBoundingClientRect().top - container.getBoundingClientRect().top;
+
+    const alignRow = (container: HTMLDivElement, row: Element): boolean => {
+      if (row === alignedRow && Math.abs(offsetIn(container, row) - alignedOffset) < 1) {
+        settledFrames += 1;
+        return settledFrames >= SETTLED_FRAMES;
+      }
+      row.scrollIntoView({ behavior: 'auto', block: 'start' });
+      alignedRow = row;
+      alignedOffset = offsetIn(container, row);
+      settledFrames = 0;
+      return false;
+    };
+
+    const targetMessageId = (
+      messages: QueryResultType<typeof queries.conversationMessagesV2>,
+    ): string | null => {
+      if (scrollIntent.type === 'hash') {
+        return messages.some(m => m.messageId === scrollIntent.messageId)
+          ? scrollIntent.messageId
+          : null;
+      }
+      if (scrollIntent.type === 'firstUnread') {
+        return messages[scrollIntent.index]?.messageId ?? null;
+      }
+      return null;
+    };
 
     const run = (): void => {
       if (hasAppliedInitialScrollRef.current) {
@@ -190,31 +243,16 @@ export function useThreadListInitialScroll({
       }
 
       switch (scrollIntent.type) {
-        case 'hash': {
-          if (!messages.some(m => m.messageId === scrollIntent.messageId)) {
-            return;
-          }
-          const el = container.querySelector(
-            `[id="thread-message-${conversationId}-${scrollIntent.messageId}"]`,
-          );
-          if (!el) {
-            return;
-          }
-          el.scrollIntoView({ behavior: 'auto', block: 'start' });
-          break;
-        }
+        case 'hash':
         case 'firstUnread': {
-          const msg = messages[scrollIntent.index];
-          if (!msg) {
+          const messageId = targetMessageId(messages);
+          if (!messageId) {
             return;
           }
-          const el = container.querySelector(
-            `[id="thread-message-${conversationId}-${msg.messageId}"]`,
-          );
-          if (!el) {
+          const row = findRow(container, messageId);
+          if (!row || !alignRow(container, row)) {
             return;
           }
-          el.scrollIntoView({ behavior: 'auto', block: 'start' });
           break;
         }
         case 'saved':
@@ -233,12 +271,24 @@ export function useThreadListInitialScroll({
 
     const needsDomNode = scrollIntent.type === 'hash' || scrollIntent.type === 'firstUnread';
 
-    requestAnimationFrame(() => {
+    let frames = 0;
+    let frameHandle: number | null = null;
+    const attempt = (): void => {
+      frameHandle = null;
       run();
-      if (!hasAppliedInitialScrollRef.current && needsDomNode) {
-        run();
+      if (hasAppliedInitialScrollRef.current || !needsDomNode) return;
+      frames += 1;
+      if (frames > MAX_INITIAL_SCROLL_FRAMES) {
+        if (alignedRow) hasAppliedInitialScrollRef.current = true;
+        return;
       }
-    });
+      frameHandle = requestAnimationFrame(attempt);
+    };
+    frameHandle = requestAnimationFrame(attempt);
+
+    return (): void => {
+      if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+    };
   }, [
     conversationId,
     hasAppliedInitialScrollRef,
