@@ -104,6 +104,7 @@ export class SendCsatRequestStep extends BaseActionStep<
     try {
       const result = await emailService.sendReplyOnConversation({
         conversationId: ticket.conversationId,
+        actingUserId: null,
         body: htmlBody,
         type: 'REPLY',
         to: [customerEmail],

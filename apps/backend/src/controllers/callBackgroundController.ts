@@ -19,10 +19,13 @@ import { logger } from '@/utils/logger';
  */
 export const CALL_BACKGROUNDS_KEY = 'call_backgrounds';
 
-/** Images live in the private bucket; ids are server-generated UUIDs, never paths. */
+/**
+ * Images live in the private bucket, in a folder per workspace so an id opens only in the workspace
+ * that uploaded it. Ids are server-generated UUIDs, never paths.
+ */
 const STORAGE_PREFIX = 'call-backgrounds';
-const imagePath = (id: string, variant: 'full' | 'thumb'): string =>
-  `${STORAGE_PREFIX}/${id}${variant === 'thumb' ? '-thumb' : ''}.jpg`;
+const imagePath = (workspaceId: string, id: string, variant: 'full' | 'thumb'): string =>
+  `${STORAGE_PREFIX}/${workspaceId}/${id}${variant === 'thumb' ? '-thumb' : ''}.jpg`;
 
 /** The client uploads pre-resized JPEGs (≤1280×720 and a small thumbnail). */
 export const MAX_BACKGROUND_BYTES = 2 * 1024 * 1024;
@@ -53,12 +56,18 @@ const fitsWithin = (buffer: Buffer, max: { width: number; height: number }): boo
 };
 
 /**
- * The storage path of a background image (`variant=thumb` for the thumbnail), or null when the id
- * is not a background id: GET /api/calls/backgrounds/:id/image and its Claw twin.
+ * The storage path of a background image (`variant=thumb` for the thumbnail) in the caller's own
+ * workspace, or null when the caller has none or the id is not a background id:
+ * GET /api/calls/backgrounds/:id/image and its Claw twin.
  */
-export const backgroundImagePath = (id: unknown, variant: unknown): string | null => {
+export const backgroundImagePath = (
+  workspaceId: string | undefined,
+  id: unknown,
+  variant: unknown
+): string | null => {
   const parsed = z.string().uuid().safeParse(id);
-  return parsed.success ? imagePath(parsed.data, variant === 'thumb' ? 'thumb' : 'full') : null;
+  if (!workspaceId || !parsed.success) return null;
+  return imagePath(workspaceId, parsed.data, variant === 'thumb' ? 'thumb' : 'full');
 };
 
 /**
@@ -110,7 +119,7 @@ export const callBackgroundController = {
  * A stream answer (not a file answer) so a storage error before the first byte still answers 404.
  */
 export const callBackgroundImage = controller(api.calls.backgroundImage, async (input) => {
-  const path = backgroundImagePath(input.params.id, input.query.variant);
+  const path = backgroundImagePath(input.user?.workspaceId, input.params.id, input.query.variant);
   if (!path) {
     throw new ContractError(404, { error: 'Background not found' });
   }
@@ -196,7 +205,7 @@ export const uploadCallBackground = controller(
         ['thumb', thumb],
       ] as const) {
         await storageService.uploadFileV2(file.buffer, {
-          path: imagePath(id, variant),
+          path: imagePath(user.workspaceId, id, variant),
           contentType: 'image/jpeg',
           cacheControl: 'public, max-age=31536000, immutable',
           ifNotExists: true,

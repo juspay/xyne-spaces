@@ -4,6 +4,7 @@ import { InvitationResponse, normalizeHostControls } from '@xyne/shared';
 import { api } from '@xyne/spec';
 import { repositories } from '@/database/repositories';
 import { ContractError, controller } from '@/framework/api';
+import { transcriptDiscardQueue } from '@/queues/transcriptDiscardQueue';
 import { callHostControlService } from '@/services/callHostControlService';
 import {
   allowedSourcesForHostControls,
@@ -165,6 +166,10 @@ export const setTranscriptDisposition = controller(
       await repositories.calls.update(call.id, {
         metadata: { ...metadataObject(call.metadata), transcriptDisposition: disposition },
       });
+      // Awaited: if the delete cannot be queued, the host sees the error and can try again.
+      if (disposition === 'discard') {
+        await transcriptDiscardQueue.enqueue({ callId, workspaceId: call.workspaceId });
+      }
 
       logger.info(`[CallHostControlController] transcript-disposition set | callId=${callId}, disposition=${disposition}`);
       return { success: true as const, disposition };

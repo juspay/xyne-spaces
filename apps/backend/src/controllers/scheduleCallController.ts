@@ -76,7 +76,7 @@ export class ScheduleCallController {
           }
         } catch (error) {
           logger.error(
-            `[${context}] Failed to send external call invitation in background | callExternalId=${invitationParams.externalId} invitees=${invitationParams.externalInvitees.join(', ')} error=${error instanceof Error ? error.message : String(error)}`,
+            `[${context}] Failed to send external call invitation in background | callExternalId=${invitationParams.externalId} inviteeCount=${invitationParams.externalInvitees.length} error=${error instanceof Error ? error.message : String(error)}`,
           );
         }
       })();
@@ -141,6 +141,27 @@ export class ScheduleCallController {
   private async assertInCallChannel(channelId: string, userId: string): Promise<void> {
     if (await repositories.channelParticipants.isParticipant(channelId, userId)) return;
     throw new ContractError(403, { success: false, error: 'Join this channel to schedule a call' });
+  }
+
+  /**
+   * A thread-linked call posts into its thread, and may mail guests from the desk mailbox behind it.
+   * Membership is checked on the call's channel, so the thread must be in that channel.
+   */
+  private async assertThreadInChannel(conversationId: string, channelId: string): Promise<void> {
+    const conversation = await repositories.conversations.findById(conversationId);
+    if (conversation?.channelId === channelId) return;
+    throw new ContractError(403, { success: false, error: "The thread is not in the call's channel" });
+  }
+
+  /**
+   * A thread-linked call keeps posting into its thread, so it stays in the thread's channel.
+   * DM threads are exempt: adding someone to a DM call moves it to a new group DM.
+   */
+  private async assertThreadCallNotMoved(call: { callOrigin: string; channelId: string | null }): Promise<void> {
+    if (call.callOrigin !== CallOrigin.CONVERSATION || !call.channelId) return;
+    const scopeType = await repositories.channels.getScopeType(call.channelId);
+    if (scopeType === ChannelScopeType.DM || scopeType === ChannelScopeType.GROUP_DM) return;
+    throw new ContractError(400, { success: false, error: 'A call scheduled from a thread cannot be moved to another channel' });
   }
 
   /** Posting call updates into a channel takes being in it. Skips values already checked or already stored. */
@@ -411,7 +432,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[createRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} invitees=${normalizedExternalInvitees.join(', ')}`,
+            `[createRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} inviteeCount=${normalizedExternalInvitees.length}`,
           );
         }
       }
@@ -498,6 +519,7 @@ export class ScheduleCallController {
           user.workspaceId!,
         );
       }
+      if (conversationId) await this.assertThreadInChannel(conversationId, finalChannelId!);
 
       // Generate IDs
       const callId = uuidv4();
@@ -732,9 +754,13 @@ export class ScheduleCallController {
         if (reqChannelId) {
           // Channel-scoped call: keep channelId. A selective subset (targetUserIds) is applied
           // via the participant delta below, not by switching channels.
-          if (reqChannelId !== call.channelId) await this.assertInCallChannel(reqChannelId, userId);
+          if (reqChannelId !== call.channelId) {
+            await this.assertInCallChannel(reqChannelId, userId);
+            await this.assertThreadCallNotMoved(call);
+          }
           resolvedChannelId = reqChannelId;
         } else if (targetUserIds !== undefined) {
+          await this.assertThreadCallNotMoved(call);
           logger.info(`[updateScheduledCall] group call: creating GROUP_DM for targetUserIds=${JSON.stringify(targetUserIds)}`);
           // Anchored on the organizer, not the actor: a participant editing the list must
           // not drag the call onto their own DM/self-DM.
@@ -782,7 +808,7 @@ export class ScheduleCallController {
         const currentExternalInvitees = previousExternalInvitees;
         newlyAddedExternalInvitees = findNewEmails(normalizedExternalInvitees, currentExternalInvitees);
         logger.info(
-          `[updateScheduledCall] external invitee delta | added=${JSON.stringify(newlyAddedExternalInvitees)} total=${JSON.stringify(normalizedExternalInvitees)}`,
+          `[updateScheduledCall] external invitee delta | added=${newlyAddedExternalInvitees.length} total=${normalizedExternalInvitees.length}`,
         );
       }
 
@@ -846,7 +872,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[updateScheduledCall] Skipping external invite email for newly added invitees because call time is missing | callId=${call.externalId} invitees=${newlyAddedExternalInvitees.join(', ')}`,
+            `[updateScheduledCall] Skipping external invite email for newly added invitees because call time is missing | callId=${call.externalId} inviteeCount=${newlyAddedExternalInvitees.length}`,
           );
         }
       }
@@ -1063,7 +1089,7 @@ export class ScheduleCallController {
         const currentExternalInvitees = previousExternalInvitees;
         newlyAddedExternalInvitees = findNewEmails(normalizedExternalInvitees, currentExternalInvitees);
         logger.info(
-          `[updateRecurringSeries] external invitee delta | added=${JSON.stringify(newlyAddedExternalInvitees)} total=${JSON.stringify(normalizedExternalInvitees)}`,
+          `[updateRecurringSeries] external invitee delta | added=${newlyAddedExternalInvitees.length} total=${normalizedExternalInvitees.length}`,
         );
       }
 
@@ -1329,7 +1355,7 @@ export class ScheduleCallController {
           });
         } else {
           logger.warn(
-            `[updateRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} invitees=${newlyAddedExternalInvitees.join(', ')}`,
+            `[updateRecurringSeries] Skipping external invite email because no upcoming instance was found | seriesId=${seriesId} inviteeCount=${newlyAddedExternalInvitees.length}`,
           );
         }
       }

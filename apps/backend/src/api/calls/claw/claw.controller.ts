@@ -209,12 +209,12 @@ export const clawDownloadCallRecording = controller(api.calls.claw.downloadCallR
 });
 
 /**
- * GET /calls/claw/backgrounds/:id/image[?variant=thumb]: a preset background. The image (at most
- * 2 MB) is read whole before it is sent, so a storage failure is answered 404 `{ error }` as the
- * Express route answers a stream that fails before its first byte.
+ * GET /calls/claw/backgrounds/:id/image[?variant=thumb]: a preset background of the caller's
+ * workspace. The image (at most 2 MB) is read whole before it is sent, so a storage failure is
+ * answered 404 `{ error }` as the Express route answers a stream that fails before its first byte.
  */
-export const clawBackgroundImage = controller(api.calls.claw.backgroundImage, async ({ params, query }, reply) => {
-  const path = backgroundImagePath(params.id, query.variant);
+export const clawBackgroundImage = controller(api.calls.claw.backgroundImage, async ({ user, params, query }, reply) => {
+  const path = backgroundImagePath(user?.workspaceId, params.id, query.variant);
   if (!path) throw new ContractError(404, { error: 'Background not found' });
   let stream: NodeJS.ReadableStream;
   try {

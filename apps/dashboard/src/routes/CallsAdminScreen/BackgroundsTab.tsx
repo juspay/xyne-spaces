@@ -163,9 +163,9 @@ export function BackgroundsTab(): ReactElement {
             picker.
           </li>
           <li>
-            To show a different set to one workspace, add a context override on{' '}
-            <code className='text-foreground'>workspaceId</code> with its own{' '}
-            <code className='text-foreground'>items</code>.
+            An image opens only in the workspace it was uploaded from, so list it in a context
+            override on that <code className='text-foreground'>workspaceId</code>, not in the
+            default value.
           </li>
           <li>
             Remove an entry to hide a background; to replace one, upload the new image and swap the

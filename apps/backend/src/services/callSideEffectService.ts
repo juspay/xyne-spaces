@@ -310,13 +310,6 @@ class CallSideEffectService {
 
             if (participants.length === 0) return;
 
-            const userIds = participants.map(p => p.userId);
-            const users = await db.user.findMany({
-                where: { id: { in: userIds } },
-                select: { id: true, name: true },
-            });
-            const nameMap = new Map(users.map(u => [u.id, u.name]));
-
             for (const p of participants) {
                 const joinedAt = p.joinedAt!;
                 const leftAt = p.leftAt ?? endedAt;
@@ -326,7 +319,6 @@ class CallSideEffectService {
                     timestamp: leftAt.toISOString(),
                     callId: call.externalId,
                     userId: p.userId,
-                    userName: nameMap.get(p.userId) ?? null,
                     callOrigin: call.callOrigin,
                     joinedAt: joinedAt.toISOString(),
                     leftAt: leftAt.toISOString(),

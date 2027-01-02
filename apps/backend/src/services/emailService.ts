@@ -1958,6 +1958,8 @@ export class EmailService {
   async sendReplyOnConversation(
     params: {
       conversationId: string;
+      /** Who the mail is sent for: they must be in the conversation's channel. Null for an automation, which has no acting user. */
+      actingUserId: string | null;
       /** HTML sent; may hold sealed parts (a call invite's title). */
       body: MailText;
       /**
@@ -1982,6 +1984,12 @@ export class EmailService {
 
     const conversation = await this.conversationRepository.findById(params.conversationId);
     if (!conversation) throw new Error(`Conversation not found: ${params.conversationId}`);
+    if (
+      params.actingUserId !== null &&
+      !(await repositories.channelParticipants.isParticipant(conversation.channelId, params.actingUserId))
+    ) {
+      throw new Error(`User ${params.actingUserId} is not a member of channel ${conversation.channelId}`);
+    }
 
     // Check if email sending is disabled for this ticket (e.g., during Auto RCA generation)
     const ticket = await client.ticket.findFirst({

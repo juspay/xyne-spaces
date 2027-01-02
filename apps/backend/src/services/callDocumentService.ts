@@ -304,11 +304,9 @@ export async function buildParticipantMap(channelId: string): Promise<Map<string
         userEmail: participant.userEmail,
         userPicture: participant.userPicture || undefined,
       });
-      logger.info(`[CallDocumentService] Added channel participant to map: "${participant.userName}" (lowercase: "${lowerName}") -> ${participant.userId}`);
     }
 
     logger.info(`[CallDocumentService] Built participant map with ${participantMap.size} channel participants for channelId=${channelId}`);
-    logger.info(`[CallDocumentService] Participant names in map: ${Array.from(participantMap.keys()).join(', ')}`);
   } catch (error) {
     logger.error('[CallDocumentService] Error building participant map:', error);
   }

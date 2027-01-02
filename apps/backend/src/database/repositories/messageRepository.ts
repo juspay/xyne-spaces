@@ -559,27 +559,35 @@ export class MessageRepository extends BaseRepository<DbMessage, CreateMessageIn
   }
 
   /**
-   * Find the head call message for a given callId.
-   * Head messages have isCallMessage: true in their metadata.
+   * The call's own "started a call" message. Forwards and app messages can carry the same
+   * callId metadata in other channels, so the id stored on the call decides. Calls without a
+   * stored id fall back to a system message in the channel the call posts to.
    */
   async findHeadMessageByCallId(callId: string): Promise<DbMessage | null> {
+    const call = await this.db.call.findUnique({
+      where: { externalId: callId },
+      select: { channelId: true, callUpdatesChannel: true, metadata: true },
+    });
+    if (!call) return null;
+
+    const systemMessageId = (call.metadata as { systemMessageId?: string } | null)?.systemMessageId;
+    if (systemMessageId) {
+      return await this.db.message.findUnique({ where: { messageId: systemMessageId } });
+    }
+
+    const channelId = call.callUpdatesChannel ?? call.channelId;
+    if (!channelId) return null;
     return await this.db.message.findFirst({
       where: {
+        msgType: MessageType.SYSTEM,
+        senderId: 'system',
+        conversation: { channelId },
         AND: [
-          {
-            metadata: {
-              path: ['callId'],
-              equals: callId,
-            },
-          },
-          {
-            metadata: {
-              path: ['isCallMessage'],
-              equals: true,
-            },
-          },
+          { metadata: { path: ['callId'], equals: callId } },
+          { metadata: { path: ['isCallMessage'], equals: true } },
         ],
       },
+      orderBy: { createdAt: 'asc' },
     });
   }
 

@@ -5,6 +5,8 @@ import { canvasAuthService } from './canvasAuthService';
 import { callShareService } from './callShareService';
 import { resolveCollectionAccess } from './collectionAccess';
 import { logger } from '../utils/logger';
+import { isTranscriptDiscarded } from '../utils/transcriptDiscard';
+import { findCallInItsWorkspace } from '@/bypassAcl/callServices';
 import { findFormEntityValueKeys } from '@/database/repositories/formEntityValueRepository';
 import type { DbMessageAttachment } from '@/database/db';
 
@@ -37,6 +39,20 @@ async function resolveTicketIdForAttachmentEntity(
   return null;
 }
 
+const TRANSCRIPT_TYPES = new Set(['transcript', 'identified_transcript']);
+
+/**
+ * Whether this file is the transcript of a call whose host discarded it. The call is read past the
+ * caller's own access: a chat member who cannot see the call must be refused its transcript too.
+ */
+async function isDiscardedTranscript(metadata: DbMessageAttachment['metadata'], userId: string): Promise<boolean> {
+  const meta = metadata as { type?: unknown; callId?: unknown } | null;
+  if (typeof meta?.type !== 'string' || !TRANSCRIPT_TYPES.has(meta.type) || typeof meta.callId !== 'string') return false;
+  return isTranscriptDiscarded(
+    await findCallInItsWorkspace(meta.callId, userId, 'attachment read: whether the host discarded the transcript'),
+  );
+}
+
 /**
  * Authorization for attachment reads (metadata / download / thumbnail), shared by
  * every route that serves an attachment by id so they all enforce the same checks.
@@ -44,6 +60,7 @@ async function resolveTicketIdForAttachmentEntity(
  * Layered and safe for every AttachmentEntityType:
  *  1. Tenant isolation — the attachment must belong to the caller's workspace; an
  *     absent workspace context is rejected, not allowed through.
+ *     A call transcript the host discarded is refused to everyone, whatever the type.
  *  2. DRAFT / DELAYED_MESSAGE — only the creator may read it.
  *  3. CANVAS — gated by canvas view access.
  *  4. SDLC_HUB — gated by hub-channel visibility / participation.
@@ -58,7 +75,7 @@ async function resolveTicketIdForAttachmentEntity(
  * workspace check only, preserving existing in-workspace access.
  */
 export async function assertAttachmentAccess(
-  attachment: Pick<DbMessageAttachment, 'id' | 'workspaceId' | 'createdBy' | 'entityType' | 'entityId' | 'conversationId'>,
+  attachment: Pick<DbMessageAttachment, 'id' | 'workspaceId' | 'createdBy' | 'entityType' | 'entityId' | 'conversationId' | 'metadata'>,
   userId: string,
   workspaceId?: string,
 ): Promise<AttachmentAccessResult> {
@@ -71,6 +88,11 @@ export async function assertAttachmentAccess(
       attachmentId: attachment.id,
       attachmentWorkspaceId: attachment.workspaceId,
     });
+    return { ok: false, status: 404, body: { error: 'Attachment not found' } };
+  }
+
+  // Discarded transcripts read as absent, even while their files are still being deleted.
+  if (await isDiscardedTranscript(attachment.metadata, userId)) {
     return { ok: false, status: 404, body: { error: 'Attachment not found' } };
   }
 
