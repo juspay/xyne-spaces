@@ -15,6 +15,7 @@ import { clearNotificationAvatarCache } from './display/resolveNotificationAvata
 import { clearNotificationNavigationState } from './tapNavigation';
 import { notificationService } from './NotificationService';
 import { getUserNotificationStorageKeys } from './notificationStorageKeys';
+import { deleteStalePushToken } from './platform/pushToken';
 import { resetSosAlerts } from './sos/store';
 
 const NOTIFICATION_NATIVE_CLEANUP_TIMEOUT_MS = 2_000;
@@ -59,6 +60,7 @@ export async function clearNotificationSessionArtifacts(): Promise<void> {
   }
 
   await Promise.allSettled([
+    boundedNativeCleanup(deleteStalePushToken),
     boundedNativeCleanup(() => notifee.cancelAllNotifications()),
     boundedNativeCleanup(() => Notifications.dismissAllNotificationsAsync()),
     boundedNativeCleanup(() => Notifications.cancelAllScheduledNotificationsAsync()),

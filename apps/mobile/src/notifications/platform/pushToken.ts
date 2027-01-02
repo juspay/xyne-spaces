@@ -74,12 +74,15 @@ async function resolveIosToken(): Promise<string | null> {
 let staleTokenDeletion: Promise<void> | null = null;
 
 /**
- * The server may still send the last member's notifications to the old token. Deleting it stops
- * them, and the new member gets a new one. A failure is tried again with the next boot.
+ * The server may still send the last member's notifications to the old token. Deleting it at
+ * sign-out stops them, and the next member gets a new one. A failure (offline, say) is tried again
+ * with the next boot.
  *
  * Await this before reading the token, or the one read is about to be deleted.
  */
 export async function deleteStalePushToken(): Promise<void> {
+  // The one started at sign-out may have failed offline: try again instead of failing with it.
+  await staleTokenDeletion?.catch(() => undefined);
   if (!getBoolean(PUSH_TOKEN_STALE_KEY)) return;
   staleTokenDeletion ??= messaging()
     .deleteToken()
